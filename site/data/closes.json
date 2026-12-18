@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-17T02:42:39.717Z",
+  "generatedAt": "2026-12-18T01:39:48.240Z",
   "source": {
     "closes": "Yahoo Finance daily bars, via the app's own referenceClose module",
     "livePrices": "fetched client-side from Jupiter Price API v3"
@@ -9,7 +9,6 @@
     "close": "16:00"
   },
   "tradingDays": [
-    "2026-12-17",
     "2026-12-18",
     "2026-12-21",
     "2026-12-22",
@@ -26,7 +25,8 @@
     "2027-01-08",
     "2027-01-11",
     "2027-01-12",
-    "2027-01-13"
+    "2027-01-13",
+    "2027-01-14"
   ],
   "tickers": [
     {
@@ -34,152 +34,152 @@
       "underlying": "AAPL",
       "mint": "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp",
       "decimals": 8,
-      "close": 326.57,
-      "closeDate": "2026-12-16"
+      "close": 328.73,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "AMZNX",
       "underlying": "AMZN",
       "mint": "Xs3eBt7uRfJX8QUs4suhyU8p2M6DoUDrJyWBa8LLZsg",
       "decimals": 8,
-      "close": 250.29,
-      "closeDate": "2026-12-16"
+      "close": 259.43,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "COINX",
       "underlying": "COIN",
       "mint": "Xs7ZdzSHLU9ftNJsii5fCeJhoRWSC32SQGzGQtePxNu",
       "decimals": 8,
-      "close": 86.57,
-      "closeDate": "2026-12-16"
+      "close": 92.87,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "CRCLX",
       "underlying": "CRCL",
       "mint": "XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1",
       "decimals": 8,
-      "close": 40.71,
-      "closeDate": "2026-12-16"
+      "close": 44.86,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "GLDX",
       "underlying": "GLD",
       "mint": "Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re",
       "decimals": 8,
-      "close": 335.09,
-      "closeDate": "2026-12-16"
+      "close": 339.19,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "GMEX",
       "underlying": "GME",
       "mint": "Xsf9mBktVB9BSU5kf4nHxPq5hCBJ2j2ui3ecFGxPRGc",
       "decimals": 8,
-      "close": 20.85,
-      "closeDate": "2026-12-16"
+      "close": 21.23,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "GOOGLX",
       "underlying": "GOOGL",
       "mint": "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN",
       "decimals": 8,
-      "close": 266,
-      "closeDate": "2026-12-16"
+      "close": 279.92,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "HOODX",
       "underlying": "HOOD",
       "mint": "XsvNBAYkrDRNhA7wPHQfX3ZUXZyZLdnCQDfHZ56bzpg",
       "decimals": 8,
-      "close": 64.6,
-      "closeDate": "2026-12-16"
+      "close": 72.43,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "INTCX",
       "underlying": "INTC",
       "mint": "XshPgPdXFRWB8tP1j82rebb2Q9rPgGX37RuqzohmArM",
       "decimals": 8,
-      "close": 53.65,
-      "closeDate": "2026-12-16"
+      "close": 58.59,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "KOX",
       "underlying": "KO",
       "mint": "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ",
       "decimals": 8,
-      "close": 93.14,
-      "closeDate": "2026-12-16"
+      "close": 92.79,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "MCDX",
       "underlying": "MCD",
       "mint": "XsqE9cRRpzxcGKDXj1BJ7Xmg4GRhZoyY1KpmGSxAWT2",
       "decimals": 8,
-      "close": 279,
-      "closeDate": "2026-12-16"
+      "close": 279.68,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "METAX",
       "underlying": "META",
       "mint": "Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu",
       "decimals": 8,
-      "close": 677.91,
-      "closeDate": "2026-12-16"
+      "close": 703.8,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "MSFTX",
       "underlying": "MSFT",
       "mint": "XspzcW1PRtgf6Wj92HCiZdjzKCyFekVD8P5Ueh3dRMX",
       "decimals": 8,
-      "close": 422.29,
-      "closeDate": "2026-12-16"
+      "close": 439.2,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "MSTRX",
       "underlying": "MSTR",
       "mint": "XsP7xzNPvEHS1m6qfanPUGjNmdnmsLKEoNAnHjdxxyZ",
       "decimals": 8,
-      "close": 53.63,
-      "closeDate": "2026-12-16"
+      "close": 58.8,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "NVDAX",
       "underlying": "NVDA",
       "mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
       "decimals": 8,
-      "close": 123.28,
-      "closeDate": "2026-12-16"
+      "close": 137.77,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "PLTRX",
       "underlying": "PLTR",
       "mint": "XsoBhf2ufR8fTyNSjqfU71DYGaE6Z3SUGAidpzriAA4",
       "decimals": 8,
-      "close": 182.96,
-      "closeDate": "2026-12-16"
+      "close": 194.8,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "QQQX",
       "underlying": "QQQ",
       "mint": "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ",
       "decimals": 8,
-      "close": 638.94,
-      "closeDate": "2026-12-16"
+      "close": 667.39,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "SPYX",
       "underlying": "SPY",
       "mint": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
       "decimals": 8,
-      "close": 696.15,
-      "closeDate": "2026-12-16"
+      "close": 719.14,
+      "closeDate": "2026-12-17"
     },
     {
       "xstock": "TSLAX",
       "underlying": "TSLA",
       "mint": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
       "decimals": 8,
-      "close": 363.56,
-      "closeDate": "2026-12-16"
+      "close": 376.03,
+      "closeDate": "2026-12-17"
     }
   ]
 }
