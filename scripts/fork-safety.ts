@@ -29,6 +29,17 @@ if (!["127.0.0.1", "localhost"].includes(new URL(config.SOLANA_RPC_URL).hostname
   throw new Error(`fork:safety only runs against a local fork, but SOLANA_RPC_URL is ${config.SOLANA_RPC_URL}`);
 }
 
+// A fork freezes each account when it's first touched. Market makers that re-quote every slot refuse to
+// trade against that, so quotes here stick to ordinary liquidity pools. Only this script does this.
+const FORK_DEXES = "Raydium CLMM,Whirlpool,Meteora DLMM";
+const realFetch = globalThis.fetch;
+globalThis.fetch = (input, init) => {
+  if (input instanceof URL && input.href.startsWith(`${config.JUPITER_SWAP_BASE_URL}/quote`)) {
+    input.searchParams.set("dexes", FORK_DEXES);
+  }
+  return realFetch(input, init);
+};
+
 const TICKER = process.env.FORK_TICKER ?? "QQQX";
 const SIZE_USD = Number(process.env.FORK_SIZE ?? 50);
 const settingsStore = new SettingsStore();

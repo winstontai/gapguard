@@ -98,6 +98,13 @@ That run covered the first-time Kamino account setup, which is the path a plain 
 can't reach. What a fork can't prove: real fills at real depth, and oracle behaviour on a real
 weekend.
 
+`npm run fork:safety` was run the same way on 24 Dec 2026 with a $50 QQQ short. The process was killed
+right after the borrow, and again right after the buyback on the way out; both were finished on
+recovery. Borrowing up to Kamino's limit then took the loan to 79.7% LTV against a 90% liquidation
+line, and the first liquidation alert fired. The urgent (10%) alert is covered by unit tests only.
+Swaps in that script use ordinary liquidity pools, because market makers that re-quote every slot
+reject a frozen fork.
+
 ## Dashboard
 
 ```bash
