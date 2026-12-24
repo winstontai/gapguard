@@ -1,12 +1,51 @@
 // Serves the dashboard with made-up holdings and prices, to look at every state without a broker,
 // a wallet or a closed market:  npm run preview:ui  then open http://127.0.0.1:8790/?scene=ask
-// Scenes: ask (default), auto, open, empty, paused, failed, real. Nothing here touches the real app or its data.
+// Scenes: ask (default), auto, open, empty, paused, failed, real. Add &wallets=1 for stand-in crypto wallets, or &wallets=refuse for ones that say no. Nothing here touches the real app or its data.
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const PORT = Number(process.env.PREVIEW_PORT ?? 8790);
 const page = fileURLToPath(new URL("../src/web/index.html", import.meta.url));
+const walletScript = fileURLToPath(new URL("../src/web/wallet.js", import.meta.url));
+
+/** Runs in the page before wallet.js: Phantom and Solflare as the real extensions announce themselves, Backpack missing. */
+function standInWallets(refuse) {
+  const chains = ["solana:mainnet", "solana:devnet"];
+  const make = (name, colour, addresses) => {
+    const accounts = addresses.map((address) => ({ address, publicKey: new Uint8Array(32), chains, features: [] }));
+    const listeners = new Set();
+    const key = `standin.${name}`;
+    const wallet = {
+      version: "1.0.0", name, chains, accounts: [],
+      icon: `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="20" height="20" fill="${colour}"/></svg>`)}`,
+      switchTo(i) { wallet.accounts = i === null ? [] : [accounts[i]]; for (const f of listeners) f({ accounts: wallet.accounts }); },
+      features: {
+        "standard:connect": { version: "1.0.0", connect: async ({ silent } = {}) => {
+          if (silent && !localStorage.getItem(key)) return { accounts: [] };
+          if (!silent) await new Promise((done) => setTimeout(done, 1200));
+          if (refuse) throw new Error("User rejected the request.");
+          localStorage.setItem(key, "1");
+          wallet.accounts = [accounts[0]];
+          return { accounts: wallet.accounts };
+        } },
+        "standard:disconnect": { version: "1.0.0", disconnect: async () => { localStorage.removeItem(key); wallet.switchTo(null); } },
+        "standard:events": { version: "1.0.0", on: (_, f) => { listeners.add(f); return () => listeners.delete(f); } },
+      },
+    };
+    return wallet;
+  };
+  const wallets = [
+    // Phantom also registers its other blockchains under the same name.
+    { ...make("Phantom", "#000", ["x"]), chains: ["sui:mainnet"] },
+    make("Phantom", "#ab9ff2", ["SampLePhantomAddress1111111111111111", "SampLePhantomAddress2222222222222222"]),
+    make("Solflare", "#ffef46", ["SampLeSoLfLareAddress111111111111111"]),
+  ];
+  window.standIns = wallets;
+  const announce = (api) => api.register(...wallets);
+  window.dispatchEvent(new CustomEvent("wallet-standard:register-wallet", { detail: announce }));
+  window.addEventListener("wallet-standard:app-ready", (e) => announce(e.detail));
+}
 const HOUR = 3_600_000;
 const closeTs = Date.now() - 41 * HOUR;
 const openTs = closeTs + 65.5 * HOUR;
@@ -56,7 +95,8 @@ const report = [{
 }];
 
 const states = new Map();
-const sceneOf = (req) => new URL(req.headers.referer ?? req.url, "http://127.0.0.1").searchParams.get("scene") ?? "ask";
+const param = (req, name) => new URL(req.headers.referer ?? req.url, "http://127.0.0.1").searchParams.get(name);
+const sceneOf = (req) => param(req, "scene") ?? "ask";
 const stateFor = (scene) => states.get(scene) ?? states.set(scene, makeState(scene)).get(scene);
 
 function apply(s, path, body) {
@@ -75,6 +115,7 @@ function apply(s, path, body) {
     s.hedges.unshift({ ts: Date.now(), xstockTicker: h.xstockTicker, side: "open", usdAmount, priceUsd: h.livePrice, status: "dry-run", txSignature: null, triggeredBy: body.ticker ? "manual:web" : "approved" });
     return { side: "open", ticker: h.xstockTicker, live: s.live, usdAmount, priceUsd: h.livePrice, gapPct: h.gapPct, signatures: [] };
   }
+  if (path === "/api/wallet/balance") return { sol: 1.2034, usdc: 842.5 };
   if (path === "/api/unwind") {
     const p = s.shorts.positions.find((x) => x.ticker === body.ticker);
     s.shorts.positions = s.shorts.positions.filter((x) => x !== p);
@@ -88,6 +129,11 @@ createServer(async (req, res) => {
   const path = new URL(req.url, "http://127.0.0.1").pathname;
   const s = stateFor(sceneOf(req));
   if (path === "/") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return res.end(readFileSync(page)); }
+  if (path === "/wallet.js") {
+    const wallets = param(req, "wallets");
+    res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
+    return res.end((wallets ? `(${standInWallets})(${wallets === "refuse"});\n` : "") + readFileSync(walletScript, "utf-8"));
+  }
   if (path === "/api/state") return send(200, s);
   if (path === "/api/report") return send(200, s.holdings.length ? report : []);
   if (path === "/api/session") {
