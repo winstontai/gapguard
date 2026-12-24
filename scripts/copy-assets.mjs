@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 const assets = [
   ["src/portfolio/schema.sql", "dist/portfolio/schema.sql"],
   ["src/web/index.html", "dist/web/index.html"],
+  ["src/web/app.js", "dist/web/app.js"],
   ["src/web/wallet.js", "dist/web/wallet.js"],
 ];
 

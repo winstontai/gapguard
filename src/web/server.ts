@@ -233,7 +233,7 @@ async function buildReport(): Promise<Array<Reconciliation | { xstockTicker: str
  */
 export function startWebServer(settingsStore: SettingsStore, protection: Protection, onListening: () => void): () => void {
   const page = join(__dirname, "index.html");
-  const walletScript = join(__dirname, "wallet.js");
+  const scripts: Record<string, string> = { "GET /app.js": join(__dirname, "app.js"), "GET /wallet.js": join(__dirname, "wallet.js") };
 
   const server = createServer((req, res) => {
     // No other site may show the dashboard inside its own page, where a disguised click could approve a hedge.
@@ -265,9 +265,10 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
           res.end(readFileSync(page, "utf-8"));
           return;
         }
-        if (route === "GET /wallet.js") {
+        const script = Object.hasOwn(scripts, route) ? scripts[route] : undefined;
+        if (script) {
           res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" });
-          res.end(readFileSync(walletScript, "utf-8"));
+          res.end(readFileSync(script, "utf-8"));
           return;
         }
         if (route === "GET /api/state") return json(res, 200, await buildState(settingsStore, protection));
