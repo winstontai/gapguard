@@ -1,10 +1,10 @@
 import { hedgePnlAt } from "../market/reconcileMath.js";
 import { listHalfFinishedHedges, listHedgedTickers, listHedgeFillsBetween } from "../portfolio/db.js";
+import { PublicKey } from "@solana/web3.js";
 import { getRawTokenBalance } from "../wallet/balances.js";
-import { loadKeypair } from "../wallet/keypair.js";
 import { resolveTicker } from "../xstocks/resolver.js";
-import { getKaminoAccount } from "./kamino.js";
 import { RiskLimitError } from "./riskLimits.js";
+import { readHedgeAccounts } from "./wallets.js";
 
 /** Buying back leaves a sliver of xStock behind, which isn't a half-finished hedge. */
 const DUST_USD = 1;
@@ -28,11 +28,13 @@ export async function assertNothingHalfFinished(): Promise<void> {
   for (const { xstockTicker, priceUsd } of listHalfFinishedHedges()) {
     const xstock = resolveTicker(xstockTicker);
     if (!xstock) continue;
-    const owner = loadKeypair().publicKey;
-    const held = Number(await getRawTokenBalance(owner, xstock.mint)) / 10 ** xstock.decimals;
-    if (held * priceUsd < DUST_USD) continue;
-    const { debts } = await getKaminoAccount(owner.toBase58(), [xstock.mint]);
-    if ((debts.get(xstock.mint) ?? 0) * priceUsd < DUST_USD) continue;
+    let stuck = false;
+    for (const { address, account } of await readHedgeAccounts([xstock.mint])) {
+      if ((account.debts.get(xstock.mint) ?? 0) * priceUsd < DUST_USD) continue;
+      const held = Number(await getRawTokenBalance(new PublicKey(address), xstock.mint)) / 10 ** xstock.decimals;
+      if (held * priceUsd >= DUST_USD) stuck = true;
+    }
+    if (!stuck) continue;
     throw new RiskLimitError(
       `an earlier ${xstockTicker} hedge stopped halfway, so borrowed ${xstockTicker} is still in the wallet. Close that hedge first, which repays the loan`
     );

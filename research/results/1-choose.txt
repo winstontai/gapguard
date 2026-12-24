@@ -49,7 +49,7 @@
 │ 43      │ 'riskiest 10% (half-life 40, gaps)'                          │ '15.7%'     │ '4.5%'       │ '4.8'                   │ '12.9%'              │
 │ 44      │ 'riskiest 20% (half-life 40, gaps)'                          │ '23.5%'     │ '3.9%'       │ '8.2'                   │ '22.2%'              │
 │ 45      │ 'riskiest 33% (half-life 20, gaps)'                          │ '33.8%'     │ '3.8%'       │ '12.9'                  │ '34.0%'              │
-│ 46      │ 'earnings nights'                                            │ '4.4%'      │ '3.5%'       │ '1.6'                   │ '0.9%'               │
+│ 46      │ 'earnings nights'                                            │ '4.1%'      │ '3.3%'       │ '1.6'                   │ '0.8%'               │
 │ 47      │ 'riskiest 33% (half-life 40, gaps and days)'                 │ '32.0%'     │ '3.0%'       │ '13.1'                  │ '32.8%'              │
 │ 48      │ 'riskiest 50% (half-life 40, gaps and days)'                 │ '41.8%'     │ '2.3%'       │ '17.5'                  │ '44.7%'              │
 │ 49      │ 'riskiest 33% (half-life 40, gaps)'                          │ '31.6%'     │ '2.0%'       │ '13.2'                  │ '33.7%'              │

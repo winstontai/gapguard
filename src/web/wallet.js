@@ -2,15 +2,15 @@
  * Connects the user's own Solana wallet (Phantom, Solflare or Backpack) through the Wallet Standard,
  * which all three announce themselves with, so no wallet library is needed.
  *
- * This reads an address and its balance, and nothing else. It never touches a wallet's signing
- * features, and the server doesn't store the address or use it for hedging. A connected address is
- * only what the browser says it is: before it is ever trusted for anything, the user has to prove
- * it is theirs by signing a message.
+ * While hedges are practice, this reads an address and its balance and nothing else. With real money on,
+ * the wallet can also pay for hedges: the user proves it is theirs by signing a message, and then signs
+ * each transaction the server prepares. The server records and sends them, never this page.
  */
 (() => {
   const MAINNET = "solana:mainnet";
   const STORAGE_KEY = "gapguard.wallet";
   const BALANCE_MAX_AGE_MS = 60_000;
+  const APPROVAL_POLL_MS = 1_500;
   const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
   const WALLETS = [
     { name: "Phantom", site: "https://phantom.com/download" },
@@ -30,6 +30,13 @@
   /** The name of the wallet we're waiting on, or null. */
   let waitingFor = null;
   let balance = null; // { sol, usdc, at } or { error, at }
+  /** How hedges are paid for, from the server: { mode, verified, limited }. Null until it has answered. */
+  let hedging = null;
+  /** The approval request the wallet has already been shown. */
+  let shownRequest = null;
+  let signing = false;
+  /** Tells this tab from another one that may be connected to a different account. */
+  const pageId = crypto.randomUUID();
   /** Goes up whenever the user connects or disconnects, so an answer to an older request is dropped. */
   let attempt = 0;
 
@@ -82,6 +89,7 @@
       remember(name);
       if (!silent) page.say(`${name} is connected.`);
       void loadBalance();
+      void loadHedging();
     } catch {
       if (mine === attempt && !silent) page.say(`${name} wasn't connected. You can try again whenever you like.`, false);
     } finally {
@@ -144,6 +152,183 @@
     render();
   }
 
+  /* ---------- paying for hedges ---------- */
+
+  const live = () => hedging !== null && hedging.mode !== "practice";
+  const paysFrom = () => hedging?.verified?.address;
+  const toBase64 = (bytes) => btoa(String.fromCharCode(...bytes));
+  const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  const account = () => current.wallet.accounts.find((a) => a.address === current.address);
+
+  async function loadHedging() {
+    try { hedging = await page.api("/api/wallet/hedging", {}); } catch { return; }
+    render();
+  }
+
+  /** Runs something that may take a while and ends with a message, then shows where things stand. */
+  async function run(work, done) {
+    if (signing) return page.say("Finish what your wallet is asking first.", false);
+    signing = true;
+    try {
+      await work();
+      page.say(done);
+    } catch (err) {
+      page.say(err.message, false);
+    } finally {
+      signing = false;
+      await loadHedging();
+      void loadBalance();
+    }
+  }
+
+  function prove() {
+    const { wallet, address } = current;
+    const feature = wallet.features["solana:signMessage"];
+    if (!feature) return page.say(`${wallet.name} can't sign messages, so it can't be confirmed.`, false);
+    void run(async () => {
+      const { message } = await page.api("/api/wallet/prove/start", { address });
+      page.say(`${wallet.name} asks you to sign a message. It is free and moves nothing.`);
+      const [out] = await feature.signMessage({ account: account(), message: new TextEncoder().encode(message) })
+        .catch(() => { throw new Error("You didn't sign the message, so the wallet wasn't confirmed."); });
+      await page.api("/api/wallet/prove/finish", { signature: toBase64(out.signature), wallet: wallet.name });
+    }, "This wallet is confirmed as yours.");
+  }
+
+  /** Asks the server whether something is waiting for the wallet, and puts it in front of the user. */
+  async function checkApproval() {
+    if (!live() || !current) return;
+    let request;
+    try { request = (await page.api("/api/wallet/approval", { address: current.address, page: pageId })).pending; } catch { return; }
+    if (!request) return closeAsk();
+    if (request.id === shownRequest) return;
+    shownRequest = request.id;
+    const { wallet } = current;
+    const decline = () => page.api("/api/wallet/approval/decline", { id: request.id }).catch(() => {});
+    openAsk(wallet.name, request, decline);
+    const chain = MAINNET;
+    try {
+      const inputs = request.transactions.map((t) => ({ account: account(), chain, transaction: fromBase64(t.base64) }));
+      const out = await wallet.features["solana:signTransaction"].signTransaction(...inputs);
+      await page.api("/api/wallet/approval/answer", { id: request.id, signed: out.map((o) => toBase64(o.signedTransaction)) }).catch(() => {});
+    } catch {
+      await decline();
+    } finally {
+      closeAsk();
+    }
+  }
+
+  const askDialog = el("dialog", { id: "walletAsk" });
+  askDialog.setAttribute("aria-labelledby", "walletAskTitle");
+  document.body.append(askDialog);
+
+  function openAsk(name, request, decline) {
+    const many = request.transactions.length > 1;
+    askDialog.replaceChildren(
+      el("h2", { id: "walletAskTitle" }, `Check ${name}`),
+      el("p", {}, `${name} is asking you to approve ${many ? `${request.transactions.length} steps` : "this"}:`),
+      el("ol", {}, ...request.transactions.map((t) => el("li", {}, t.text))),
+      el("p", { className: "small soft" }, "Nothing is sent unless you approve. If your wallet shows something different, say no. You have about a minute."),
+      el("div", { className: "choices" }, el("button", { type: "button", className: "quiet", onclick: () => { closeAsk(); void decline(); } }, "Don't approve")));
+    askDialog.oncancel = () => void decline();
+    if (!askDialog.open) askDialog.showModal();
+  }
+  function closeAsk() { if (askDialog.open) askDialog.close(); }
+
+  /* ---------- the separate wallet ---------- */
+
+  const usd = (n) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const hours = (n) => `${Math.floor(n)} hours`;
+  const whole = (n) => `$${Math.ceil(n).toLocaleString("en-US")}`;
+
+  /** The true worst case, in the place where the user decides. */
+  const worstCase = (plan) => `If someone broke into Gap Guard and stole its key, they could take up to ${whole(plan.atRiskUsd)} of this wallet's money at a time, and the same again whenever the limit refills, so in the end all of it. It refills about every ${hours(plan.refillHours)}, and the first two times can come close together. That key can't touch your own wallet. So only put in what you could stand to lose.`;
+
+  async function setUpLimited() {
+    let plan;
+    try { plan = await page.api("/api/wallet/limited/plan", {}); } catch (err) { return page.say(err.message, false); }
+    page.ask(`<h2 id="dialogTitle">Let Gap Guard act on its own</h2>
+      <p>Your own wallet always asks you, so it can't hedge while you're away. For that, Gap Guard needs a separate wallet with some money in it. You own it, and you can cancel or empty it whenever you like. It will only work for ${page.esc(plan.stocks.join(", "))}. If you add another stock later, set it up again to include it.</p>
+      <label>Biggest hedge it should handle, in dollars (one about every ${hours(plan.refillHours)})<input id="limitedHedge" type="number" min="10" max="1000" step="1" value="50" required></label>
+      <label>USDC to move into it<input id="limitedUsdc" type="number" min="1" max="100000" step="1" value="${Number(plan.suggestedUsdc)}" required></label>
+      <p class="small soft">A hedge needs about four times its size as security, which comes back when it closes. Setting up also moves ${Number(plan.sol)} SOL for network costs, about two thirds of which you can take back.</p>
+      <p id="limitedWorst"><b>The worst that can happen</b><br><span></span></p>
+      <p class="small soft">Solana itself enforces the limits. It counts them in blocks, so if Solana gets faster they refill sooner. The wallet runs on Swig, a program other people maintain and can update. Your wallet asks you to approve twice.</p>
+      <div class="choices"><button class="main" value="yes">Set it up</button><button class="quiet" value="" formnovalidate>Cancel</button></div>`, async () => {
+      const [hedgeUsd, usdc] = [Number(size.value), Number(money.value)];
+      await run(() => page.api("/api/wallet/limited/create", { hedgeUsd, usdc, stocks: plan.stocks }), "The separate wallet is ready.");
+    });
+    const size = document.getElementById("limitedHedge"), money = document.getElementById("limitedUsdc");
+    const worst = document.querySelector("#limitedWorst span");
+    worst.textContent = worstCase(plan);
+    size.addEventListener("change", async () => {
+      if (!size.checkValidity()) return;
+      worst.textContent = "Working it out…";
+      try {
+        plan = await page.api("/api/wallet/limited/plan", { hedgeUsd: Number(size.value) });
+        money.value = plan.suggestedUsdc;
+        worst.textContent = worstCase(plan);
+      } catch (err) { worst.textContent = err.message; }
+    });
+  }
+
+  function moveMoney(wallet, into) {
+    // Shown in whole cents, rounded down. Taking out all that is shown takes the rest with it.
+    const most = Math.floor(wallet.usdc * 100) / 100;
+    page.ask(`<h2 id="dialogTitle">${into ? "Add money" : "Take money out"}</h2>
+      <p>${into ? "Moves USDC from your own wallet to the separate wallet." : `The separate wallet has ${usd(wallet.usdc)} USDC free. Security for an open hedge comes back when the hedge closes.`}</p>
+      <label>USDC<input id="moveUsdc" type="number" min="0.01" step="0.01" ${into ? "" : `max="${most}" value="${most}"`} required></label>
+      <div class="choices"><button class="main" value="yes">${into ? "Add" : "Take out"}</button><button class="quiet" value="" formnovalidate>Cancel</button></div>`, async () => {
+      const usdc = Number(field.value);
+      if (into) return run(() => page.api("/api/wallet/limited/add", { usdc }), "The money is in the separate wallet.");
+      return run(() => page.api("/api/wallet/limited/take", { id: wallet.id, usdc: usdc >= most ? "all" : usdc }), "The money is back in your own wallet.");
+    });
+    const field = document.getElementById("moveUsdc");
+  }
+
+  function cancelLimited() {
+    page.ask(`<h2 id="dialogTitle">Take away Gap Guard's access?</h2>
+      <p>Gap Guard can no longer use the separate wallet. The money stays in it until you take it out, and an open hedge stays open until you close it and approve that in your wallet.</p>
+      <div class="choices"><button class="main" value="yes">Take away access</button><button class="quiet" value="">Keep it</button></div>`,
+      () => run(() => page.api("/api/wallet/limited/cancel", {}), "Gap Guard can't use the separate wallet any more."));
+  }
+
+  /** What the connected wallet does for hedges, with real money on. */
+  function hedgingView() {
+    const button = (text, onclick, main = false) => el("button", { type: "button", className: main ? "main" : "quiet", onclick }, text);
+    const p = (text, small = false) => el("p", { className: small ? "small soft prose" : "prose" }, text);
+    const mine = paysFrom() === current.address;
+    if (!mine) {
+      return [
+        p(paysFrom() ? `Hedges are paid from ${short(paysFrom())}, which isn't the account connected here. Switch to it in ${current.wallet.name}, or use this one instead.` : "This wallet can pay for your hedges. First confirm that it is yours by signing a message. That is free and moves nothing."),
+        el("div", { className: "actions" }, button(paysFrom() ? "Use this wallet instead" : "Use it for hedges", prove, true)),
+      ];
+    }
+    const active = hedging.limited.find((w) => w.status === "active");
+    const out = [];
+    for (const w of hedging.limited.filter((x) => x.status !== "creating")) {
+      const on = w.status === "active";
+      out.push(
+        el("h4", {}, on ? "Separate wallet" : "Separate wallet, access taken away"),
+        p(on
+          ? `Gap Guard hedges ${w.stocks.join(", ")} from this wallet on its own, up to about ${whole(w.hedgeUsd)} every ${hours(hedging.refillHours)}. It holds ${usd(w.usdc)} USDC, plus the security for any open hedge.`
+          : `Gap Guard can't use it any more. It still holds ${usd(w.usdc)} USDC of yours.`),
+        el("div", { className: "actions" },
+          on ? button("Add money", () => moveMoney(w, true)) : null,
+          w.usdc >= 0.01 ? button("Take money out", () => moveMoney(w, false), !on) : null,
+          on ? button("Take away access", cancelLimited) : null));
+    }
+    if (!active) {
+      const started = hedging.limited.some((w) => w.status === "creating");
+      out.unshift(
+        p(`${current.wallet.name} pays for your hedges and asks you each time: once to open one, and once more to close it.`),
+        p("A hedge stays open until you approve closing it. Keep this page open around the market's opening so your wallet can ask.", true),
+        hedging.separateAvailable ? null : p("Gap Guard can't act on its own with real money yet. That needs a separate wallet, which is still being tested.", true));
+      out.push(el("div", { className: "actions" }, hedging.separateAvailable ? button(started ? "Finish the separate wallet" : "Let it act while I'm away", setUpLimited) : null, button("Stop using this wallet", () =>
+        run(() => page.api("/api/wallet/forget", {}), "This wallet no longer pays for hedges."))));
+    }
+    return out.filter(Boolean);
+  }
+
   /* ---------- drawing ---------- */
 
   const short = (address) => `${address.slice(0, 4)}…${address.slice(-4)}`;
@@ -166,7 +351,7 @@
   let drawn = "";
   function render() {
     // Redrawing would take the keyboard focus off a button, so only do it when something changed.
-    const now = JSON.stringify([current?.wallet.name, current?.address, waitingFor, balance?.sol, balance?.usdc, balance?.error]);
+    const now = JSON.stringify([current?.wallet.name, current?.address, waitingFor, balance?.sol, balance?.usdc, balance?.error, hedging]);
     if (now === drawn) return;
     drawn = now;
     const inSlot = slot.contains(document.activeElement);
@@ -195,7 +380,7 @@
 
   function emptyView() {
     return [
-      el("p", { className: "prose" }, "Connect your own wallet to see its balance here. Gap Guard gets its address and looks up the balance on a public Solana server. It can't move anything, and it will never ask for your recovery phrase or private key."),
+      el("p", { className: "prose" }, "Connect your own wallet to see its balance here. Gap Guard gets its address and looks up the balance on a public Solana server. Connecting lets it move nothing, and it will never ask for your recovery phrase or private key."),
       el("div", { className: "actions" },
         el("button", { type: "button", className: "main", onclick: choose }, waitingFor ? `Waiting for ${waitingFor}…` : "Connect wallet")),
     ];
@@ -215,7 +400,7 @@
           el("div", { className: "right" }, holds),
           el("div", { className: "right act" }, el("button", { type: "button", className: "quiet", onclick: disconnect }, "Disconnect")))),
       balance?.error ? el("p", { className: "small loss prose" }, balance.error) : null,
-      el("p", { className: "small soft prose" }, "Gap Guard can only look at this wallet. It doesn't pay for hedges, and nothing here can move your money."),
+      ...(live() ? hedgingView() : [el("p", { className: "small soft prose" }, "Hedges are practice for now, so this wallet doesn't pay for them. Gap Guard can only look at it.")]),
       el("div", { className: "actions" }, el("button", { type: "button", className: "quiet", onclick: loadBalance }, "Update balance")),
     ].filter(Boolean);
   }
@@ -240,12 +425,14 @@
   });
 
   window.addEventListener("gapguard:state", () => {
-    if (current && balance && Date.now() - balance.at > BALANCE_MAX_AGE_MS) void loadBalance();
+    if (current && balance && Date.now() - balance.at > BALANCE_MAX_AGE_MS) { void loadBalance(); void loadHedging(); }
   });
 
   /* ---------- start ---------- */
 
   render();
+  void loadHedging();
+  setInterval(checkApproval, APPROVAL_POLL_MS);
   // The two halves of the Wallet Standard handshake: wallets that load after us, and before us.
   const api = Object.freeze({ register });
   window.addEventListener("wallet-standard:register-wallet", (e) => e.detail(api));

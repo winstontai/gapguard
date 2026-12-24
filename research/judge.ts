@@ -1,13 +1,9 @@
 /** Step 2: judge the chosen rule on token prices, which played no part in choosing it. */
 import { average, intervals, score, TICKERS, type Row } from "./measure.js";
-import { RULES } from "./rules.js";
+import { CHOSEN, RULES, SHIPPED } from "./rules.js";
 import { historyRows, p1 } from "./select.js";
 import { SCENARIOS, tokenRows } from "./tokens.js";
 
-/** Printed by select.ts. */
-export const CHOSEN = "sized to the 25th percentile (half-life 5, gaps and days)";
-/** Added after the result above it was known: the same forecast as a yes or no, which is easier to ask a person about. */
-export const SHIPPED = "riskiest 20% (half-life 5, gaps and days)";
 const names = [CHOSEN, SHIPPED, "always", "weekends and holidays", "earnings nights"];
 
 for (const sc of SCENARIOS) {

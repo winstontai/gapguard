@@ -11,12 +11,13 @@ import { getLivePrice } from "../market/priceFeed.js";
 import type { Settings } from "../settings.js";
 import { getRawTokenBalance } from "../wallet/balances.js";
 import { getConnection } from "../wallet/connection.js";
-import { loadKeypair } from "../wallet/keypair.js";
+import type { HedgeWallet } from "../wallet/hedgeWallet.js";
 import { getTxOutcome } from "../wallet/send.js";
 import { resolveTicker, type XStockEntry } from "../xstocks/resolver.js";
 import { closeShort, repayLoan, sellBorrowed } from "./executor.js";
 import { isHedgeRunning, withHedgeLock } from "./journal.js";
 import { getShortContext } from "./kamino.js";
+import { hedgeWalletAt } from "./wallets.js";
 import { logger } from "../logger.js";
 
 /** Finishing a short means selling at today's price, so it's only done while the request is still fresh. */
@@ -119,7 +120,7 @@ function lastStep(steps: HedgeStep[], name: HedgeStepName): HedgeStep | undefine
 interface Loaded {
   steps: HedgeStep[];
   xstock: XStockEntry;
-  owner: ReturnType<typeof loadKeypair>["publicKey"];
+  wallet: HedgeWallet;
 }
 
 /** Shared first half of recovery. A RecoveryResult back means there is nothing further to do. */
@@ -130,20 +131,25 @@ async function load(hedge: PendingHedge): Promise<Loaded | RecoveryResult> {
     return { hedge, outcome: "waiting", message: "a transaction is still in flight; checking again shortly" };
   }
   const steps = listHedgeSteps(hedge.id);
-  const owner = loadKeypair().publicKey;
-  const other = steps.find((s) => s.data.owner !== owner.toBase58());
-  if (other) {
-    return stop(hedge, `it was placed from a different wallet (${other.data.owner}), so it can't be finished from this one. Check that wallet's position.`);
+  const address = steps[0]?.data.owner;
+  if (!address) return stop(hedge, "it stopped before anything was sent, so no funds moved.");
+  const wallet = hedgeWalletAt(address);
+  if (!wallet) {
+    return stop(hedge, `it was paid from a wallet that isn't connected any more (${address}), so it can't be finished from here. Check that wallet's position.`);
   }
-  return { steps, xstock, owner };
+  return { steps, xstock, wallet };
 }
+
+/** Finishing needs a signature, and nobody may be there to give one, so this doesn't sit waiting for it. */
+const NEEDS_YOU = "Your wallet has to approve the rest.";
 
 const PAUSED = "hedging is paused, so nothing was signed; /resume lets it finish";
 
 async function recoverOpen(hedge: PendingHedge, settings: Settings, now: number): Promise<RecoveryResult> {
   const loaded = await load(hedge);
   if ("outcome" in loaded) return loaded;
-  const { steps, xstock, owner } = loaded;
+  const { steps, xstock, wallet } = loaded;
+  const { owner } = wallet;
   const fill = (priceUsd: number | undefined) => ({ usdAmount: hedge.usdAmount, priceUsd: priceUsd ?? hedge.priceUsd });
 
   const borrow = lastStep(steps, "borrow");
@@ -180,18 +186,22 @@ async function recoverOpen(hedge: PendingHedge, settings: Settings, now: number)
         `/unwind ${xstock.ticker} all repays the loan, then /hedge again if you still want it.`
     );
   }
+  if (wallet.interactive) {
+    return stop(hedge, `${qty.toFixed(6)} ${xstock.ticker} was borrowed but not sold, so you are NOT hedged. ${NEEDS_YOU} Close the hedge to repay the loan, then hedge again if you still want it.`);
+  }
   if (settings.paused) return { hedge, outcome: "waiting", message: PAUSED };
 
   const live = await getLivePrice(xstock.mint);
   if (!live) throw new Error(`no live price for ${xstock.ticker} to check the sale against`);
-  const { priceUsd } = await sellBorrowed(hedge.id, xstock, qtyBase, live.usdPrice);
+  const { priceUsd } = await sellBorrowed(hedge.id, wallet, xstock, qtyBase, live.token);
   return complete(hedge, fill(priceUsd), `sold the borrowed ${qty.toFixed(6)} ${xstock.ticker}, so the short is open`);
 }
 
 async function recoverUnwind(hedge: PendingHedge, settings: Settings): Promise<RecoveryResult> {
   const loaded = await load(hedge);
   if ("outcome" in loaded) return loaded;
-  const { steps, xstock, owner } = loaded;
+  const { steps, xstock, wallet } = loaded;
+  const { owner } = wallet;
 
   const landed = steps.filter((s) => s.status === "confirmed");
   if (landed.length === 0) {
@@ -203,7 +213,8 @@ async function recoverUnwind(hedge: PendingHedge, settings: Settings): Promise<R
   const target = BigInt(first?.data.qtyBase ?? "0");
   const targetQty = Number(target) / 10 ** xstock.decimals;
   const priceUsd = first?.data.priceUsd ?? hedge.priceUsd;
-  const fill = { usdAmount: targetQty * priceUsd, priceUsd };
+  const shares = first?.data.shares ?? 1;
+  const fill = { usdAmount: targetQty * shares * priceUsd, priceUsd };
   const closeAll = landed.some((s) => s.data.closeAll);
   const repaid = landed.some((s) => s.step === "repay");
 
@@ -220,17 +231,18 @@ async function recoverUnwind(hedge: PendingHedge, settings: Settings): Promise<R
   if (closeAll && debt > targetQty * 1.02) {
     return stop(hedge, `the loan is now larger than the one being closed, so it was left alone. /unwind ${xstock.ticker} all closes it.`);
   }
+  if (wallet.interactive) return stop(hedge, `the ${xstock.ticker} hedge is only partly closed. ${NEEDS_YOU} Close it again to finish.`);
   if (settings.paused) return { hedge, outcome: "waiting", message: PAUSED };
 
   if (closeAll) {
     const live = await getLivePrice(xstock.mint);
-    const { detail } = await closeShort(hedge.id, xstock, "all", live?.usdPrice ?? priceUsd, RESUME_BUFFER_BPS);
+    const { detail } = await closeShort(hedge.id, wallet, xstock, "all", live?.token ?? { usd: priceUsd * shares, shares }, RESUME_BUFFER_BPS);
     return complete(hedge, fill, detail);
   }
 
   const held = await getRawTokenBalance(owner, xstock.mint);
   const amount = held < target ? held : target;
   if (amount === 0n) return stop(hedge, "the xStock bought for the repay is no longer in the wallet, so the loan is still open.");
-  await repayLoan(hedge.id, xstock, amount, amount, priceUsd);
-  return complete(hedge, { usdAmount: (Number(amount) / 10 ** xstock.decimals) * priceUsd, priceUsd }, "repaid the loan with the xStock already bought");
+  await repayLoan(hedge.id, wallet, xstock, { amount, qtyBase: amount, withdraw: false }, { priceUsd, shares });
+  return complete(hedge, { usdAmount: (Number(amount) / 10 ** xstock.decimals) * shares * priceUsd, priceUsd }, "repaid the loan with the xStock already bought");
 }

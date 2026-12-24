@@ -277,7 +277,7 @@ describe("background work", () => {
 
   it("alerts each person about their own stocks at their own threshold, reading each price once", async () => {
     const sent: [number, string][] = [];
-    const gap = vi.fn(async (x: string) => ({ xstockTicker: x, underlyingTicker: x.slice(0, -1), livePrice: 95, referenceClose: 100, referenceCloseDate: "2026-12-24", gapPct: -5, marketOpen: false }));
+    const gap = vi.fn(async (x: string) => ({ xstockTicker: x, underlyingTicker: x.slice(0, -1), livePrice: 95, token: { usd: 95, shares: 1 }, referenceClose: 100, referenceCloseDate: "2026-12-24", gapPct: -5, marketOpen: false }));
     await runAsUser(benId, async () => void (await ben.post("/api/holdings", { ticker: "TSLA", shares: 2 })));
     const isOpen = false;
     const reopening = new Date(Date.now() + HOUR);
@@ -450,7 +450,7 @@ describe("accounts over the web", () => {
   it("deleting an account removes everything of theirs and nothing of anyone else's", async () => {
     expect((await owner.post("/api/auth/confirm", { password: OWNER.password })).status).toBe(200);
     expect((await owner.post("/api/account/delete")).status).toBe(400);
-    const tables = ["sessions", "secrets", "alerts", "settings_overrides", "holdings", "brokerage_accounts", "hedge_ledger", "hedge_proposals", "one_time_codes", "sent_notices"];
+    const tables = ["sessions", "secrets", "alerts", "settings_overrides", "holdings", "brokerage_accounts", "hedge_ledger", "hedge_proposals", "one_time_codes", "sent_notices", "user_wallets", "limited_wallets"];
     const rows = (id: number) => tables.map((t) => getDb().prepare(`SELECT COUNT(*) FROM ${t} WHERE user_id = ?`).pluck().get(id) as number);
     const before = rows(anaId);
     expect((await ben.post("/api/account/delete")).status).toBe(200);

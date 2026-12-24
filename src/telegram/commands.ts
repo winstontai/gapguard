@@ -21,11 +21,11 @@ import { hedgePnlAt } from "../market/reconcileMath.js";
 import { resolveXStockFor, listSupportedUnderlyingTickers } from "../xstocks/underlying.js";
 import { resolveTicker } from "../xstocks/resolver.js";
 import { recordHedge, type HedgeOutcome, type HedgeSide } from "../hedge/executor.js";
-import { getKaminoAccount } from "../hedge/kamino.js";
+import { hedgeAddresses, readHedgeAccounts } from "../hedge/wallets.js";
 import { readLiquidationRisk, trackedXStocks } from "../hedge/safety.js";
 import { USDC_MINT } from "../hedge/jupiter.js";
 import { getRawTokenBalance, getSolBalance } from "../wallet/balances.js";
-import { loadKeypair } from "../wallet/keypair.js";
+import { PublicKey } from "@solana/web3.js";
 import { escapeMd, formatReconciliation, pct, signedUsd, usd } from "./format.js";
 import { logger } from "../logger.js";
 
@@ -50,17 +50,17 @@ function describeHedge(o: HedgeOutcome): string {
 async function shortLines(): Promise<string[]> {
   if (isLiveMode) {
     const xstocks = trackedXStocks();
-    const account = await getKaminoAccount(
-      loadKeypair().publicKey.toBase58(),
-      xstocks.map((x) => x.mint)
-    );
-    if (!account.obligationExists) return ["*Kamino:* no position"];
-    const risk = await readLiquidationRisk(account);
-    return [
-      `*Kamino:* ${usd(account.collateralUsd)} collateral, LTV ${(account.ltv * 100).toFixed(1)}% (liquidates at ${(account.liquidationLtv * 100).toFixed(1)}%)`,
-      ...(risk && risk.level !== "ok" ? [`${risk.level === "urgent" ? "🚨" : "⚠️"} *Near liquidation:* ${risk.bufferPct.toFixed(1)}% further rise liquidates it`] : []),
-      ...xstocks.filter((x) => account.debts.has(x.mint)).map((x) => `  short ${account.debts.get(x.mint)?.toFixed(4)} ${x.ticker}`),
-    ];
+    const lines: string[] = [];
+    for (const { account } of await readHedgeAccounts(xstocks.map((x) => x.mint))) {
+      if (!account.obligationExists) continue;
+      const risk = await readLiquidationRisk(account);
+      lines.push(
+        `*Kamino:* ${usd(account.collateralUsd)} collateral, LTV ${(account.ltv * 100).toFixed(1)}% (liquidates at ${(account.liquidationLtv * 100).toFixed(1)}%)`,
+        ...(risk && risk.level !== "ok" ? [`${risk.level === "urgent" ? "🚨" : "⚠️"} *Near liquidation:* ${risk.bufferPct.toFixed(1)}% further rise liquidates it`] : []),
+        ...xstocks.filter((x) => account.debts.has(x.mint)).map((x) => `  short ${account.debts.get(x.mint)?.toFixed(4)} ${x.ticker}`)
+      );
+    }
+    return lines.length > 0 ? lines : ["*Kamino:* no position"];
   }
 
   const lines: string[] = [];
@@ -91,7 +91,7 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
         "/hedge, /unwind — short an xStock through Kamino (real in mainnet-live, simulated otherwise)",
         "/protect — ask before each hedge, hedge automatically, or off",
         "/report — what happened across the last close → open",
-        "/wallet — hot wallet address and balances",
+        "/wallet — the wallet that pays for hedges, and its balances",
       ].join("\n"),
       { parse_mode: "Markdown" }
     )
@@ -290,14 +290,15 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
   });
 
   bot.command("wallet", async (ctx) => {
-    if (!config.WALLET_PRIVATE_KEY && !config.WALLET_KEYPAIR_PATH) {
-      return ctx.reply(`No hot wallet is set up, and none is needed while hedges are simulated. Mode: ${config.RUN_MODE}`);
+    const address = hedgeAddresses()[0];
+    if (!address) {
+      return ctx.reply(isLiveMode ? "No wallet is set up to pay for hedges yet. Connect one on the dashboard." : `No wallet pays for hedges while they are simulated. Mode: ${config.RUN_MODE}`);
     }
     try {
-      const owner = loadKeypair().publicKey;
+      const owner = new PublicKey(address);
       const [sol, usdcRaw] = await Promise.all([getSolBalance(owner), getRawTokenBalance(owner, USDC_MINT)]);
       return await ctx.reply(
-        [`Hot wallet: ${owner.toBase58()}`, `SOL: ${sol.toFixed(4)}`, `USDC: ${usd(Number(usdcRaw) / 1e6)}`, `Mode: ${config.RUN_MODE}`].join("\n")
+        [`Pays for hedges: ${address}`, `SOL: ${sol.toFixed(4)}`, `USDC: ${usd(Number(usdcRaw) / 1e6)}`, `Mode: ${config.RUN_MODE}`].join("\n")
       );
     } catch (err) {
       logger.warn({ err }, "wallet command failed");

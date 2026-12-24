@@ -135,7 +135,7 @@ Everything is on one page, and it refreshes every 20 seconds.
 - **Stop hedging** is always in the header. The strip at the very top says whether hedges are practice or real money.
 
 To see every state with sample data, run `npm run preview:ui` and open
-http://127.0.0.1:8790/?scene=ask (also `planned`, `auto`, `open`, `empty`, `paused`, `failed` and `real`).
+http://127.0.0.1:8790/?scene=ask (also `results`, `planned`, `auto`, `open`, `empty`, `paused`, `failed` and `real`).
 
 The server binds to loopback only, and action routes additionally require a loopback client, because
 in `mainnet-live` those buttons sign transactions. Refusals from the risk limits surface in the UI
@@ -183,7 +183,7 @@ Gap Guard only alerts: it never closes a short or adds collateral by itself.
 Dry-run modes record the same trades at the live price without signing. `/report`'s P&L math is
 identical in both modes.
 
-## Funding the hot wallet
+## What a hedge needs
 
 You don't need any money to try Gap Guard: dry-run mode uses live prices without signing, and
 `npm run fork:e2e` exercises the real hedge path with fake funds. The numbers below only matter for
@@ -255,6 +255,9 @@ Gap Guard can hedge part of your holdings through the hours your broker is close
 
 - **Which nights.** Before each close it forecasts the size of the coming gap from the stock's recent moves. It acts when
   that is in the top fifth of the past year, or every night if you choose so.
+- **Company results** make a night risky however calm the prices were. NVIDIA's dates come from its investor calendar. Tesla's can't
+  be read by a program, so they are estimated from last year's SEC filing and marked as not confirmed. When a date is
+  missing or a source is down, the stock says so instead of showing a usual night.
 - **When.** It asks up to 5 hours before the close, so you don't have to be awake for it. The hedge opens from 10 minutes
   before the close. After a close it can still open for 2 hours, then never: it doesn't chase a fall.
 - **How much.** `hedgePct` of the holding's value (default 50%), then cut to the per-hedge, daily and open-hedge limits.
@@ -276,8 +279,8 @@ there is something to approve. It doesn't touch your data.
 ### Does it help?
 
 As insurance, yes, at a price. Tested on token prices since July 2025, hedging whole holdings on risky nights removed 22% of
-the average loss in the worst 5% of openings (95% interval 9% to 34%). It isn't proven that it picks nights better than
-chance, and it costs money on most of them. Hedging $1,000 on risky nights costs roughly $58 (TSLA) to $307 (QQQ) a year.
+the average loss in the worst 5% of openings (95% interval 9% to 34%). In a later test, adding company results nights raised that to 27% (14% to 39%).
+It isn't proven that it picks nights better than chance, and it costs money on most of them. Hedging $1,000 on risky nights costs roughly $71 (TSLA) to $307 (QQQ) a year.
 Holding less of a stock lowers the same risk without those costs.
 
 The first version waited for a 2% drop. That made bad openings worse in one half of the data and better in the other, so it
@@ -297,7 +300,7 @@ Optional — leave the token blank to run dashboard-only.
 | `/protect ask\|auto\|off` | How much automatic protection may do by itself |
 | `/approve <ID>`, `/decline <ID>` | Answer a proposed hedge |
 | `/report` | Reconciliation for the most recent close → open |
-| `/wallet` | Hot wallet address, SOL and USDC balances |
+| `/wallet` | The wallet that pays for hedges, and its balances |
 | `/pause`, `/resume` | Kill switch |
 | `/limits maxPerHedge <USD>`, `/limits maxDaily <USD>`, `/limits maxOpen <USD>`, `/limits gapThreshold <PCT>` | Adjust limits |
 
@@ -317,6 +320,27 @@ GME, MCD, KO, INTC, CRCL. Shorting additionally depends on Kamino lending the xS
 - The Tessera/PreStocks/Sunrise entries in `data/xstocks.json`: private companies or non-equity
   instruments with no real NYSE/Nasdaq close to gap against.
 
+## Paying for hedges
+
+Hedges are simulated unless `RUN_MODE=mainnet-live`. With real money on, a user connects Phantom,
+Solflare or Backpack and signs a one-time message to show the wallet is theirs. Then either:
+
+- **Their own wallet pays, and asks them each time**, for opening and again for closing. A hedge stays
+  open until they approve closing it. Gap Guard sends exactly what was approved, or nothing.
+- **A separate wallet pays, so Gap Guard can act while they are away.** It is a [Swig](https://github.com/anagrambuild/swig-protocol-sdk)
+  smart wallet that the user owns. **Not available with real money
+  yet:** it needs more testing first, so it only works on a local copy of Solana. Gap Guard holds a key to it that Solana limits to lending, swaps and a
+  limited amount of USDC and of each stock the user holds, which refills about every 36 hours. The user can cancel that key or take the money out at any time.
+
+**The worst case for the separate wallet:** the limits can't say where a swap pays out, so someone who stole
+Gap Guard's key could take up to the limit each time it refills, and in the end everything in it. For $50 hedges
+of QQQ that is about $380 each time, and more with more stocks. The first two times can come close together.
+The limits count Solana's slots, so they refill sooner if Solana gets faster: under a day once slots take less than
+144 ms (217 ms in December 2026). They can't touch the user's own wallet. Swig itself can be updated by its makers.
+
+`npm run fork:wallets -- approve|away|limited|cancel-open|night-approve|night-limited` tests all of this on a local copy of mainnet, and
+`npm run fork:refusals` plays a thief with the key and shows what Solana refuses.
+
 ## Setup
 
 ```bash
@@ -326,9 +350,9 @@ npm run dev
 ```
 
 Every value in `.env.example` has a working default, so the file runs as-is. Worth setting:
-- `WALLET_KEYPAIR_PATH`: a **dedicated burner keypair** stored outside the repo, and outside
-  OneDrive or any other synced folder. **Only `mainnet-live` requires one** - dry-run never signs,
-  so leave it blank to look around.
+- `TEST_WALLET`, `WALLET_PRIVATE_KEY`, `WALLET_KEYPAIR_PATH`: a throwaway key for tests on a local copy
+  of Solana. Leave them alone otherwise. Real hedges are paid from the wallet a user connects and
+  confirms on the dashboard (see "Paying for hedges").
 - `TELEGRAM_BOT_TOKEN` / `TELEGRAM_OWNER_CHAT_ID`: **optional**. Leave blank for dashboard-only;
   fill them in (free, via [@BotFather](https://t.me/BotFather) and
   [@userinfobot](https://t.me/userinfobot)) to get push alerts and bot commands.
@@ -383,7 +407,7 @@ against any non-local RPC, since it signs and sends real transactions.
 
 ## Security
 
-This thing holds a hot wallet and can sign transactions, so the threat model is taken seriously.
+With real money on, this moves funds from people's wallets, so the threat model is taken seriously.
 
 **The dashboard is the sharpest edge.** Binding to loopback is not enough on its own: a malicious
 page in your own browser can also reach `127.0.0.1`, and a "simple" cross-origin POST (a `text/plain`
@@ -410,9 +434,11 @@ escaped, since error text comes from upstream APIs rather than from this app.
 - Raising a limit, turning on automatic hedging or changing the account needs a password typed in the last 15 minutes.
 - Broker sign-ins and two-factor keys are encrypted (AES-256-GCM), each tied to its user and purpose.
 
-**Wallet and secrets.** Use a dedicated burner keypair kept outside the repo and outside any synced
-folder. `.env` and `wallet*.json` are gitignored, and the logger redacts key-shaped values so a
-secret can't leak through a log line. Nothing ever prints a private key.
+**Wallets.** Users' own keys never reach Gap Guard. A connected address counts for nothing until its owner
+signs a one-time message. What a wallet sends back has to match what it was asked to sign: only fee settings
+and the wallet's own safety checks may differ. The key to a separate wallet is encrypted like broker sign-ins,
+is different for every user, and is held to the limits in `src/wallet/limitedWallet.ts` by Solana itself. A key
+in `.env` works only with `TEST_WALLET=true` and a local copy of Solana. The logger redacts key-shaped values.
 
 **Spending.** Per-hedge, daily and total open caps (the last follows the daily cap until you set it), a minimum interval, an LTV ceiling and the `/pause` kill
 switch are enforced in `src/hedge/riskLimits.ts`, not in config — editing `.env` changes the numbers,
@@ -423,8 +449,8 @@ risk, but still respect the kill switch.
 concatenation. There is no `eval`, no shell execution, and no user-controlled file path anywhere in
 the codebase.
 
-**Dependencies.** `npm audit` reports 20 advisories (12 high, 8 moderate), every one of them
-transitive through `@kamino-finance/klend-sdk` and `@solana/web3.js` — mostly `bigint-buffer`,
+**Dependencies.** `npm audit` reports 22 advisories (13 high, 9 moderate), all through
+`@kamino-finance/klend-sdk`, `@solana/web3.js` and the Swig SDK that uses it — mostly `bigint-buffer`,
 `toml`, `uuid` and `stream-json`. None are reachable from untrusted input in this app's usage, and
 `npm audit fix --force` downgrades the Kamino SDK past the API this project is built on. They're
 documented rather than silently "fixed".
@@ -455,7 +481,6 @@ documented rather than silently "fixed".
   Jupiter USD price can be off by that multiplier.
 - **`/report` uses current share counts**, not your holdings as they were during the closed session.
   It counts a hedge only in the close → open window where it was placed.
-- **The automatic post-open report lives in memory** — after a restart, run `/report` manually.
 
 ## Tests
 

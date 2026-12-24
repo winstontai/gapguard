@@ -375,7 +375,7 @@ describe("moomoo connection", () => {
 });
 
 describe("prices for a large portfolio", () => {
-  const price = (mint: string): LivePrice => ({ mint, usdPrice: 1, priceChange24h: null, updatedAt: new Date() });
+  const price = (mint: string): LivePrice => ({ mint, usdPrice: 1, token: { usd: 1, shares: 1 }, priceChange24h: null, updatedAt: new Date() });
 
   it("asks once for all tickers, again once the prices are old, and doesn't remember a failure", async () => {
     let now = 0;

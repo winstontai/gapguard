@@ -24,7 +24,7 @@ describe("Telegram commands", () => {
       ["/approve 99", /no such hedge/],
       ["/decline 99", /no such hedge/],
       ["/report", /report unavailable|close → /],
-      ["/wallet", /No hot wallet is set up/],
+      ["/wallet", /No wallet pays for hedges while/],
       ["/pause", /Paused/],
       ["/hedge QQQ 50", /Refused: hedging is paused/],
       ["/resume", /Resumed/],

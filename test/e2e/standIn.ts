@@ -44,7 +44,11 @@ export class StandIn {
   bars: Record<string, Bar[]> = {};
   /** US stock positions the broker reports. */
   positions: { symbol: string; units: number }[] = [];
-  down = { prices: false, closes: false, broker: false, telegram: false };
+  /** When each company filed results with the SEC, by its number there. */
+  filings: Record<string, number[]> = {};
+  /** NVIDIA's investor calendar: titles and Pacific times such as "02/24/2027 14:00:00". */
+  calendar: { Title: string; StartDate: string }[] = [];
+  down = { results: false, prices: false, closes: false, broker: false, telegram: false };
   telegramToken = BOT_TOKEN;
   readonly messages: TelegramMessage[] = [];
   /** Messages Telegram refused, which the user never sees. */
@@ -122,6 +126,14 @@ export class StandIn {
         },
       });
     }
+
+    if (path.startsWith("/submissions/CIK")) {
+      const times = this.filings[path.slice("/submissions/CIK".length, -".json".length)];
+      if (this.down.results || !times) return this.send(res, 503, {});
+      const recent = { form: times.map(() => "8-K"), items: times.map(() => "2.02,9.01"), acceptanceDateTime: times.map((at) => new Date(at).toISOString()) };
+      return this.send(res, 200, { filings: { recent } });
+    }
+    if (path === "/feed/Event.svc/GetEventList") return this.down.results ? this.send(res, 503, {}) : this.send(res, 200, { GetEventListResult: this.calendar });
 
     // No DEX history: the app has to manage with what it recorded itself.
     if (path.startsWith("/api/v2/networks/")) return this.send(res, 200, { data: [] });

@@ -2,6 +2,7 @@ import { config, isLiveMode } from "../config.js";
 import { listBrokerAccounts } from "../brokerage/store.js";
 import { brokerageStatus } from "../brokerage/sync.js";
 import { recordHedge, type HedgeOutcome } from "../hedge/executor.js";
+import { hedgeWalletMode, type HedgeWalletMode } from "../hedge/wallets.js";
 import { simulatedOpenUsd } from "../hedge/openShorts.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
 import { logger } from "../logger.js";
@@ -31,7 +32,6 @@ import {
 } from "./plan.js";
 import {
   closeInterruptedProposals,
-  expireProposals,
   findSessionProposal,
   getProposal,
   insertProposal,
@@ -54,12 +54,6 @@ const DUST_USD = 1;
 /** A request that can't be carried out, with a message meant for the user. */
 export class ProtectionError extends Error {}
 
-/**
- * Who can sign for a hedge. practice: nothing is signed. limited: a wallet that can act alone, within limits.
- * approve: every transaction needs the user in their own wallet. none: real mode without a usable wallet.
- */
-export type WalletMode = "practice" | "approve" | "limited" | "none";
-
 /** The user's yes came before the close, so the hedge opens then. */
 export interface Scheduled {
   scheduled: true;
@@ -78,7 +72,7 @@ export interface ProtectionDeps {
   /** Labels of brokerage accounts whose share counts may be out of date. */
   staleAccounts: () => Set<string>;
   notify: (text: string) => Promise<unknown>;
-  walletMode: () => WalletMode;
+  walletMode: () => HedgeWalletMode;
   /** False switches everything off, whatever the settings say. */
   available: boolean;
 }
@@ -91,7 +85,7 @@ const defaultDeps: ProtectionDeps = {
   execute: recordHedge,
   staleAccounts: () => staleAccountLabels(listBrokerAccounts(), brokerageStatus().error !== null, Date.now()),
   notify: notifyUser,
-  walletMode: () => "practice",
+  walletMode: hedgeWalletMode,
   // Simulation only for now. Hedging real money unattended needs more than this: see README.
   available: !isLiveMode,
 };
@@ -136,7 +130,7 @@ export class Protection {
     return this.exclusive(async () => {
       if (!this.deps.available) return;
       const now = this.deps.now();
-      expireProposals(now);
+      await this.expire((p) => p.sessionEnd <= now);
       const settings = this.settingsStore.get();
       if (settings.paused) return;
 
@@ -146,7 +140,7 @@ export class Protection {
       const session = this.deps.session(now);
       const wanted = byDollarsAtRisk(await this.look(session));
       if (settings.protectionMode === "off") return;
-      if (now >= session.closeAt + OPEN_AFTER_CLOSE_MS) return this.giveUp(session);
+      if (now >= session.closeAt + OPEN_AFTER_CLOSE_MS) return this.expire((p) => p.sessionEnd === session.reopenAt);
       if (now < this.askFrom(session)) return;
       for (const candidate of wanted) {
         try {
@@ -388,11 +382,11 @@ export class Protection {
     }
   }
 
-  /** Too long after the close: what a hedge was for may already have happened. */
-  private async giveUp(session: ClosedSession): Promise<void> {
-    for (const p of this.undecidedOpens()) {
-      if (p.sessionEnd !== session.reopenAt || !moveProposal(p.id, p.status, "expired", this.deps.now())) continue;
-      if (p.status === "approved") await this.deps.notify(`*The ${p.ticker} hedge didn't open*\n${escapeMd(p.blockedReason ?? "It couldn't be opened in time.")}`);
+  /** Drops hedges it is too late to open, because what they were for may already have happened. Someone who said yes is told. */
+  private async expire(isLate: (p: Proposal) => boolean): Promise<void> {
+    for (const p of this.undecidedOpens().filter(isLate)) {
+      if (!moveProposal(p.id, p.status, "expired", this.deps.now())) continue;
+      if (p.status === "approved") await this.deps.notify(`*The ${p.ticker} hedge didn't open*\n${escapeMd(p.blockedReason ?? "Gapguard couldn't open it in the two hours after the close.")}`);
     }
   }
 

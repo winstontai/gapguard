@@ -44,6 +44,7 @@ const gap = async (x: string): Promise<GapReading> => ({
   xstockTicker: x,
   underlyingTicker: UNDERLYING[x]!,
   livePrice: 100 + (gapPct[x] ?? 0),
+  token: { usd: 100 + (gapPct[x] ?? 0), shares: 1 },
   referenceClose: 100,
   referenceCloseDate: "2027-01-08",
   gapPct: gapPct[x] ?? 0,
@@ -64,7 +65,7 @@ const execute: typeof recordHedge = async (side, ticker, amount, settingsNow, tr
 function make(extra: Partial<ProtectionDeps> = {}): Protection {
   return new Protection(store, {
     now: () => now,
-    risk: async (ticker) => ({ sizePct: ticker === "TSLA" ? 2.4 : 1, calmerPct: risky.has(ticker) ? 91 : 40, risky: risky.has(ticker) }),
+    risk: async (ticker) => ({ sizePct: ticker === "TSLA" ? 2.4 : 1, calmerPct: risky.has(ticker) ? 91 : 40, risky: risky.has(ticker), results: null }),
     gap,
     execute: (...args) => execute(...args),
     staleAccounts: () => stale,
@@ -133,7 +134,7 @@ describe("when it hedges", () => {
 
   it("carries on with the others when one stock's risk can't be read", async () => {
     addHolding("QQQ", "QQQX", 10);
-    protection = make({ risk: async (t) => (t === "TSLA" ? Promise.reject(new Error("no closes")) : { sizePct: 1, calmerPct: 90, risky: true }) });
+    protection = make({ risk: async (t) => (t === "TSLA" ? Promise.reject(new Error("no closes")) : { sizePct: 1, calmerPct: 90, risky: true, results: null }) });
     await tick();
     expect(waiting().map((p) => p.ticker)).toEqual(["QQQ"]);
   });
