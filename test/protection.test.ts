@@ -19,7 +19,7 @@ import { assertHedgeAllowed, assertUnwindAllowed } from "../src/hedge/riskLimits
 import type { GapReading } from "../src/market/gap.js";
 import { addHolding, clearHoldings, getDb, insertHedge, listHedgeFillsBetween, listRecentHedges } from "../src/portfolio/db.js";
 import { Protection, type ProtectionDeps } from "../src/protection/engine.js";
-import { protectionShortShares } from "../src/protection/plan.js";
+import { protectionShortShares, staleAccountLabels } from "../src/protection/plan.js";
 import { SettingsStore } from "../src/settings.js";
 
 const SAT = Date.parse("2026-12-26T16:00:00Z");
@@ -237,7 +237,7 @@ describe("full trust", () => {
     expect(messages).toHaveLength(1);
 
     getDb().exec("DELETE FROM hedge_proposals; DELETE FROM holdings");
-    getDb().exec(`INSERT INTO brokerage_accounts (id, connection_id, label, status) VALUES ('a', 'c', 'Moomoo ****1', 'error');
+    getDb().exec(`INSERT INTO brokerage_accounts (id, source, connection_id, label, status) VALUES ('a', 'moomoo', 'c', 'Moomoo ****1', 'error');
       INSERT INTO holdings (ticker, xstock_ticker, shares, added_ts, account_id) VALUES ('TSLA', 'TSLAX', 10, 1, 'a')`);
     gapPct.TSLAX = -3;
     stale = new Set(["Moomoo ****1"]);
@@ -338,6 +338,22 @@ describe("closing", () => {
     protection = make();
     await tick();
     expect(ledger().at(-1)![3]).toBe("auto:reopen");
+  });
+});
+
+describe("out-of-date accounts", () => {
+  const account = (asOf: string | null, status: "ok" | "reconnect" = "ok") => ({
+    source: "snaptrade" as const, id: "a", connectionId: "c", label: "IBKR ****1", status, message: null, asOf, uncovered: [],
+  });
+  const stale = (a: ReturnType<typeof account>, syncFailed = false) => staleAccountLabels([a], syncFailed, SAT).size === 1;
+
+  it("trusts a recent read, and nothing else", () => {
+    expect(stale(account("2026-12-24T21:00:00Z"))).toBe(false);
+    expect(stale(account("2026-12-24T21:00:00Z"), true)).toBe(true);
+    expect(stale(account("2026-12-24T21:00:00Z", "reconnect"))).toBe(true);
+    expect(stale(account("2026-12-18T21:00:00Z"))).toBe(true);
+    expect(stale(account(null))).toBe(true);
+    expect(stale(account("not a date"))).toBe(true);
   });
 });
 

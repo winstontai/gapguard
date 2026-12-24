@@ -14,6 +14,9 @@ export function getDb(): Database.Database {
 
   const db = new Database(config.DATABASE_PATH);
   db.pragma("journal_mode = WAL");
+  // WAL defaults to NORMAL here, which can lose the last commits on power loss. A hedge step has to
+  // be on disk before its transaction is sent.
+  db.pragma("synchronous = FULL");
   const schema = readFileSync(join(__dirname, "schema.sql"), "utf-8");
   db.exec(schema);
 
@@ -99,14 +102,96 @@ export function insertHedge(entry: HedgeEntry): number {
   return Number(result.lastInsertRowid);
 }
 
-/** Sum of confirmed (or dry-run, so caps still mean something in demo mode) hedge USD notional in the trailing `windowMs`. */
+/** Settles a hedge that was recorded as pending when it started. */
+export function finishHedge(
+  id: number,
+  result: { status: "confirmed" | "failed"; usdAmount: number; priceUsd: number; txSignature: string | null; notes: string }
+): void {
+  getDb()
+    .prepare(
+      `UPDATE hedge_ledger SET status = @status, usd_amount = @usdAmount, price_usd = @priceUsd,
+              tx_signature = @txSignature, notes = @notes WHERE id = @id`
+    )
+    .run({ ...result, id });
+}
+
+export interface PendingHedge {
+  id: number;
+  ts: number;
+  xstockTicker: string;
+  side: "open" | "unwind";
+  usdAmount: number;
+  priceUsd: number;
+}
+
+/** Live hedges that started and never recorded an ending, oldest first. */
+export function listPendingHedges(): PendingHedge[] {
+  return getDb()
+    .prepare(
+      `SELECT id, ts, xstock_ticker AS xstockTicker, side, usd_amount AS usdAmount, price_usd AS priceUsd
+       FROM hedge_ledger WHERE status = 'pending' ORDER BY id ASC`
+    )
+    .all() as PendingHedge[];
+}
+
+export type HedgeStepName = "borrow" | "sell" | "buyback" | "repay" | "withdraw";
+
+/** What a step needs written down to be finished or checked later. Base-unit amounts are decimal strings. */
+export interface HedgeStepData {
+  owner: string;
+  qtyBase?: string;
+  /** Debt on this xStock before the borrow, in whole tokens - evidence of whether the borrow landed. */
+  debtBefore?: number;
+  priceUsd?: number;
+  /** True when the unwind is closing the whole short, not part of it. */
+  closeAll?: boolean;
+}
+
+export interface HedgeStep {
+  id: number;
+  step: HedgeStepName;
+  status: "started" | "sent" | "confirmed" | "failed";
+  signature: string | null;
+  lastValidBlockHeight: number | null;
+  data: HedgeStepData;
+}
+
+export function insertHedgeStep(hedgeId: number, step: HedgeStepName, data: HedgeStepData): number {
+  const now = Date.now();
+  const result = getDb()
+    .prepare(`INSERT INTO hedge_steps (hedge_id, step, status, data, started_ts, updated_ts) VALUES (?, ?, 'started', ?, ?, ?)`)
+    .run(hedgeId, step, JSON.stringify(data), now, now);
+  return Number(result.lastInsertRowid);
+}
+
+export function markHedgeStepSent(id: number, signature: string, lastValidBlockHeight: number): void {
+  getDb()
+    .prepare(`UPDATE hedge_steps SET status = 'sent', signature = ?, last_valid_block_height = ?, updated_ts = ? WHERE id = ?`)
+    .run(signature, lastValidBlockHeight, Date.now(), id);
+}
+
+export function settleHedgeStep(id: number, status: "confirmed" | "failed", error: string | null = null): void {
+  getDb().prepare(`UPDATE hedge_steps SET status = ?, error = ?, updated_ts = ? WHERE id = ?`).run(status, error, Date.now(), id);
+}
+
+export function listHedgeSteps(hedgeId: number): HedgeStep[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT id, step, status, signature, last_valid_block_height AS lastValidBlockHeight, data
+       FROM hedge_steps WHERE hedge_id = ? ORDER BY id ASC`
+    )
+    .all(hedgeId) as (Omit<HedgeStep, "data"> & { data: string })[];
+  return rows.map((r) => ({ ...r, data: JSON.parse(r.data) as HedgeStepData }));
+}
+
+/** Sum of confirmed, in-progress (or dry-run, so caps still mean something in demo mode) hedge USD notional in the trailing `windowMs`. */
 export function getRollingHedgeUsd(windowMs: number, now = Date.now()): number {
   const db = getDb();
   const row = db
     .prepare(
       `SELECT COALESCE(SUM(usd_amount), 0) AS total
        FROM hedge_ledger
-       WHERE side = 'open' AND status IN ('confirmed', 'dry-run') AND ts >= ?`
+       WHERE side = 'open' AND status IN ('pending', 'confirmed', 'dry-run') AND ts >= ?`
     )
     .get(now - windowMs) as { total: number };
   return row.total;
@@ -115,7 +200,7 @@ export function getRollingHedgeUsd(windowMs: number, now = Date.now()): number {
 export function getLastHedgeTs(): number | null {
   const db = getDb();
   const row = db
-    .prepare(`SELECT MAX(ts) AS lastTs FROM hedge_ledger WHERE status IN ('confirmed', 'dry-run')`)
+    .prepare(`SELECT MAX(ts) AS lastTs FROM hedge_ledger WHERE status IN ('pending', 'confirmed', 'dry-run')`)
     .get() as { lastTs: number | null };
   return row.lastTs;
 }

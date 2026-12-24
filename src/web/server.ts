@@ -23,13 +23,24 @@ import {
 import { recordHedge } from "../hedge/executor.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
 import { getKaminoAccount } from "../hedge/kamino.js";
-import { brokerageEnabled, createConnectLink, lastSyncError, syncNow } from "../brokerage/sync.js";
+import {
+  brokerageStatus,
+  createConnectLink,
+  disconnectMoomoo,
+  finishMoomooSignIn,
+  MOOMOO_CALLBACK_PATH,
+  startMoomooSignIn,
+  syncNow,
+} from "../brokerage/sync.js";
+import { MoomooError } from "../brokerage/moomoo.js";
 import { listBrokerAccounts } from "../brokerage/store.js";
 import { SnapTradeError } from "../brokerage/snaptrade.js";
+import { readLiquidationRisk, trackedXStocks } from "../hedge/safety.js";
+import type { LiquidationRisk } from "../hedge/liquidation.js";
 import { checkRequest } from "./guard.js";
 import { USDC_MINT } from "../hedge/jupiter.js";
-import { resolveTicker, type XStockEntry } from "../xstocks/resolver.js";
-import { listMappedXStockTickers, listSupportedUnderlyingTickers, resolveXStockFor } from "../xstocks/underlying.js";
+import { resolveTicker } from "../xstocks/resolver.js";
+import { listSupportedUnderlyingTickers, resolveXStockFor } from "../xstocks/underlying.js";
 import { getRawTokenBalance, getSolBalance } from "../wallet/balances.js";
 import { loadKeypair } from "../wallet/keypair.js";
 import { telegramEnabled } from "../telegram/bot.js";
@@ -99,14 +110,13 @@ async function shortsView(): Promise<{
   debtUsd?: number;
   ltv?: number;
   liquidationLtv?: number;
+  risk?: LiquidationRisk | null;
   positions: ShortPositionView[];
   error?: string;
 }> {
   try {
     if (isLiveMode) {
-      const xstocks = listMappedXStockTickers()
-        .map((ticker) => resolveTicker(ticker))
-        .filter((x): x is XStockEntry => x !== undefined);
+      const xstocks = trackedXStocks();
       const account = await getKaminoAccount(
         loadKeypair().publicKey.toBase58(),
         xstocks.map((x) => x.mint)
@@ -124,6 +134,7 @@ async function shortsView(): Promise<{
         debtUsd: account.debtUsdBorrowFactorAdjusted,
         ltv: account.ltv,
         liquidationLtv: account.liquidationLtv,
+        risk: await readLiquidationRisk(account),
         positions,
       };
     }
@@ -183,7 +194,7 @@ async function buildState(settingsStore: SettingsStore, protection: Protection):
     permission: protection.permissionView(),
     proposals: protection.proposalsView(),
     totalExposure: holdings.reduce((sum, h) => sum + (h.exposure ?? 0), 0),
-    brokerage: { enabled: brokerageEnabled, accounts: listBrokerAccounts(), error: lastSyncError() },
+    brokerage: { ...brokerageStatus(), accounts: listBrokerAccounts() },
     shorts,
     wallet,
     limits: {
@@ -216,12 +227,15 @@ async function buildReport(): Promise<Array<Reconciliation | { xstockTicker: str
  * Binds to 127.0.0.1 only, and mutating routes additionally require a loopback client, because
  * these endpoints can sign transactions in mainnet-live.
  */
-export function startWebServer(settingsStore: SettingsStore, protection: Protection): () => void {
+export function startWebServer(settingsStore: SettingsStore, protection: Protection, onListening: () => void): () => void {
   const page = join(__dirname, "index.html");
 
   const server = createServer((req, res) => {
     void (async () => {
-      const url = new URL(req.url ?? "/", `http://127.0.0.1:${config.WEB_PORT}`);
+      // A path like "//" isn't a valid URL. Left to throw here, it would take the whole process down.
+      const base = `http://127.0.0.1:${config.WEB_PORT}`;
+      if (!URL.canParse(req.url ?? "/", base)) return json(res, 400, { error: "bad request path" });
+      const url = new URL(req.url ?? "/", base);
       const route = `${req.method} ${url.pathname}`;
 
       const guard = checkRequest({
@@ -244,6 +258,21 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
           return;
         }
         if (route === "GET /api/state") return json(res, 200, await buildState(settingsStore, protection));
+        if (route === `GET ${MOOMOO_CALLBACK_PATH}`) {
+          // moomoo sends the browser back here. The one-time state inside is checked before anything is saved.
+          const failure = await finishMoomooSignIn({ code: url.searchParams.get("code"), state: url.searchParams.get("state") }).then(
+            () => null,
+            errMessage
+          );
+          const text = (failure ?? "Moomoo is connected. You can close this tab.").replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+          res.writeHead(failure ? 400 : 200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+          });
+          res.end(`<!doctype html><meta charset="utf-8"><title>Gap Guard</title><p style="font:16px system-ui;margin:3em">${text}</p>`);
+          return;
+        }
         if (route === "GET /api/report") return json(res, 200, await buildReport());
 
         if (req.method === "POST") {
@@ -276,8 +305,14 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
           }
 
           if (url.pathname === "/api/brokerage/connect") {
-            const reconnect = typeof body.connectionId === "string" ? body.connectionId : undefined;
-            return json(res, 200, { url: await createConnectLink(reconnect) });
+            if (body.broker === "MOOMOO") return json(res, 200, { url: await startMoomooSignIn() });
+            const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+            return json(res, 200, { url: await createConnectLink({ reconnect: text(body.connectionId), broker: text(body.broker) }) });
+          }
+
+          if (url.pathname === "/api/brokerage/moomoo/disconnect") {
+            disconnectMoomoo();
+            return json(res, 200, { disconnected: true });
           }
 
           if (url.pathname === "/api/brokerage/sync") return json(res, 200, await syncNow());
@@ -320,7 +355,7 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
         json(res, 404, { error: "no such route" });
       } catch (err) {
         // Refusals and bad input are the caller's problem; anything else is ours.
-        const status = isRefusal(err) ? 400 : err instanceof SnapTradeError ? 502 : 500;
+        const status = isRefusal(err) ? 400 : err instanceof SnapTradeError || err instanceof MoomooError ? 502 : 500;
         logger.warn({ err, route, status }, "dashboard request failed");
         json(res, status, { error: errMessage(err) });
       }
@@ -329,6 +364,7 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
 
   server.listen(config.WEB_PORT, "127.0.0.1", () => {
     logger.info(`dashboard on http://127.0.0.1:${config.WEB_PORT}`);
+    onListening();
   });
 
   return () => server.close();

@@ -31,7 +31,7 @@ import {
 import { config } from "../config.js";
 import { getConnection } from "../wallet/connection.js";
 import { loadKeypair } from "../wallet/keypair.js";
-import { sendAndConfirmRaw, simulateRaw, type SimulationResult } from "../wallet/send.js";
+import { sendAndConfirmRaw, simulateRaw, TxRejectedError, type OnSigned, type SimulationResult } from "../wallet/send.js";
 import { USDC_MINT } from "./jupiter.js";
 
 const rpc = createSolanaRpc(config.SOLANA_RPC_URL);
@@ -72,6 +72,11 @@ function reserveFor(market: KaminoMarket, mint: string): KaminoReserve {
   return reserve;
 }
 
+/** Debt-side risk multiplier for borrowing this reserve against USDC. */
+function borrowFactorFor(market: KaminoMarket, reserve: KaminoReserve): number {
+  return market.getMaxAndLiquidationLtvAndBorrowFactorForPair(reserveFor(market, USDC_MINT).address, reserve.address).borrowFactor;
+}
+
 export interface KaminoAccount {
   obligationExists: boolean;
   collateralUsd: number;
@@ -80,21 +85,39 @@ export interface KaminoAccount {
   liquidationLtv: number;
   /** Outstanding debt per requested xStock mint, in whole tokens. Zero debts are omitted. */
   debts: Map<string, number>;
+  /** What each of those debts is valued at, for checking liquidation risk against a fresher price. */
+  debtPricing: DebtPricing[];
+}
+
+export interface DebtPricing {
+  mint: string;
+  qty: number;
+  /** The price Kamino itself is using, which can lag the live market while the stock market is shut. */
+  oraclePriceUsd: number;
+  borrowFactor: number;
 }
 
 async function readAccount(market: KaminoMarket, owner: string, xstockMints: string[]): Promise<KaminoAccount> {
   const obligation = await market.getObligationByWallet(address(owner), new VanillaObligation(PROGRAM_ID));
   if (!obligation) {
-    return { obligationExists: false, collateralUsd: 0, debtUsdBorrowFactorAdjusted: 0, ltv: 0, liquidationLtv: 0, debts: new Map() };
+    return { obligationExists: false, collateralUsd: 0, debtUsdBorrowFactorAdjusted: 0, ltv: 0, liquidationLtv: 0, debts: new Map(), debtPricing: [] };
   }
 
   const debts = new Map<string, number>();
+  const debtPricing: DebtPricing[] = [];
   for (const mint of xstockMints) {
     const reserve = market.getReserveByMintAndKind(address(mint), new FloatRateReserveKind());
     if (!reserve) continue;
     // Whole tokens, unlike getLiquidityAvailableAmount() which is base units - checked against a live obligation.
     const qty = obligation.getBorrowAmountByReserve(reserve).toNumber();
-    if (qty > 0) debts.set(mint, qty);
+    if (qty <= 0) continue;
+    debts.set(mint, qty);
+    debtPricing.push({
+      mint,
+      qty,
+      oraclePriceUsd: reserve.getOracleMarketPrice().toNumber(),
+      borrowFactor: borrowFactorFor(market, reserve),
+    });
   }
 
   const s = obligation.refreshedStats;
@@ -105,6 +128,7 @@ async function readAccount(market: KaminoMarket, owner: string, xstockMints: str
     ltv: s.loanToValue.toNumber(),
     liquidationLtv: s.liquidationLtv.toNumber(),
     debts,
+    debtPricing,
   };
 }
 
@@ -132,10 +156,7 @@ export async function getShortContext(owner: string, xstockMint: string, decimal
     : cfg.borrowLimitOutsideElevationGroup.isZero()
       ? `${reserve.symbol} can only be borrowed inside an elevation group`
       : undefined;
-  const { borrowFactor } = market.getMaxAndLiquidationLtvAndBorrowFactorForPair(
-    reserveFor(market, USDC_MINT).address,
-    reserve.address
-  );
+  const borrowFactor = borrowFactorFor(market, reserve);
 
   return {
     borrowable: notBorrowableReason === undefined,
@@ -274,8 +295,8 @@ const STALE_PRICE_ERROR = /PriceTooOld|ObligationStale|0x1781|0x1797/i;
 
 function explainKaminoError(err: unknown): Error {
   const message = err instanceof Error ? err.message : String(err);
-  if (STALE_PRICE_ERROR.test(message)) {
-    return new Error(
+  if (err instanceof TxRejectedError && STALE_PRICE_ERROR.test(message)) {
+    return new TxRejectedError(
       `Kamino rejected the transaction because its price feed is stale, so it won't lend against it right now. ` +
         `Outside US market hours Kamino only accepts xStock prices within a band of the last close, which is the usual cause. Details: ${message.slice(0, 160)}`
     );
@@ -284,12 +305,12 @@ function explainKaminoError(err: unknown): Error {
 }
 
 /** Signs and sends the op from the hot wallet. Caller must have already passed RiskLimits. */
-export async function executeKaminoOp(op: KaminoOp): Promise<string> {
+export async function executeKaminoOp(op: KaminoOp, onSigned?: OnSigned): Promise<string> {
   signerPromise ??= createKeyPairSignerFromBytes(loadKeypair().secretKey);
   const signer = await signerPromise;
   const built = await buildTx(await buildAction(await getMarket(), signer, op), signer, true);
   try {
-    return await sendAndConfirmRaw(getConnection(), built.wireBytes, built.blockhash, built.lastValidBlockHeight);
+    return await sendAndConfirmRaw(getConnection(), built.wireBytes, built.blockhash, built.lastValidBlockHeight, onSigned);
   } catch (err) {
     throw explainKaminoError(err);
   }

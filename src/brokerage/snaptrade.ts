@@ -69,8 +69,8 @@ export interface SnapTradeClient {
   listConnections(): Promise<SnapTradeConnection[]>;
   listAccounts(): Promise<SnapTradeAccount[]>;
   listPositions(accountId: string): Promise<{ positions: SnapTradePosition[]; asOf: string | null }>;
-  /** One-time link (valid 5 minutes) where the owner signs in to their broker. */
-  createConnectLink(reconnectId?: string): Promise<string>;
+  /** One-time link (valid 5 minutes) where the owner signs in to their broker. `broker` skips the broker picker. */
+  createConnectLink(options?: { reconnect?: string; broker?: string }): Promise<string>;
 }
 
 function describeFailure(status: number): string {
@@ -124,10 +124,11 @@ export function createSnapTradeClient(options: {
       const out = await request("GET", `/accounts/${encodeURIComponent(accountId)}/positions/all`, positionsSchema);
       return { positions: out.results, asOf: out.data_freshness?.as_of ?? null };
     },
-    createConnectLink: async (reconnectId) => {
+    createConnectLink: async ({ reconnect, broker } = {}) => {
       const { redirectURI } = await request("POST", "/snapTrade/login", z.object({ redirectURI: z.string() }), {
         connectionType: "read",
-        ...(reconnectId ? { reconnect: reconnectId } : {}),
+        ...(reconnect ? { reconnect } : {}),
+        ...(broker && !reconnect ? { broker } : {}),
       });
       // The dashboard opens this, so it must really be SnapTrade.
       const url = URL.canParse(redirectURI) ? new URL(redirectURI) : null;

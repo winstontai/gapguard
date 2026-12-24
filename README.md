@@ -98,6 +98,13 @@ That run covered the first-time Kamino account setup, which is the path a plain 
 can't reach. What a fork can't prove: real fills at real depth, and oracle behaviour on a real
 weekend.
 
+`npm run fork:safety` was run the same way on 24 Dec 2026 with a $50 QQQ short. The process was killed
+right after the borrow, and again right after the buyback on the way out; both were finished on
+recovery. Borrowing up to Kamino's limit then took the loan to 79.7% LTV against a 90% liquidation
+line, and the first liquidation alert fired. The urgent (10%) alert is covered by unit tests only.
+Swaps in that script use ordinary liquidity pools, because market makers that re-quote every slot
+reject a frozen fork.
+
 ## Dashboard
 
 ```bash
@@ -137,6 +144,27 @@ exactly as they do in Telegram (e.g. asking for a $150 short against a $100 per-
 2. Repays Kamino.
 3. On a full close with no other debt, withdraws all USDC collateral.
 
+**If it's interrupted** (crash, power loss, dropped RPC), nothing is lost track of. The hedge is
+recorded before anything is signed, and each transaction's signature is saved before it is sent. On
+restart, and every poll after that, Gap Guard looks up what really landed and then:
+
+| Where it stopped | What happens |
+| --- | --- |
+| Nothing landed | Marked failed. No funds moved, and nothing is sent. |
+| Borrowed, not sold, under 15 minutes ago | The sale is finished, so the short you asked for is open. |
+| Borrowed, not sold, longer ago | Left alone, with an alert that you are not hedged. `/unwind <TICKER> all` repays it. |
+| Bought back, not repaid | The repay, and the collateral withdrawal on a full close, are finished. |
+| Sent, result not known yet | Waits until it lands or can no longer land. New hedges are refused meanwhile. |
+
+You get a message either way. While `/pause` is on, recovery looks but signs nothing.
+
+**Liquidation alerts.** In `mainnet-live` the loan is checked every poll, day and night. You're
+alerted when a further 25% rise in the shorted xStock would liquidate it, and again, repeating every
+30 minutes, at 10%. Debt is valued at the higher of Kamino's price and the live one, because Kamino's
+can stand still over a weekend and then catch up at the open. You're also told if the check itself
+keeps failing. Change the lines with `LIQUIDATION_WARN_BUFFER_PCT` and `LIQUIDATION_URGENT_BUFFER_PCT`.
+Gap Guard only alerts: it never closes a short or adds collateral by itself.
+
 Dry-run modes record the same trades at the live price without signing. `/report`'s P&L math is
 identical in both modes.
 
@@ -164,25 +192,38 @@ Also keep:
 
 ## Connecting a brokerage account
 
-Gap Guard can read your real holdings instead of having you type them in. It goes through
-[SnapTrade](https://snaptrade.com/personal), which covers Fidelity, Vanguard US, Charles Schwab, Robinhood and
-others with one key.
+Gap Guard can read your real holdings instead of having you type them in. Use the buttons under
+**Brokerage accounts** on the dashboard. Gap Guard never sees your broker password.
+
+**Moomoo** connects directly through [moomoo's web API](https://open.moomoo.com/api/overview/), with no key and
+no extra program. It covers every moomoo entity, including Malaysia. Press **Connect Moomoo**, sign in on
+moomoo's page and allow only reading (`trade:read`). A sign-in that could place orders is refused. If Gap Guard
+is off for two weeks, sign in again.
+
+**Interactive Brokers and [every other broker SnapTrade reads](https://support.snaptrade.com/brokerages)** connect
+through [SnapTrade](https://snaptrade.com/personal):
 
 1. Create a Personal account at [dashboard.snaptrade.com](https://dashboard.snaptrade.com/home) and turn on
    two-factor authentication. It's free for your own accounts.
 2. Create a key on the [API Key page](https://dashboard.snaptrade.com/api-key). Put it in `.env` as
    `SNAPTRADE_CLIENT_ID` and `SNAPTRADE_CONSUMER_KEY`, then restart Gap Guard.
-3. On the dashboard, press **Connect a broker**, pick yours and sign in on SnapTrade's page. Gap Guard
-   never sees your broker password.
+3. For Interactive Brokers, sign in to its website first and turn on SnapTrade under Performance & Reports >
+   Third-Party Reports. Holdings arrive 1 to 3 days later, and after that are up to a business day old.
+4. Press **Connect Interactive Brokers** or **Connect another broker**.
 
-- **Read-only.** Connections are requested as `read`, and the client has no call that places a trade.
+SnapTrade also offers Moomoo, for US and Canadian accounts only. Use one route, or the shares count twice.
+
+- **Read-only.** SnapTrade connections are requested as `read`, and neither client has a call that places a trade.
 - **What's loaded.** Long positions in the supported tickers. Everything else in the account except cash is
   listed under "Not protected" with the reason, so a gap in coverage is visible.
 - **When.** At startup, every `BROKERAGE_SYNC_MINUTES` (default 60), and on **Sync now**. How fresh the data
   is depends on the broker, so each account shows its own "as of" time.
 - **If a read fails**, the last known holdings stay in place and the dashboard says so.
-- **Disconnecting** is done in the SnapTrade dashboard. The holdings disappear here at the next sync.
-- **One person only.** A Personal key reaches its owner's accounts. Offering this to other people needs a
+- **Disconnecting** Moomoo is a button on the dashboard. Other brokers are disconnected in the SnapTrade
+  dashboard, and their holdings disappear here at the next sync.
+- **Where the moomoo sign-in is kept:** `data/moomoo-auth.json`, readable only by your user account and
+  gitignored. It isn't encrypted.
+- **One person only.** A SnapTrade Personal key reaches its owner's accounts, and this app keeps one moomoo sign-in. Offering this to other people needs a
   SnapTrade Commercial key, user logins and hosting.
 
 ## Automatic protection
@@ -314,6 +355,8 @@ against any non-local RPC, since it signs and sends real transactions.
 - **Spending caps are enforced in code.** Editing `.env` only changes the cap values; the
   enforcement lives in `src/hedge/riskLimits.ts`. Unwinds skip the caps because closing a short only
   reduces risk.
+- **Interrupted hedges are recovered** and **shorts near liquidation raise an alert** (see "How a hedge
+  works"). Without Telegram, alerts appear only in the log and on the dashboard.
 - **LTV ceiling:** a short can't open above 60% LTV, regardless of config.
 - **The dashboard is loopback-only**, since its buttons can sign transactions.
 - Never commit `.env` or any wallet keypair JSON. Both are already gitignored.
@@ -360,10 +403,13 @@ documented rather than silently "fixed".
 
 - **The signal is directional, not a magnitude.** See the backtest: the tape overshoots how far the
   stock will gap, and on TSLA it's worse than assuming no gap at all.
-- **Brokerage import depends on SnapTrade.** Share counts are only as fresh as the broker's own data, and a
-  connection can expire until you sign in again. It hasn't been run against a real account yet.
+- **Brokerage import depends on moomoo and SnapTrade.** Share counts are only as fresh as the broker's own
+  data, and a connection can expire until you sign in again. It hasn't been run against a real account yet.
 - **A short's legs are separate transactions, not atomic.** Opening is borrow then sell; closing is
-  buy then repay. Each failure leaves the position flat, or reports how to finish it.
+  buy then repay. A failure or crash in between is recovered or reported (see "How a hedge works"),
+  but until then you can be holding borrowed xStock without being short.
+- **Protection only runs while Gap Guard does.** If the computer is off, nothing recovers a hedge or
+  watches for liquidation.
 - **Closing leaves dust.** The buyback adds 0.5% for accrued interest, so a full unwind leaves a
   small xStock balance in the wallet (~$1.66 on a $50 short). Kamino's flash-loan "repay with
   collateral" isn't integrated.
@@ -387,6 +433,7 @@ documented rather than silently "fixed".
 npm test           # unit tests, no network or wallet needed
 npm run backtest   # score the tape against real gaps (see above); accepts tickers, e.g. -- QQQ SPY
 npm run fork:e2e   # full hedge cycle against a local mainnet fork
+npm run fork:safety # kill a hedge midway, recover it, and trigger a liquidation alert, on the same fork
 ```
 
 Unit tests cover:
@@ -395,7 +442,9 @@ Unit tests cover:
 - automatic protection: permissions, limits, double approval, price recovery, closing after the reopening
 - hedge P&L accounting
 - close → open window selection and tape lookups
-- brokerage import: request signing, which positions are covered, and syncs that fail, shrink or disconnect
+- brokerage import: request signing, the moomoo sign-in, which positions are covered, and syncs that fail, shrink or disconnect
+- crash recovery: a hedge killed before, during and after each transaction, against a simulated chain
+- liquidation risk and when an alert is sent, repeated or retried
 - short sizing: collateral top-up through the borrow factor, buyback headroom, and base-unit
   rounding
 
@@ -413,6 +462,7 @@ Unit tests cover:
 
 **Brokerage holdings**
 - `src/brokerage/snaptrade.ts`: read-only SnapTrade client and request signing.
+- `src/brokerage/moomoo.ts`: read-only moomoo sign-in and client.
 - `src/brokerage/classify.ts`: splits positions into the ones Gap Guard can watch and the ones it can't.
 - `src/brokerage/sync.ts`, `src/brokerage/store.ts`: the periodic sync, and applying it to the database.
 
@@ -424,6 +474,9 @@ Unit tests cover:
 
 **Hedging**
 - `src/hedge/executor.ts`: opens and closes shorts (live) or records them (dry-run).
+- `src/hedge/journal.ts`: records each transaction of a hedge around sending it.
+- `src/hedge/recovery.ts`: settles hedges that were interrupted.
+- `src/hedge/liquidation.ts`, `src/hedge/safety.ts`: liquidation risk, and the loop that checks it.
 - `src/hedge/kamino.ts`: Kamino xStocks Market reads, transaction building, simulation, and sending.
 - `src/hedge/jupiter.ts`: Jupiter Swap API v1 quote/sign/send.
 - `src/hedge/shortMath.ts`: collateral sizing, buyback headroom, base-unit conversion.
@@ -437,4 +490,5 @@ Unit tests cover:
 - `src/portfolio/db.ts`: holdings, hedge ledger, and price snapshots (SQLite).
 - `scripts/backtest.ts`: scores the tape against real gaps.
 - `scripts/fork-e2e.ts`: the mainnet-fork end-to-end check.
+- `scripts/fork-safety.ts`: the mainnet-fork crash recovery and liquidation alert check.
 - `scripts/copy-assets.mjs`: copies runtime assets (SQL schema, dashboard HTML) into `dist` on build.

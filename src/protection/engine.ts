@@ -1,5 +1,6 @@
 import { config, isLiveMode } from "../config.js";
 import { listBrokerAccounts } from "../brokerage/store.js";
+import { brokerageStatus } from "../brokerage/sync.js";
 import { recordHedge, type HedgeOutcome } from "../hedge/executor.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
 import { logger } from "../logger.js";
@@ -9,7 +10,7 @@ import { getRollingHedgeUsd, listHedgedTickers, listHedgeFillsBetween, listHoldi
 import type { Settings, SettingsStore } from "../settings.js";
 import { notifyOwner } from "../telegram/bot.js";
 import { escapeMd, pct, usd } from "../telegram/format.js";
-import { groupHoldings, planHedge, protectionShortShares, SHORTABLE, type Plan, type Position } from "./plan.js";
+import { groupHoldings, planHedge, protectionShortShares, SHORTABLE, staleAccountLabels, type Plan, type Position } from "./plan.js";
 import {
   closeInterruptedProposals,
   expireProposals,
@@ -38,7 +39,7 @@ export interface ProtectionDeps {
   market: () => MarketState;
   gap: (xstockTicker: string) => Promise<GapReading>;
   execute: typeof recordHedge;
-  /** Labels of brokerage accounts whose last read failed or has expired. */
+  /** Labels of brokerage accounts whose share counts may be out of date. */
   staleAccounts: () => Set<string>;
   notify: (text: string) => Promise<unknown>;
   /** False switches everything off, whatever the settings say. */
@@ -50,7 +51,7 @@ const defaultDeps: ProtectionDeps = {
   market: () => getMarketState(),
   gap: getGapReading,
   execute: recordHedge,
-  staleAccounts: () => new Set(listBrokerAccounts().filter((a) => a.status !== "ok").map((a) => a.label)),
+  staleAccounts: () => staleAccountLabels(listBrokerAccounts(), brokerageStatus().error !== null, Date.now()),
   notify: notifyOwner,
   // Simulation only for now. Hedging real money unattended needs more than this: see README.
   available: !isLiveMode,
