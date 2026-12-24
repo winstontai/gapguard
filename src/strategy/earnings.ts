@@ -58,4 +58,4 @@ export function resultsNight({ past, announced }: ResultsDates, session: { close
 }
 
 /** Whether to treat the night as risky whatever the price history says. */
-export const resultsAreRisky = ({ state }: ResultsNight): boolean => state === "tonight" || state === "likely";
+export const resultsAreRisky = ({ state }: Pick<ResultsNight, "state">): boolean => state === "tonight" || state === "likely";

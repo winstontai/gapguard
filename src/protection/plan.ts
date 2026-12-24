@@ -4,6 +4,7 @@ import type { GapReading } from "../market/gap.js";
 import type { HedgeFill, Holding } from "../portfolio/db.js";
 import { openLimitUsd, type Settings } from "../settings.js";
 import { hedgeCostUsd, QUOTED_BPS } from "../strategy/costs.js";
+import { resultsAreRisky } from "../strategy/earnings.js";
 import type { GapRisk } from "../strategy/risk.js";
 
 /** What Kamino lends, so what can be shorted (checked Sept 2026). Live hedges check this again on-chain. */
@@ -121,7 +122,11 @@ export function planHedge(input: PlanInput): Plan {
     usdAmount,
     costUsd: hedgeCostUsd(position.ticker, usdAmount, (session.reopenAt - session.closeAt) / HOUR_MS),
     reason:
-      `${position.ticker} stays within about ${risk.sizePct.toFixed(1)}% on most nights like this, a wider range than on ${Math.round(risk.calmerPct)}% of nights in the past year. ` +
+      `${
+        risk.results && resultsAreRisky(risk.results)
+          ? risk.results.note
+          : `${position.ticker} stays within about ${risk.sizePct.toFixed(1)}% on most nights like this, a wider range than on ${Math.round(risk.calmerPct)}% of nights in the past year.${risk.results ? ` ${risk.results.note}` : ""}`
+      } ` +
       `This hedges ${share < 1 ? "less than 1" : share.toFixed(0)}% of your ${position.ticker}${limited}.`,
     needsPerson: doubts.join(" ") || null,
   };
@@ -134,6 +139,8 @@ export function byDollarsAtRisk<T extends { valueUsd: number; risk: GapRisk }>(p
 
 const NIGHTS_A_YEAR = 252;
 const RISKY_SHARE = 0.21; // of nights, in both test periods
+/** Extra nights a year for company results: four known dates, or three nights around each of four guesses. */
+const RESULTS_NIGHTS: Record<string, number> = { NVDA: 4, TSLA: 12 };
 // 252 sessions share the year's hours outside trading.
 const AVERAGE_HOURS = (365 * 24 - NIGHTS_A_YEAR * 6.5) / NIGHTS_A_YEAR;
 
@@ -144,8 +151,8 @@ export function yearlyCostUsd(holdings: { ticker: string; valueUsd: number }[], 
     .map((h) => ({ ticker: h.ticker, usd: Math.min((h.valueUsd * settings.hedgePct) / 100, settings.maxUsdPerHedge) }));
   const total = wanted.reduce((sum, w) => sum + w.usd, 0);
   const fits = total > 0 ? Math.min(1, Math.min(settings.maxDailyUsd, openLimitUsd(settings)) / total) : 0;
-  const nights = NIGHTS_A_YEAR * (settings.hedgeNights === "every" ? 1 : RISKY_SHARE);
-  return wanted.reduce((sum, w) => sum + hedgeCostUsd(w.ticker, w.usd * fits, AVERAGE_HOURS), 0) * nights;
+  const nights = (ticker: string) => (settings.hedgeNights === "every" ? NIGHTS_A_YEAR : NIGHTS_A_YEAR * RISKY_SHARE + (RESULTS_NIGHTS[ticker] ?? 0));
+  return wanted.reduce((sum, w) => sum + hedgeCostUsd(w.ticker, w.usd * fits, AVERAGE_HOURS) * nights(w.ticker), 0);
 }
 
 /** triggered_by values written by protection, as opposed to "manual:...". */

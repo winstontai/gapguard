@@ -179,6 +179,8 @@ function askCard(p, s) {
 
 const STATUS = { watching: "Watching", proposed: "Waiting for your answer", planned: "Hedges at the close", protected: "Hedged", unavailable: "Watch only" };
 
+const resultsTonight = (risk) => risk.risky && (risk.results?.state === "tonight" || risk.results?.state === "likely");
+
 function renderStocks(s, stocks) {
   $("stocksTotal").textContent = `${usd(s.totalExposure, 0)} at the close`;
   put($("stocks"), stocks.sort((a, b) => (a.change ?? Infinity) - (b.change ?? Infinity)).map((g) => {
@@ -189,9 +191,10 @@ function renderStocks(s, stocks) {
     return `<li class="stock" data-row="${esc(g.ticker)}">
       <div><b>${esc(g.ticker)}</b>${label ? `<div class="small ${status === "protected" ? "gain" : "soft"}">${esc(label)}</div>` : ""}
         <div class="soft small">${shares(g.shares)}${g.exposure ? `, ${usd(g.exposure, 0)}` : ""}</div>
-        ${risk ? `<div class="soft small">${risk.risky ? "Risky" : "Usual"} night, likely within ${risk.sizePct.toFixed(1)}%</div>` : ""}</div>
+        ${risk ? `<div class="soft small">${resultsTonight(risk) ? `Risky night, ${risk.results.state === "tonight" ? "results are out" : "results are likely"} before the open` : `${risk.risky ? "Risky night" : risk.results ? "Can't rule out a risky night" : "Usual night"}, ${risk.results ? "otherwise " : ""}likely within ${risk.sizePct.toFixed(1)}%`}</div>` : ""}</div>
       <div class="right">${known(g.change) ? `<span class="${tone(g.change)}">${signed(g.change)}</span><div class="soft small">${pct(g.gapPct)}</div>` : `<span class="soft">No price</span>`}</div>
       <div class="right act">${canHedge ? `<button data-hedge="${esc(g.ticker)}" aria-label="Hedge ${esc(g.ticker)}">Hedge</button>` : ""}</div>
+      ${risk?.results && !g.error ? `<div class="row-note small soft">${esc(risk.results.note)}</div>` : ""}
       ${g.error ? `<div class="row-note small loss">${esc(g.error)}</div>` : ""}
     </li>`;
   }).join(""));
@@ -319,7 +322,7 @@ function renderGuard(s, stocks) {
   const asking = proposals.filter((p) => p.status !== "approved"), next = dayTime(s.market.nextTransition);
   const names = (list) => new Intl.ListFormat("en").format([...new Set(list)]);
   const canHedge = stocks.filter((g) => known(g.gapPct) && g.protection?.status !== "unavailable");
-  const risky = canHedge.filter((g) => g.protection?.risk?.risky);
+  const risky = canHedge.filter((g) => g.protection?.risk?.risky), unsure = canHedge.filter((g) => g.protection?.risk?.results);
   let now, why = "", stage = -1;
   if (s.limits.paused) now = "Stopped. It won't open or close anything.";
   else if (asking.length) {
@@ -339,7 +342,7 @@ function renderGuard(s, stocks) {
     why = mode === "off" ? "You chose Only watch, so it won't suggest a hedge."
       : s.permission.nights === "every" ? `It ${auto ? "hedges at" : "asks before"} the close, ${next}.`
       : risky.length ? `${names(risky.map((g) => g.ticker))} ${risky.length === 1 ? "looks" : "look"} riskier than usual tonight. It ${auto ? "hedges at" : "asks before"} the close, ${next}.`
-      : `Nothing looks riskier than usual so far. It decides before the close, ${next}.`;
+      : `${unsure.length ? `Past prices look calm, but ${names(unsure.map((g) => g.ticker))} may have results it can't confirm.` : "Nothing looks riskier than usual so far."} It decides before the close, ${next}.`;
   } else {
     now = `Watching ${stocks.length} ${stocks.length === 1 ? "stock" : "stocks"}`; stage = 0;
     why = mode === "off" ? "You chose Only watch, so it won't suggest a hedge."

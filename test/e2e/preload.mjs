@@ -19,7 +19,7 @@ process.on("message", ({ now }) => {
 process.channel?.unref();
 
 const standIn = process.env.GG_STAND_IN;
-const REDIRECTED = new Set(["query2.finance.yahoo.com", "api.geckoterminal.com"]);
+const REDIRECTED = new Set(["query2.finance.yahoo.com", "api.geckoterminal.com", "data.sec.gov", "investor.nvidia.com"]);
 const realFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
