@@ -47,7 +47,7 @@ let marketPromise: Promise<KaminoMarket> | null = null;
 let lastRefreshTs = 0;
 
 /** Kamino's xStocks lending market, loaded once and refreshed at most every MARKET_REFRESH_MS. */
-async function getMarket(): Promise<KaminoMarket> {
+export async function getMarket(): Promise<KaminoMarket> {
   marketPromise ??= KaminoMarket.load(rpc, address(config.KAMINO_XSTOCKS_MARKET), DEFAULT_RECENT_SLOT_DURATION_MS)
     .then((market) => {
       if (!market) throw new Error(`Kamino market ${config.KAMINO_XSTOCKS_MARKET} not found`);
@@ -176,10 +176,11 @@ export async function getShortContext(owner: string, xstockMint: string, decimal
 /** Kamino legs of a short. Amounts are integer base units; "all" repays or withdraws the full outstanding amount. */
 export type KaminoOp =
   | { kind: "borrow"; xstockMint: string; qtyBase: bigint; depositUsdcBase: bigint }
+  | { kind: "deposit"; usdcBase: bigint }
   | { kind: "repay"; xstockMint: string; qtyBase: bigint | "all" }
   | { kind: "withdrawCollateral"; usdcBase: bigint | "all" };
 
-async function buildAction(market: KaminoMarket, owner: TransactionSigner, op: KaminoOp): Promise<KaminoAction> {
+export async function buildAction(market: KaminoMarket, owner: TransactionSigner, op: KaminoOp): Promise<KaminoAction> {
   const existing = await market.getObligationByWallet(owner.address, new VanillaObligation(PROGRAM_ID));
   const common = {
     kaminoMarket: market,
@@ -210,6 +211,8 @@ async function buildAction(market: KaminoMarket, owner: TransactionSigner, op: K
             borrowReserveAddress: xReserve,
           });
     }
+    case "deposit":
+      return KaminoAction.buildDepositTxns({ ...common, amount: op.usdcBase.toString(), reserveAddress: usdcReserve });
     case "repay":
       return KaminoAction.buildRepayTxns({
         ...common,
@@ -230,7 +233,7 @@ async function buildAction(market: KaminoMarket, owner: TransactionSigner, op: K
  * Kamino can list a table it schedules for creation inside this same transaction, and a table
  * can't be used by the transaction that creates it - so anything missing is simply skipped.
  */
-async function fetchExistingLuts(addresses: Address[]): Promise<AddressesByLookupTableAddress> {
+export async function fetchExistingLuts(addresses: Address[]): Promise<AddressesByLookupTableAddress> {
   if (addresses.length === 0) return {};
   const { value } = await rpc.getMultipleAccounts(addresses, { encoding: "base64" }).send();
 
