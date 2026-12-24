@@ -135,7 +135,7 @@
     <h2>You decide how much it does on its own</h2>
     <p>Connect a broker account to read your holdings, or type them in. Gap Guard can't trade in your broker account and never sees your broker password. You can also connect a Phantom, Solflare or Backpack wallet to see its balance, and Gap Guard can't move anything in it.</p>
     <figure class="shot panel">
-      <img src="app.jpg" width="2880" height="1800" alt="The Gap Guard app: sample stocks beside the connections, a ring showing they are down $239 since the close, and a card asking whether to approve a $100 practice hedge on TSLA.">
+      <img src="app.jpg" width="2880" height="1800" alt="The Gap Guard app: sample stocks beside the connections, a ring counting down to the close, and a card asking whether to approve a $100 practice hedge on TSLA.">
       <figcaption>The app in practice mode, with sample holdings and prices.</figcaption>
     </figure>
     <div class="modes">
@@ -168,11 +168,40 @@
 
   <section class="side">
     <div>
+      <h2>Does hedging the night work?</h2>
+      <p>As insurance, yes. In a test on token prices since July 2025, it made the worst nights smaller. It also cost money, and no rule we tested is a way to earn.</p>
+      <p>It isn't proven that Gap Guard picks risky nights better than chance. If you want less risk for good, holding less of the stock does the same job without the trading costs.</p>
+      <p class="small"><a href="https://github.com/winstontai/gapguard/blob/main/research/README.md">Read the full test and its weaknesses</a></p>
+    </div>
+    <div class="panel">
+      <div class="scroll" style="margin-top:0"><table>
+        <thead><tr><th scope="col">When it hedges</th><th scope="col">Nights hedged</th><th scope="col">Cut from the worst nights</th><th scope="col">Likely range</th></tr></thead>
+        <tbody>
+          <tr><td>Risky nights</td><td>21%</td><td>22%</td><td>9 to 34%</td></tr>
+          <tr><td>Every night</td><td>98%</td><td>57%</td><td>46 to 66%</td></tr>
+        </tbody>
+      </table></div>
+      <p class="under">Share of the average loss in the worst 5% of closed sessions, with 95% ranges. 1,418 sessions across SPY, QQQ, NVDA and TSLA, with few very bad nights among them, so the ranges are wide.</p>
+      <div class="scroll" style="margin-top:26px"><table>
+        <thead><tr><th scope="col">Cost of hedging $1,000</th><th scope="col">One night</th><th scope="col">A year of risky nights</th><th scope="col">A year of every night</th></tr></thead>
+        <tbody>
+          <tr><td>TSLA</td><td>$1.01</td><td>$58</td><td>$276</td></tr>
+          <tr><td>SPY</td><td>$1.27</td><td>$72</td><td>$342</td></tr>
+          <tr><td>NVDA</td><td>$2.87</td><td>$156</td><td>$745</td></tr>
+          <tr><td>QQQ</td><td>$5.71</td><td>$307</td><td>$1,460</td></tr>
+        </tbody>
+      </table></div>
+      <p class="under">Estimated from quotes on December 24, 2026, not real trades, and before what the hedge itself gains or loses.</p>
+    </div>
+  </section>
+
+  <section class="side">
+    <div>
       <h2>What a hedge can and can't do</h2>
       <p>A hedge borrows the tokenized stock and sells it, so it gains if the price falls overnight. It loses if the price rises.</p>
     </div>
     <ul class="plain panel">
-      <li><h3>It is insurance, not income</h3><p>It only offsets a fall that happens after it opens, and borrowing and trading cost money each time.</p></li>
+      <li><h3>It is insurance, not income</h3><p>It only offsets a fall that happens after it opens, and on most nights you should expect to lose a little.</p></li>
       <li><h3>Only four can be hedged today</h3><p>SPY, QQQ, NVDA and TSLA can be borrowed. Other stocks can be watched.</p></li>
       <li><h3>It isn't available everywhere</h3><p>Kraken, for one, <a href="https://support.kraken.com/articles/xstocks-availability">doesn't offer xStocks</a> in the US, UK, Canada or Australia. You can still see the gaps there, but hedging may not be open to you.</p></li>
       <li><h3>Big weekend moves can block a hedge</h3><p>The lender's price feed can stall on a large move, just when you want the hedge most.</p></li>
@@ -183,7 +212,7 @@
   <section id="run" class="side">
     <div>
       <h2>Try it free, with practice hedges</h2>
-      <p>You need Node.js 22.12 or newer. Then it runs on your own computer with live prices, and needs no account, key or money.</p>
+      <p>You need Node.js 22.12 or newer. Then it runs on your own computer with live prices, and needs no account, key or money. On your own computer there is nothing to sign in to.</p>
       <p class="small soft">Real hedges use Kamino to borrow and Jupiter to sell, on Solana. The full cycle has been run on a copy of the live network with fake funds. The <a href="https://github.com/winstontai/gapguard#readme">README</a> covers how it works and how it is secured. Built for the <a href="https://hackathons.solana.com/hackathons/stocklana">Stocklana hackathon</a>.</p>
     </div>
 <pre class="panel" tabindex="0" aria-label="Setup commands">git clone https://github.com/winstontai/gapguard
