@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { appUrl, config, isLiveMode } from "../config.js";
+import { appUrl, config, isLiveMode, signInRequired } from "../config.js";
 import { listAlerts } from "../alerts.js";
 import { logger } from "../logger.js";
 import { health } from "../ops/health.js";
@@ -409,30 +409,34 @@ async function finishMoomoo(url: URL, res: ServerResponse): Promise<void> {
 
 /**
  * The dashboard: the same state and actions as the Telegram bot. A one-person copy binds to 127.0.0.1
- * and answers only this computer, as its owner. With HOSTED on it answers everyone at PUBLIC_URL, and
+ * and answers only this computer, as its owner, who signs in first if REQUIRE_SIGN_IN is on. With HOSTED on it answers everyone at PUBLIC_URL, and
  * a session decides whose data they get.
  */
 export function startWebServer(settingsStore: SettingsStore, protection: () => Protection, onListening: () => void): () => void {
   async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const route = `${req.method} ${url.pathname}`;
     const page = Object.hasOwn(PAGES, route) ? PAGES[route] : undefined;
-    const session = config.HOSTED ? sessionOf(req) : null;
+    const session = signInRequired ? sessionOf(req) : null;
 
     if (page) {
-      if (config.HOSTED && !session && !SIGN_IN_PAGES.has(route)) return redirect(res, "/login");
-      if (!config.HOSTED && SIGN_IN_PAGES.has(route)) return redirect(res, "/");
+      if (signInRequired && !session && !SIGN_IN_PAGES.has(route)) return redirect(res, "/login");
+      if (!signInRequired && SIGN_IN_PAGES.has(route)) return redirect(res, "/");
       res.writeHead(200, { "Content-Type": `${page.type}; charset=utf-8`, "Cache-Control": "no-cache" });
       res.end(readFileSync(join(__dirname, page.file), "utf-8"));
       return;
     }
 
-    if (config.HOSTED && /^\/api\/auth\/(options|login|signup|reset)$/.test(url.pathname)) {
+    if (signInRequired && /^\/api\/auth\/(options|login|signup|reset)$/.test(url.pathname)) {
       const result = await handleSignedOut(route, req.method === "POST" ? await readJsonBody(req) : {}, req, res);
       return result === undefined ? json(res, 404, { error: "no such route" }) : json(res, 200, result);
     }
 
-    if (config.HOSTED && !session) {
-      if (route === `GET ${MOOMOO_CALLBACK_PATH}`) return redirect(res, "/login");
+    if (signInRequired && !session) {
+      if (route === `GET ${MOOMOO_CALLBACK_PATH}`) {
+        // On this computer moomoo comes back to "localhost", while the session may belong to 127.0.0.1.
+        const elsewhere = header(req, "host") !== new URL(appUrl).host;
+        return redirect(res, elsewhere ? appUrl + url.pathname + url.search : "/login");
+      }
       throw new RequestError("Sign in first.", 401);
     }
     const userId = session?.userId ?? OWNER_ID;

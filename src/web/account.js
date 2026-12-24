@@ -1,6 +1,6 @@
 /*
- * Alerts, and on a hosted copy the account: password, two-factor sign-in, Telegram and signing out.
- * A one-person copy has no account, so that half stays hidden there.
+ * Alerts, and where people sign in, the account: password, two-factor sign-in, Telegram and signing out.
+ * Without a sign-in there is no account, so that half stays hidden.
  */
 (() => {
   const page = window.gapguard;
@@ -53,7 +53,7 @@
       <ul class="list" style="margin-top:14px">
         ${row("Two-factor sign-in", account.twoFactor ? "On. Signing in needs a code from your phone." : "Off. Turn it on so a stolen password isn't enough.", account.twoFactor ? `<button data-do="twoFactorOff">Turn off</button>` : `<button data-do="twoFactor">Turn on</button>`)}
         ${telegram}
-        ${row("Password", "Changing it signs you out everywhere else and unlinks Telegram.", `<button data-do="password">Change</button>`)}
+        ${row("Password", `Changing it signs you out everywhere else${account.hosted ? " and unlinks Telegram" : ""}.`, `<button data-do="password">Change</button>`)}
       </ul>
       <div class="choices"><button data-do="signOut">Sign out</button>${account.owner ? "" : `<button class="stop" data-do="remove">Delete account</button>`}</div>`;
   }
@@ -74,7 +74,7 @@
       step(`<h2>Change your password</h2><label>New password (at least 12 characters)<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required autofocus /></label>
         <div class="choices"><button class="main">Save password</button>${back}</div>`).onsubmit = submit(async (f) => {
         await api("/api/account/password", { password: f.password.value });
-        say("Password changed. Other devices were signed out, and Telegram was unlinked.");
+        say(`Password changed. Other devices were signed out${account.hosted ? ", and Telegram was unlinked" : ""}.`);
         await reload();
       });
     },

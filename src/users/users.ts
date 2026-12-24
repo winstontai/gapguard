@@ -60,7 +60,7 @@ function checkedPassword(value: unknown): string {
 
 /** Creates an account. An invite is used up only if everything else is in order. */
 export async function signUp(input: { email: unknown; password: unknown; invite: unknown }): Promise<number> {
-  if (config.SIGNUP === "closed") throw new AccountError("New accounts aren't open.");
+  if (!config.HOSTED || config.SIGNUP === "closed") throw new AccountError("New accounts aren't open.");
   const invite = typeof input.invite === "string" ? input.invite : "";
   const refused = "This invite link is wrong, was already used, or has expired. Ask for a new one.";
   // Asked first, so that only someone with an invite learns whether an email already has an account.
@@ -79,6 +79,10 @@ export async function signUp(input: { email: unknown; password: unknown; invite:
 export async function checkLogin(email: unknown, password: unknown): Promise<User | null> {
   const user = typeof email === "string" ? findUserByEmail(email) : undefined;
   return (await passwordMatches(user?.id, password)) && user && user.disabledTs === null ? user : null;
+}
+
+export function hasPassword(userId: number): boolean {
+  return getDb().prepare(`SELECT 1 FROM users WHERE id = ? AND password_hash IS NOT NULL`).get(userId) !== undefined;
 }
 
 export async function passwordMatches(userId: number | undefined, password: unknown): Promise<boolean> {

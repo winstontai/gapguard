@@ -41,7 +41,8 @@ npm run fork:e2e           # the real hedge path on a local mainnet fork, with f
 
 On your own computer Gap Guard has one user and no sign-in, and only that computer can open it. Set `HOSTED=true` and
 it becomes a site with accounts: each person has their own stocks, limits, broker connections, hedges and alerts, and
-hedges are always simulated. [docs/hosting.md](docs/hosting.md) has the Docker setup, backups and admin commands.
+hedges are always simulated. `REQUIRE_SIGN_IN=true` adds a password to a one-person copy, and `mainnet-live` won't start
+without it ([how to set the first one](docs/operations.md#asking-for-a-password)). [docs/hosting.md](docs/hosting.md) has the Docker setup, backups and admin commands.
 
 Running it for real, health checks, logs, backups and what to do when something breaks:
 [docs/operations.md](docs/operations.md).
@@ -291,7 +292,7 @@ Optional — leave the token blank to run dashboard-only.
 | `/holdings add <TICKER> <SHARES>` | Track a real position, e.g. `/holdings add AAPL 100` |
 | `/holdings`, `/holdings remove <id>`, `/holdings clear` | List or remove tracked positions |
 | `/status` | Market state, live gap and exposure per holding, and open shorts |
-| `/hedge <TICKER> <USD>` | Open a short: real in `mainnet-live`, simulated otherwise |
+| `/hedge <TICKER> <USD>` | Open a simulated short. In `mainnet-live`, hedges are only opened on the dashboard |
 | `/unwind <TICKER> <USD\|all>` | Close some or all of a short |
 | `/protect ask\|auto\|off` | How much automatic protection may do by itself |
 | `/approve <ID>`, `/decline <ID>` | Answer a proposed hedge |
@@ -340,7 +341,7 @@ Every value in `.env.example` has a working default, so the file runs as-is. Wor
 ## Run modes
 
 - `mainnet-dry-run` is the default. It does real reads and gap math, and simulates hedges.
-- `mainnet-live` opens and closes real Kamino shorts.
+- `mainnet-live` opens and closes real Kamino shorts. It needs `REQUIRE_SIGN_IN=true`.
 - `devnet` covers generic Solana plumbing only, since xStocks, Kamino and Jupiter are mainnet-only.
 
 ## Testing without money (mainnet fork)
@@ -375,8 +376,9 @@ against any non-local RPC, since it signs and sends real transactions.
 - **Interrupted hedges are recovered** and **shorts near liquidation raise an alert** (see "How a hedge
   works"). Without Telegram, alerts appear only on the dashboard.
 - **LTV ceiling:** a short can't open above 60% LTV, regardless of config.
-- **The dashboard is loopback-only**, since its buttons can sign transactions. With `HOSTED=true` it is public, and
-  live mode and wallet keys are refused.
+- **The dashboard is loopback-only**, since its buttons can sign transactions. In `mainnet-live` it also
+  asks for a password. With `HOSTED=true` it is public, and live mode and
+  wallet keys are refused.
 - Never commit `.env` or any wallet keypair JSON. Both are already gitignored.
 
 ## Security
@@ -399,7 +401,7 @@ With accounts on, the first check is replaced by a sign-in, and `Host` and `Orig
 All of it is unit-tested in `test/guard.test.ts` and `test/accounts.test.ts`. Everything the page renders through `innerHTML` is
 escaped, since error text comes from upstream APIs rather than from this app.
 
-**Accounts** (only with `HOSTED=true`).
+**Accounts** (with `HOSTED=true`, and for the owner alone with `REQUIRE_SIGN_IN=true`).
 - Everything personal carries its owner's id, and every query asks the current user's. Code that runs without a user
   fails instead of falling back to somebody. `test/isolation.test.ts` signs in as two people and tries to reach one's
   data from the other through every route.
