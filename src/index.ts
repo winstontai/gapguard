@@ -5,6 +5,7 @@ import { getDb } from "./portfolio/db.js";
 import { getBot, notifyOwner, telegramEnabled } from "./telegram/bot.js";
 import { registerCommands } from "./telegram/commands.js";
 import { startGapMonitor } from "./market/monitor.js";
+import { startHedgeSafety } from "./hedge/safety.js";
 import { startWebServer } from "./web/server.js";
 import { getMarketState, formatCountdown } from "./market/clock.js";
 
@@ -16,7 +17,12 @@ async function main() {
 
   const settingsStore = new SettingsStore();
   const stopMonitor = startGapMonitor(settingsStore);
-  const stopWeb = startWebServer(settingsStore);
+  // Recovery signs transactions, so it waits until this process holds the dashboard port. A second copy
+  // started by accident fails on the port instead of acting on the first copy's running hedge.
+  let stopSafety = () => {};
+  const stopWeb = startWebServer(settingsStore, () => {
+    stopSafety = startHedgeSafety(settingsStore);
+  });
 
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
@@ -24,6 +30,7 @@ async function main() {
   function shutdown() {
     logger.info("shutting down");
     stopMonitor();
+    stopSafety();
     stopWeb();
     if (telegramEnabled) void getBot().stop();
     process.exit(0);

@@ -1,0 +1,135 @@
+import { config, isLiveMode } from "../config.js";
+import { logger } from "../logger.js";
+import { getLivePrices } from "../market/priceFeed.js";
+import { listPendingHedges } from "../portfolio/db.js";
+import type { SettingsStore } from "../settings.js";
+import { notifyOwner } from "../telegram/bot.js";
+import { escapeMd } from "../telegram/format.js";
+import { loadKeypair } from "../wallet/keypair.js";
+import { resolveTicker, type XStockEntry } from "../xstocks/resolver.js";
+import { listMappedXStockTickers } from "../xstocks/underlying.js";
+import { getKaminoAccount, type KaminoAccount } from "./kamino.js";
+import { assessLiquidation, LiquidationAlerter, type LiquidationRisk } from "./liquidation.js";
+import { recoverInterruptedHedges, type RecoveryResult } from "./recovery.js";
+
+const URGENT_REPEAT_MS = 30 * 60 * 1000;
+// Being unable to see the loan is itself a risk, so the owner hears about it after this many misses.
+const BLIND_AFTER_FAILURES = 5;
+
+/** Every xStock Gap Guard can short, for reading the loan. */
+export function trackedXStocks(): XStockEntry[] {
+  return listMappedXStockTickers()
+    .map((ticker) => resolveTicker(ticker))
+    .filter((x): x is XStockEntry => x !== undefined);
+}
+
+/** Current risk for a Kamino account, using live prices when they're available and Kamino's own when not. */
+export async function readLiquidationRisk(account: KaminoAccount): Promise<LiquidationRisk | null> {
+  const live = new Map<string, number>();
+  try {
+    for (const [mint, price] of await getLivePrices(account.debtPricing.map((d) => d.mint))) live.set(mint, price.usdPrice);
+  } catch (err) {
+    logger.warn({ err }, "no live prices for the liquidation check, using Kamino's prices alone");
+  }
+  return assessLiquidation(account, live, {
+    warnBufferPct: config.LIQUIDATION_WARN_BUFFER_PCT,
+    urgentBufferPct: config.LIQUIDATION_URGENT_BUFFER_PCT,
+  });
+}
+
+export function describeLiquidationRisk(risk: LiquidationRisk, tickers: string[]): string {
+  const ltv = `LTV ${(risk.ltv * 100).toFixed(1)}%, liquidated at ${(risk.liquidationLtv * 100).toFixed(1)}%`;
+  return [
+    `*${risk.level === "urgent" ? "🚨 URGENT: short" : "⚠️ Short"} near liquidation: ${tickers.join(", ")}*`,
+    risk.bufferPct > 0 ? `A further ${risk.bufferPct.toFixed(1)}% rise liquidates it (${ltv}).` : `It is past the liquidation line (${ltv}).`,
+    ...(risk.oracleLagging ? ["The live price is above the one Kamino is using, so Kamino may catch up suddenly."] : []),
+    `/unwind ${tickers[0] ?? "<TICKER>"} all closes it. Adding USDC collateral on Kamino also lowers the risk.`,
+  ].join("\n");
+}
+
+function describeRecovery(r: RecoveryResult): string {
+  const what = `${r.hedge.side === "open" ? "Short" : "Unwind"} on ${r.hedge.xstockTicker}`;
+  const state = { completed: "was interrupted and has been finished", stopped: "was interrupted and stopped", waiting: "was interrupted" };
+  return `*${what} ${state[r.outcome]}*\n${escapeMd(r.message)}`;
+}
+
+export interface SafetyChecker {
+  check(): Promise<void>;
+}
+
+/** One pass of the live-hedge safety checks: recover interrupted hedges, then look at liquidation risk. */
+export function createSafetyChecker(settingsStore: SettingsStore, notify: (text: string) => Promise<boolean> = notifyOwner): SafetyChecker {
+  const alerter = new LiquidationAlerter(config.LIQUIDATION_WARN_BUFFER_PCT, URGENT_REPEAT_MS);
+  const announcedWaiting = new Set<number>();
+  let failures = 0;
+
+  async function recover(): Promise<void> {
+    for (const result of await recoverInterruptedHedges(settingsStore.get())) {
+      if (result.outcome === "waiting") {
+        if (announcedWaiting.has(result.hedge.id)) continue;
+        announcedWaiting.add(result.hedge.id);
+      }
+      await notify(describeRecovery(result));
+    }
+  }
+
+  async function checkLiquidation(): Promise<void> {
+    const xstocks = trackedXStocks();
+    const account = await getKaminoAccount(
+      loadKeypair().publicKey.toBase58(),
+      xstocks.map((x) => x.mint)
+    );
+    const risk = await readLiquidationRisk(account);
+    const now = Date.now();
+    if (!alerter.shouldAlert(risk, now) || !risk) return;
+
+    const tickers = xstocks.filter((x) => account.debts.has(x.mint)).map((x) => x.ticker);
+    logger.warn({ risk, tickers }, "short is near liquidation");
+    if (await notify(describeLiquidationRisk(risk, tickers))) alerter.markSent(risk, now);
+  }
+
+  return {
+    async check() {
+      await recover().catch((err) => logger.error({ err }, "hedge recovery failed"));
+      try {
+        await checkLiquidation();
+        failures = 0;
+      } catch (err) {
+        failures++;
+        logger.error({ err, failures }, "liquidation check failed");
+        if (failures === BLIND_AFTER_FAILURES) {
+          await notify(
+            `*Can't check liquidation risk*\nThe last ${failures} checks failed, so no liquidation alert can fire until this is fixed. ` +
+              `Check your loan on Kamino directly. Last error: ${escapeMd(err instanceof Error ? err.message : String(err)).slice(0, 300)}`
+          );
+        }
+      }
+    },
+  };
+}
+
+/**
+ * Runs the safety checks at startup and then on the monitor's interval, whether or not the stock
+ * market is open: xStocks trade around the clock, and so do liquidations. Only mainnet-live has
+ * real loans, so other modes do nothing.
+ */
+export function startHedgeSafety(settingsStore: SettingsStore): () => void {
+  if (!isLiveMode) {
+    const pending = listPendingHedges().length;
+    if (pending > 0) logger.warn({ pending }, "interrupted live hedges found - they are only recovered in mainnet-live");
+    return () => {};
+  }
+
+  const checker = createSafetyChecker(settingsStore);
+  let running = false;
+  const run = () => {
+    if (running) return;
+    running = true;
+    void checker.check().finally(() => {
+      running = false;
+    });
+  };
+  run();
+  const timer = setInterval(run, config.GAP_POLL_INTERVAL_SECONDS * 1000);
+  return () => clearInterval(timer);
+}

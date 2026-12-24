@@ -22,10 +22,12 @@ import {
 import { recordHedge } from "../hedge/executor.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
 import { getKaminoAccount } from "../hedge/kamino.js";
+import { readLiquidationRisk, trackedXStocks } from "../hedge/safety.js";
+import type { LiquidationRisk } from "../hedge/liquidation.js";
 import { checkRequest } from "./guard.js";
 import { USDC_MINT } from "../hedge/jupiter.js";
-import { resolveTicker, type XStockEntry } from "../xstocks/resolver.js";
-import { listMappedXStockTickers, listSupportedUnderlyingTickers, resolveXStockFor } from "../xstocks/underlying.js";
+import { resolveTicker } from "../xstocks/resolver.js";
+import { listSupportedUnderlyingTickers, resolveXStockFor } from "../xstocks/underlying.js";
 import { getRawTokenBalance, getSolBalance } from "../wallet/balances.js";
 import { loadKeypair } from "../wallet/keypair.js";
 import { telegramEnabled } from "../telegram/bot.js";
@@ -86,14 +88,13 @@ async function shortsView(): Promise<{
   debtUsd?: number;
   ltv?: number;
   liquidationLtv?: number;
+  risk?: LiquidationRisk | null;
   positions: ShortPositionView[];
   error?: string;
 }> {
   try {
     if (isLiveMode) {
-      const xstocks = listMappedXStockTickers()
-        .map((ticker) => resolveTicker(ticker))
-        .filter((x): x is XStockEntry => x !== undefined);
+      const xstocks = trackedXStocks();
       const account = await getKaminoAccount(
         loadKeypair().publicKey.toBase58(),
         xstocks.map((x) => x.mint)
@@ -111,6 +112,7 @@ async function shortsView(): Promise<{
         debtUsd: account.debtUsdBorrowFactorAdjusted,
         ltv: account.ltv,
         liquidationLtv: account.liquidationLtv,
+        risk: await readLiquidationRisk(account),
         positions,
       };
     }
@@ -197,7 +199,7 @@ async function buildReport(): Promise<Array<Reconciliation | { xstockTicker: str
  * Binds to 127.0.0.1 only, and mutating routes additionally require a loopback client, because
  * these endpoints can sign transactions in mainnet-live.
  */
-export function startWebServer(settingsStore: SettingsStore): () => void {
+export function startWebServer(settingsStore: SettingsStore, onListening: () => void): () => void {
   const page = join(__dirname, "index.html");
 
   const server = createServer((req, res) => {
@@ -276,6 +278,7 @@ export function startWebServer(settingsStore: SettingsStore): () => void {
 
   server.listen(config.WEB_PORT, "127.0.0.1", () => {
     logger.info(`dashboard on http://127.0.0.1:${config.WEB_PORT}`);
+    onListening();
   });
 
   return () => server.close();

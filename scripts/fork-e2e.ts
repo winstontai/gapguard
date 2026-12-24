@@ -24,7 +24,7 @@ import { loadKeypair } from "../src/wallet/keypair.js";
 import { listHedgeFillsBetween } from "../src/portfolio/db.js";
 
 // This script signs and sends transactions, so it must never point at a real cluster.
-if (!/127\.0\.0\.1|localhost/.test(config.SOLANA_RPC_URL)) {
+if (!["127.0.0.1", "localhost"].includes(new URL(config.SOLANA_RPC_URL).hostname)) {
   throw new Error(`fork:e2e only runs against a local fork, but SOLANA_RPC_URL is ${config.SOLANA_RPC_URL}`);
 }
 
