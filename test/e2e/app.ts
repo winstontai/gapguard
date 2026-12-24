@@ -37,8 +37,13 @@ export class App {
 
   constructor(
     readonly world: StandIn,
-    private readonly env: Record<string, string> = {}
+    private env: Record<string, string> = {}
   ) {}
+
+  /** Different settings from the next start on. */
+  change(env: Record<string, string>): void {
+    this.env = { ...this.env, ...env };
+  }
 
   private readonly imports = ["--import", import.meta.resolve("tsx"), "--import", new URL("./preload.mjs", import.meta.url).href];
 

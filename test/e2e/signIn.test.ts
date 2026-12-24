@@ -2,7 +2,7 @@ import { Keypair } from "@solana/web3.js";
 import bs58 from "bs58";
 import { describe, expect, it } from "vitest";
 import { telegramEnv, type Json } from "./app.js";
-import { app, SATURDAY, weekend, world } from "./weekend.js";
+import { app, EVENING, MORNING, SATURDAY, weekend, world } from "./weekend.js";
 
 const live = () => ({ RUN_MODE: "mainnet-live", WALLET_PRIVATE_KEY: bs58.encode(Keypair.generate().secretKey) });
 const EMAIL = "owner@example.com", PASSWORD = "owner test password";
@@ -69,5 +69,25 @@ describe("signing in on a one-person copy", () => {
     const state = await (await app.raw("/api/state", { headers: { Cookie: cookie } })).json() as Json;
     expect(state).toMatchObject({ live: true, limits: { paused: true, maxUsdPerHedge: 50 } });
     expect(world.messages.some((m) => /Executing/.test(m.text))).toBe(false);
+  });
+
+  it("never acts on its own with real money, even if it was allowed to in practice", async () => {
+    await weekend(() => ({}));
+    await app.start(MORNING);
+    expect((await app.post("/api/permission", { mode: "auto", nights: "every" })).status).toBe(200);
+    await app.kill();
+
+    app.change({ ...live(), REQUIRE_SIGN_IN: "true" });
+    await app.start(EVENING);
+    const cookie = await signIn();
+    const read = async () => (await (await app.raw("/api/state", { headers: { Cookie: cookie } })).json()) as Json;
+    await app.until("the holdings", async () => (await read()).holdings.length > 0);
+    await app.settle();
+    expect(await read()).toMatchObject({ live: true, proposals: [], hedges: [], permission: { available: false, canActAlone: false, unavailableReason: expect.stringMatching(/only works in simulation/) } });
+
+    await post("/api/permission", { mode: "approve" }, cookie);
+    expect((await post("/api/permission", { mode: "auto" }, cookie)).status).toBe(400);
+    expect((await read()).permission.mode).toBe("approve");
+    expect((await post("/api/wallet/limited/plan", { hedgeUsd: 50 }, cookie)).status).toBe(400);
   });
 });
