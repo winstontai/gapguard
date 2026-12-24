@@ -1,7 +1,7 @@
 import type { BrokerAccount } from "../brokerage/store.js";
 import type { GapReading } from "../market/gap.js";
 import type { HedgeFill, Holding } from "../portfolio/db.js";
-import type { Settings } from "../settings.js";
+import { openLimitUsd, type Settings } from "../settings.js";
 
 /**
  * What Kamino lends, so what can be shorted (checked Sept 2026). Live hedges check this again on-chain;
@@ -71,6 +71,8 @@ export interface PlanInput {
   shortUsd: number;
   /** Dollars hedged in the last 24 hours. */
   hedged24hUsd: number;
+  /** Dollar value of every open hedge, on any ticker. */
+  openUsd: number;
   msUntilOpen: number;
   settings: Settings;
   /** True when a proposal is already waiting, which lowers the bar for keeping it. */
@@ -96,12 +98,15 @@ export function planHedge(input: PlanInput): Plan {
 
   const leftToday = settings.maxDailyUsd - input.hedged24hUsd;
   if (leftToday < MIN_HEDGE_USD) return { kind: "none", why: "the daily limit is used up", limit: true };
+  const leftOpen = openLimitUsd(settings) - input.openUsd;
+  if (leftOpen < MIN_HEDGE_USD) return { kind: "none", why: "the limit on all open hedges is used up", limit: true };
 
-  const usdAmount = Math.floor(Math.min(uncovered, settings.maxUsdPerHedge, leftToday) * 100) / 100;
+  const usdAmount = Math.floor(Math.min(uncovered, settings.maxUsdPerHedge, leftToday, leftOpen) * 100) / 100;
   if (usdAmount < MIN_HEDGE_USD) return { kind: "none", why: "your limits are too small for a hedge", limit: true };
 
   const share = (usdAmount / value) * 100;
-  const limited = usdAmount < uncovered - 0.01 ? `, held down by your ${settings.maxUsdPerHedge <= leftToday ? "per-hedge" : "daily"} limit` : "";
+  const tightest = settings.maxUsdPerHedge <= Math.min(leftToday, leftOpen) ? "per-hedge limit" : leftToday <= leftOpen ? "daily limit" : "limit on all open hedges";
+  const limited = usdAmount < uncovered - 0.01 ? `, held down by your ${tightest}` : "";
   const needsPerson =
     drop > UNUSUAL_DROP_PCT
       ? `A ${drop.toFixed(0)}% drop is unusual and could be a stock split or a wrong price. Please check it yourself.`
