@@ -1,0 +1,108 @@
+// Serves the dashboard with made-up holdings and prices, to look at every state without a broker,
+// a wallet or a closed market:  npm run preview:ui  then open http://127.0.0.1:8790/?scene=ask
+// Scenes: ask (default), auto, open, empty, paused, real. Nothing here touches the real app or its data.
+import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const PORT = Number(process.env.PREVIEW_PORT ?? 8790);
+const page = fileURLToPath(new URL("../src/web/index.html", import.meta.url));
+const HOUR = 3_600_000;
+const closeTs = Date.now() - 41 * HOUR;
+const openTs = closeTs + 65.5 * HOUR;
+
+const stock = (id, ticker, xstockTicker, shares, refClose, gapPct, account, status, note = null) => ({
+  id, ticker, xstockTicker, shares, refClose, gapPct, account, addedTs: 0,
+  livePrice: refClose * (1 + gapPct / 100), exposure: shares * refClose, protection: { status, note },
+});
+
+function makeState(scene) {
+  const holdings = scene === "empty" ? [] : [
+    stock(1, "TSLA", "TSLAX", 12, 351.2, -4.6, "Fidelity ****4821", { auto: "protected", real: "protected", open: "watching" }[scene] ?? "proposed"),
+    stock(2, "NVDA", "NVDAX", 20, 182.4, -1.4, "Fidelity ****4821", "watching"),
+    stock(3, "SPY", "SPYX", 6, 668.1, -0.5, "Schwab ****0937", "watching"),
+    stock(4, "AAPL", "APPLX", 15, 246.3, 0.7, null, "unavailable", "Gap Guard can watch AAPL, but nobody lends it for hedging yet."),
+  ];
+  const proposal = {
+    id: 1, side: "open", ticker: "TSLA", xstockTicker: "TSLAX", usdAmount: 100, gapPct: -4.6, exposure: 4214.4,
+    reason: "", createdAt: Date.now() - 6e5, expiresAt: openTs, shares: 0.298, livePrice: 335.04, refClose: 351.2, blockedReason: null,
+  };
+  const hedge = { ts: Date.now() - 9 * HOUR, xstockTicker: "TSLAX", side: "open", usdAmount: 100, priceUsd: 341.9, status: "dry-run", txSignature: null, notes: null, triggeredBy: "auto" };
+  const live = scene === "real";
+  return {
+    mode: live ? "mainnet-live" : "mainnet-dry-run", live, telegram: false,
+    market: { isOpen: scene === "open", countdown: scene === "open" ? "3h 10m" : "1d 0h 30m", nextTransition: new Date(scene === "open" ? Date.now() + 3.17 * HOUR : openTs).toISOString() },
+    holdings, totalExposure: holdings.reduce((n, h) => n + h.exposure, 0),
+    brokerage: { enabled: true, error: null, accounts: scene === "empty" ? [] : [
+      { id: "a", connectionId: "c1", label: "Fidelity ****4821", status: "ok", message: null, asOf: new Date(Date.now() - HOUR).toISOString(),
+        uncovered: [{ symbol: "FXAIX", description: "Fidelity 500 Index Fund", units: 41.2, reason: "Mutual funds don't trade around the clock." }] },
+      { id: "b", connectionId: "c2", label: "Schwab ****0937", status: "reconnect", message: "The broker sign-in expired, so these holdings may be out of date.", asOf: null, uncovered: [] },
+    ] },
+    permission: { mode: scene === "auto" ? "auto" : "approve", hedgePct: 50, available: !live, unavailableReason: live ? "Suggested hedges only run in practice mode for now." : null, note: null },
+    proposals: scene === "ask" || scene === "paused" ? [proposal] : [],
+    shorts: scene === "auto" ? { kind: "simulated", positions: [{ ticker: "TSLAX", qty: 0.2925, usd: 98, pnlUsd: 2 }] }
+      : live ? { kind: "live", collateralUsd: 415, debtUsd: 166, ltv: 0.4, liquidationLtv: 0.75, positions: [{ ticker: "TSLAX", qty: 0.2925, usd: 98 }] }
+      : { kind: "simulated", positions: [] },
+    wallet: live ? { address: "SampLeWa11etForPreview1111111111", sol: 0.42, usdc: 512.4 } : null,
+    limits: { maxUsdPerHedge: 100, maxDailyUsd: 500, hedged24h: scene === "auto" ? 100 : 0, gapAlertThresholdPct: 2, paused: scene === "paused" },
+    hedges: scene === "auto" ? [hedge] : [], supportedTickers: ["AAPL", "NVDA", "QQQ", "SPY", "TSLA"],
+  };
+}
+
+const report = [{
+  xstockTicker: "TSLAX", underlyingTicker: "TSLA", closeDate: "2026-12-18", reopenDate: "2026-12-21", priorClose: 360.1, realOpen: 352.9,
+  actualGapPct: -2, shares: 12, exposureChangeUsd: -86.4, predictedGapPct: -2.4, hedgeCount: 1, hedgePnlUsd: 2, netChangeUsd: -84.4, simulated: true,
+}];
+
+const states = new Map();
+const sceneOf = (req) => new URL(req.headers.referer ?? req.url, "http://127.0.0.1").searchParams.get("scene") ?? "ask";
+const stateFor = (scene) => states.get(scene) ?? states.set(scene, makeState(scene)).get(scene);
+
+function apply(s, path, body) {
+  if (path === "/api/permission") return Object.assign(s.permission, body);
+  if (path === "/api/limits") return Object.assign(s.limits, body);
+  if (path === "/api/pause") return Object.assign(s.limits, { paused: body.paused });
+  if (path === "/api/proposals/decline") { s.proposals = []; s.holdings[0].protection.status = "watching"; return {}; }
+  if (path === "/api/holdings/remove") { s.holdings = s.holdings.filter((h) => h.id !== body.id); return {}; }
+  if (path === "/api/proposals/approve" || path === "/api/hedge") {
+    const h = s.holdings.find((x) => x.ticker === (body.ticker ?? "TSLA"));
+    const usdAmount = body.amount ?? s.proposals[0].usdAmount;
+    if (!body.ticker) s.proposals = [];
+    h.protection.status = "protected";
+    s.limits.hedged24h += usdAmount;
+    s.shorts.positions.push({ ticker: h.xstockTicker, qty: usdAmount / h.livePrice, usd: usdAmount, pnlUsd: 0 });
+    s.hedges.unshift({ ts: Date.now(), xstockTicker: h.xstockTicker, side: "open", usdAmount, priceUsd: h.livePrice, status: "dry-run", txSignature: null, triggeredBy: body.ticker ? "manual:web" : "approved" });
+    return { side: "open", ticker: h.xstockTicker, live: s.live, usdAmount, priceUsd: h.livePrice, gapPct: h.gapPct, signatures: [] };
+  }
+  if (path === "/api/unwind") {
+    const p = s.shorts.positions.find((x) => x.ticker === body.ticker);
+    s.shorts.positions = s.shorts.positions.filter((x) => x !== p);
+    return { side: "unwind", ticker: p.ticker, live: s.live, usdAmount: p.usd, priceUsd: p.usd / p.qty, signatures: [] };
+  }
+  return null;
+}
+
+createServer(async (req, res) => {
+  const send = (status, body) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
+  const path = new URL(req.url, "http://127.0.0.1").pathname;
+  const s = stateFor(sceneOf(req));
+  if (path === "/") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return res.end(readFileSync(page)); }
+  if (path === "/api/state") return send(200, s);
+  if (path === "/api/report") return send(200, s.holdings.length ? report : []);
+  if (path === "/api/session") {
+    const total = s.holdings.reduce((n, h) => n + (h.exposure * h.gapPct) / 100, 0);
+    const n = 82;
+    const points = Array.from({ length: n }, (_, i) => {
+      const t = i / (n - 1);
+      return { ts: closeTs + t * 41 * HOUR, changeUsd: total * t ** 1.6 + Math.sin(i / 3.1) * 14 * (1 - t) + Math.sin(i / 7) * 22 * Math.sin(Math.PI * t) };
+    });
+    return send(200, { closeTs, openTs, points: s.market.isOpen ? [] : points, loading: false });
+  }
+  if (req.method === "POST") {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const out = apply(s, path, JSON.parse(raw || "{}"));
+    return out ? send(200, out) : send(400, { error: "This preview uses sample data, so that action isn't available here." });
+  }
+  send(404, { error: "no such route" });
+}).listen(PORT, "127.0.0.1", () => console.log(`sample-data preview on http://127.0.0.1:${PORT}/?scene=ask`));

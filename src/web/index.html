@@ -2,163 +2,325 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Gap Guard</title>
 <style>
+  /*
+   * The page is lit by the market. While the stock market is closed the top band is night, and the
+   * chart's sky-blue edges are the hours a broker is open. While it is open the band is daylight.
+   * Yellow is reserved for one thing: a decision only the user can make.
+   */
   :root {
-    --bg: #f6f7f9; --panel: #ffffff; --border: #e3e6ea; --text: #14171c; --muted: #6b7280;
-    --up: #0f7b4f; --down: #c0392b; --warn: #b45309; --accent: #2f6feb; --accent-soft: #eaf0fe;
-    --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.1);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0f1216; --panel: #171b21; --border: #262c35; --text: #e6e9ee; --muted: #9aa4b2;
-      --up: #3ddc97; --down: #ff6b6b; --warn: #f0b429; --accent: #5b8cff; --accent-soft: #1b2536;
-      --shadow: none;
-    }
+    --night: #1d2b6b; --night-line: #4a5aa6; --night-soft: #c5cef5;
+    --sky: #bfe0fa; --sky-deep: #8fc6ee;
+    --lamp: #ffcf4a; --lamp-ink: #2a2100;
+    --ink: #161d3f; --ink-soft: #545c7e; --line: #d9deec; --wash: #f1f4fb; --page: #ffffff;
+    --loss: #b42318; --gain: #0a7048; --loss-night: #ffb3a8; --gain-night: #8fe8bd;
+    color-scheme: light;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 16px 56px; }
-  header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
-  h1 { font-size: 18px; margin: 0 8px 0 0; letter-spacing: -.01em; }
-  .pill { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); }
-  .pill.live { color: var(--down); border-color: var(--down); }
-  .pill.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .spacer { flex: 1; }
-  button { font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--text); cursor: pointer; }
-  button:hover { border-color: var(--accent); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.danger { color: var(--down); border-color: var(--down); }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  input, select { font: inherit; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--text); min-width: 0; }
-  .banner { border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; border: 1px solid var(--border); background: var(--panel); box-shadow: var(--shadow); display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-  .banner.closed { border-left: 4px solid var(--warn); }
-  .banner.open { border-left: 4px solid var(--up); }
-  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
-  .dot.open { background: var(--up); } .dot.closed { background: var(--warn); }
-  .banner b { font-size: 16px; }
-  .grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; align-items: start; }
-  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
-  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); margin-bottom: 16px; }
-  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
-  table { width: 100%; border-collapse: collapse; }
-  th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; padding: 0 8px 6px 0; }
-  td { padding: 7px 8px 7px 0; border-top: 1px solid var(--border); vertical-align: middle; }
-  td.num, th.num { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
-  .up { color: var(--up); } .down { color: var(--down); } .muted { color: var(--muted); }
-  form.row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-  form.row input { flex: 1 1 90px; } form.row select { flex: 1 1 110px; }
-  #msg { margin-bottom: 14px; padding: 10px 12px; border-radius: 8px; font-size: 13px; display: none; white-space: pre-wrap; word-break: break-word; }
-  #msg.ok { display: block; background: var(--accent-soft); border: 1px solid var(--accent); }
-  #msg.err { display: block; background: color-mix(in srgb, var(--down) 12%, transparent); border: 1px solid var(--down); }
-  .ltv { height: 8px; border-radius: 999px; background: var(--border); overflow: hidden; margin: 8px 0 4px; position: relative; }
-  .ltv > span { display: block; height: 100%; background: var(--accent); }
-  .kv { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; }
-  .kv span:last-child { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .report { border-top: 1px solid var(--border); padding: 10px 0; }
-  .report:first-of-type { border-top: 0; }
-  .report h3 { margin: 0 0 4px; font-size: 14px; }
-  .report p { margin: 2px 0; color: var(--muted); }
-  a { color: var(--accent); }
-  .tx { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-  footer { margin-top: 18px; color: var(--muted); font-size: 12px; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: var(--page); color: var(--ink);
+    font: 500 16px/1.5 "Avenir Next", Avenir, "Segoe UI Variable Text", "Segoe UI", Roboto, sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  .wrap { max-width: 1160px; margin: 0 auto; padding: 0 28px; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: clamp(28px, 3.6vw, 42px); line-height: 1.12; font-weight: 600; letter-spacing: -.02em; text-wrap: balance; }
+  h2 { font-size: 21px; line-height: 1.3; font-weight: 600; letter-spacing: -.01em; }
+  h3 { font-size: 16px; font-weight: 600; }
+  a { color: inherit; text-underline-offset: 3px; }
+  .soft { color: var(--ink-soft); }
+  .small { font-size: 14px; }
+  .loss { color: var(--loss); } .gain { color: var(--gain); }
+  :focus-visible { outline: 3px solid #5a7bff; outline-offset: 2px; }
+
+  button, input, select { font: inherit; color: inherit; }
+  button { min-height: 44px; padding: 8px 18px; border-radius: 8px; border: 1.5px solid var(--ink); background: transparent; font-weight: 600; cursor: pointer; }
+  button:hover { background: var(--wash); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.main { background: var(--ink); color: #fff; }
+  button.main:hover { background: #2a3565; }
+  button.decide { background: var(--lamp); border-color: var(--lamp); color: var(--lamp-ink); }
+  button.decide:hover { background: #ffdd7d; }
+  button.stop { border-color: var(--loss); color: var(--loss); }
+  button.quiet { border-color: var(--line); }
+  input, select { min-height: 44px; padding: 8px 12px; border-radius: 8px; border: 1.5px solid #8890b0; background: #fff; width: 100%; min-width: 0; }
+  label { display: block; font-weight: 600; font-size: 14px; }
+  label > input, label > select { margin-top: 4px; font-weight: 500; font-size: 16px; }
+
+  /* Practice or real money: always the first thing on the page. */
+  #money { padding: 7px 0; font-size: 14px; background: var(--wash); border-bottom: 1px solid var(--line); }
+  #money.real { background: var(--loss); color: #fff; border-color: var(--loss); }
+  #money b { font-weight: 700; }
+
+  header .wrap { display: flex; align-items: center; gap: 36px; min-height: 68px; }
+  .name { font-size: 20px; font-weight: 700; letter-spacing: -.02em; text-decoration: none; }
+  nav { display: flex; gap: 26px; align-self: stretch; }
+  nav a { display: flex; align-items: center; text-decoration: none; font-weight: 600; color: var(--ink-soft); border-bottom: 3px solid transparent; border-top: 3px solid transparent; }
+  nav a:hover { color: var(--ink); }
+  nav a[aria-current] { color: var(--ink); border-bottom-color: var(--ink); }
+  header button { margin-left: auto; }
+
+  .notice { padding: 14px 0; background: #fdecea; color: #7d1810; }
+  .notice .wrap { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
+
+  /* The band */
+  #band { background: var(--night); color: #fff; padding: 44px 0 40px; }
+  #band.day { background: var(--sky); color: var(--ink); }
+  #band .sub { margin-top: 12px; color: var(--night-soft); max-width: 62ch; }
+  #band.day .sub { color: #2c3a63; }
+  #band .loss { color: var(--loss-night); } #band .gain { color: var(--gain-night); }
+  #band.day .loss { color: var(--loss); } #band.day .gain { color: var(--gain); }
+  .scene { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px 48px; }
+  .scene.asking { grid-template-columns: minmax(0, 1fr) 400px; grid-template-rows: auto 1fr; }
+  .scene.asking #ask { grid-column: 2; grid-row: 1 / span 2; }
+  #chart { position: relative; min-width: 0; }
+  #chart svg { display: block; width: 100%; overflow: visible; touch-action: pan-y; }
+  #chart text { fill: var(--night-soft); font-size: 13px; }
+  #chart text.on-sky { fill: var(--ink); font-weight: 600; }
+  #tip { position: absolute; top: 0; pointer-events: none; background: #fff; color: var(--ink); border-radius: 6px; padding: 6px 10px; font-size: 14px; white-space: nowrap; }
+  .starter { display: flex; gap: 12px; margin-top: 26px; flex-wrap: wrap; }
+  #band.night-empty .starter button:not(.decide) { border-color: #fff; }
+  #band .starter button:not(.decide):hover { background: rgba(255,255,255,.12); }
+
+  /* The question */
+  .ask { background: #fff; color: var(--ink); border-radius: 12px; padding: 24px; }
+  .ask + .ask { margin-top: 14px; }
+  #band .ask .loss { color: var(--loss); } #band .ask .gain { color: var(--gain); }
+  .ask p { margin-top: 8px; }
+  .outcomes { margin: 16px 0 0; border-top: 1px solid var(--line); }
+  .outcomes div { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  .outcomes dt, .outcomes dd { margin: 0; }
+  .outcomes dd { font-weight: 600; white-space: nowrap; }
+  .choices { display: flex; gap: 10px; margin-top: 18px; }
+  .choices button { flex: 1; padding-inline: 10px; }
+  .choices .decide { flex: 2.4; }
+  .blocked { background: var(--wash); border-radius: 8px; padding: 10px 12px; }
+
+  /* Below the band */
+  main section { padding: 44px 0 0; }
+  .two { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr); gap: 0 72px; }
+  .two.solo { grid-template-columns: minmax(0, 560px); }
+  .head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 10px; }
+  .list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+  .list > li { display: grid; align-items: center; gap: 4px 20px; padding: 15px 0; border-bottom: 1px solid var(--line); }
+  .stock { grid-template-columns: minmax(0, 1.25fr) 96px minmax(104px, auto) 92px; }
+  .plain { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .stock b, .plain b { font-weight: 700; font-size: 17px; }
+  .right { text-align: right; }
+  .stock .row-note { grid-column: 1 / -1; }
+  .list button { min-height: 38px; padding: 5px 14px; font-size: 15px; }
+  .bar { height: 10px; position: relative; }
+  .bar::before { content: ""; position: absolute; left: 50%; top: -5px; bottom: -5px; width: 1px; background: #8890b0; }
+  .bar i { position: absolute; top: 0; bottom: 0; }
+  .bar i.loss { right: 50%; background: var(--loss); border-radius: 4px 0 0 4px; }
+  .bar i.gain { left: 50%; background: var(--gain); border-radius: 0 4px 4px 0; }
+
+  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  legend { padding: 0; margin-bottom: 14px; }
+  .mode { display: grid; grid-template-columns: 22px 1fr; gap: 2px 12px; padding: 13px 14px; border: 1.5px solid var(--line); cursor: pointer; font-size: 16px; }
+  .mode:first-of-type { border-radius: 10px 10px 0 0; }
+  .mode:last-of-type { border-radius: 0 0 10px 10px; }
+  .mode + .mode { margin-top: -1.5px; }
+  .mode:has(input:checked) { border-color: var(--ink); background: var(--wash); position: relative; }
+  .mode:has(input:disabled) { cursor: default; color: var(--ink-soft); }
+  .mode:focus-within { outline: 3px solid #5a7bff; outline-offset: 1px; position: relative; }
+  .mode input { grid-row: 1 / 3; width: 20px; min-height: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--ink); outline: none; }
+  .mode span { font-weight: 500; font-size: 14px; color: var(--ink-soft); }
+  .limits { margin-top: 26px; }
+  .limits dl { margin: 10px 0 14px; }
+  .limits dl div { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; }
+  .limits dt { color: var(--ink-soft); } .limits dd { margin: 0; font-weight: 600; text-align: right; }
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 12px 0 16px; align-items: end; }
+
+  .addform { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: end; max-width: 560px; margin-top: 18px; }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 18px; }
+  .gap-top { margin-top: 44px; }
+  .meter { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin: 8px 0; }
+  .meter i { display: block; height: 100%; background: var(--ink); }
+  .prose { max-width: 66ch; }
+  .prose + .prose { margin-top: 10px; }
+
+  dialog { border: 0; border-radius: 14px; padding: 28px; width: min(480px, calc(100vw - 32px)); color: var(--ink); }
+  dialog::backdrop { background: rgba(18, 26, 66, .6); }
+  dialog p { margin-top: 10px; } dialog label { margin-top: 18px; }
+  .presets { display: flex; gap: 8px; margin-top: 10px; }
+  .presets button { min-height: 36px; padding: 4px 12px; font-size: 14px; border-color: var(--line); }
+
+  #toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100vw - 32px)); padding: 13px 18px; border-radius: 8px; background: var(--ink); color: #fff; z-index: 5; box-shadow: 0 0 0 2px #fff; }
+  #toast.bad { background: var(--loss); }
+  footer { padding: 56px 0 40px; }
+
+  @media (max-width: 940px) {
+    .scene.asking { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+    .scene.asking #ask { grid-column: 1; grid-row: 2; }
+    .two { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 620px) {
+    .wrap { padding: 0 18px; }
+    #band { padding: 28px 0; }
+    .scene { gap: 24px; }
+    header .wrap { min-height: 58px; }
+    header button { min-height: 40px; padding: 4px 14px; }
+    nav { position: fixed; z-index: 4; inset: auto 0 0 0; justify-content: space-around; gap: 0; background: #fff; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+    nav a { min-height: 54px; padding: 0 16px; border-bottom: 0; }
+    nav a[aria-current] { border-top-color: var(--ink); }
+    #toast { bottom: 72px; }
+    footer { padding-bottom: 100px; }
+    .stock { grid-template-columns: minmax(0, 1fr) auto; }
+    .stock .bar { display: none; }
+    .stock .act { grid-column: 1 / -1; text-align: left; }
+    .stock .act:empty { display: none; }
+    .plain { grid-template-columns: minmax(0, 1fr) auto; }
+    .plain .act { grid-column: 1 / -1; text-align: left; }
+    .addform { grid-template-columns: 1fr 1fr; } .addform button { grid-column: 1 / -1; }
+  }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <h1>Gap Guard</h1>
-    <span class="pill" id="modePill">loading…</span>
-    <span class="pill" id="tgPill"></span>
-    <span class="pill mono" id="walletPill"></span>
-    <span class="spacer"></span>
-    <span class="muted" id="updated"></span>
-    <button id="refreshBtn">Refresh</button>
-  </header>
+<div id="money" role="status"><div class="wrap">Loading…</div></div>
+<header>
+  <div class="wrap">
+    <a class="name" href="#overview">Gap Guard</a>
+    <nav aria-label="Main">
+      <a href="#overview">Overview</a>
+      <a href="#accounts">Accounts</a>
+      <a href="#history">History</a>
+    </nav>
+    <button id="pauseBtn" class="stop" hidden>Stop hedging</button>
+  </div>
+</header>
+<div class="notice" id="offline" role="alert" hidden><div class="wrap"><span id="offlineText"></span></div></div>
+<div class="notice" id="paused" hidden>
+  <div class="wrap"><span id="pausedText"></span><button id="resumeBtn" class="stop">Resume hedging</button></div>
+</div>
 
-  <div id="msg"></div>
-
-  <div class="banner" id="banner">
-    <span class="dot" id="bannerDot"></span>
-    <div><b id="bannerTitle">…</b><div class="muted" id="bannerSub"></div></div>
+<main>
+  <div data-view="overview">
+    <div id="band">
+      <div class="wrap scene" id="scene">
+        <div>
+          <h1 id="headline">Checking your stocks…</h1>
+          <p class="sub" id="sub"></p>
+          <div class="starter" id="starter" hidden>
+            <button class="decide" id="startConnect">Connect a broker</button>
+            <button id="startManual">Add a stock by hand</button>
+          </div>
+        </div>
+        <div id="ask"></div>
+        <div id="chart" hidden></div>
+      </div>
+    </div>
+    <div class="wrap two" id="below">
+      <div>
+        <section id="stocksSection">
+          <div class="head"><h2>Your stocks</h2><span class="soft small" id="stocksTotal"></span></div>
+          <ul class="list" id="stocks"></ul>
+        </section>
+        <section id="hedgesSection" hidden>
+          <div class="head"><h2>Open hedges</h2></div>
+          <div id="openHedges"></div>
+        </section>
+      </div>
+      <section aria-label="Permission and limits">
+        <fieldset id="modes" hidden>
+          <legend><h2>What Gap Guard may do</h2></legend>
+          <label class="mode"><input type="radio" name="mode" value="approve" />Ask me first<span>It suggests a hedge and waits for your yes.</span></label>
+          <label class="mode"><input type="radio" name="mode" value="auto" />Act on its own<span>It opens and closes hedges within your limits, without asking.</span></label>
+          <label class="mode"><input type="radio" name="mode" value="off" />Only watch<span>It shows you the moves and never suggests a hedge.</span></label>
+        </fieldset>
+        <p class="small soft" id="modeNote" style="margin-top:12px" hidden></p>
+        <div class="limits">
+          <h3>Your limits</h3>
+          <div id="limitsView"></div>
+          <form id="limitsForm" hidden>
+            <div class="fields">
+              <label>Most per hedge ($)<input name="maxUsdPerHedge" type="number" min="1" step="any" required /></label>
+              <label>Most per day ($)<input name="maxDailyUsd" type="number" min="1" step="any" required /></label>
+              <label>Step in after a drop of (%)<input name="gapAlertThresholdPct" type="number" min="0.1" step="any" required /></label>
+              <label>Share of a holding to hedge (%)<input name="hedgePct" type="number" min="1" max="100" step="any" required /></label>
+            </div>
+            <button class="main">Save limits</button> <button type="button" class="quiet" id="limitsCancel">Cancel</button>
+          </form>
+        </div>
+      </section>
+    </div>
   </div>
 
-  <div class="grid">
-    <div>
-      <div class="card">
-        <h2>Holdings</h2>
-        <table>
-          <thead><tr>
-            <th>Ticker</th><th class="num">Shares</th><th class="num">Ref close</th>
-            <th class="num">Exposure</th><th class="num">xStock</th><th class="num">Gap</th><th></th>
-          </tr></thead>
-          <tbody id="holdings"><tr><td colspan="7" class="muted">loading…</td></tr></tbody>
-        </table>
-        <form class="row" id="addForm">
-          <input id="addTicker" placeholder="AAPL" list="tickerList" required />
-          <input id="addShares" type="number" step="any" min="0" placeholder="shares" required />
-          <button type="submit">Add holding</button>
+  <div data-view="accounts" hidden>
+    <div class="wrap">
+      <section>
+        <div class="head"><h2>Brokerage accounts</h2></div>
+        <div id="brokerage"></div>
+      </section>
+      <section id="uncoveredSection" hidden>
+        <div class="head"><h2>Not protected</h2></div>
+        <p class="soft prose" style="margin-bottom:14px">You hold these, but Gap Guard can't watch or hedge them.</p>
+        <ul class="list" id="uncovered"></ul>
+      </section>
+      <section id="manual">
+        <div class="head"><h2>Added by hand</h2></div>
+        <ul class="list" id="manualList"></ul>
+        <form class="addform" id="addForm">
+          <label>Stock symbol<input id="addTicker" list="tickerList" autocomplete="off" autocapitalize="characters" required /></label>
+          <label>Shares<input id="addShares" type="number" step="any" min="0" required /></label>
+          <button class="main">Add stock</button>
         </form>
         <datalist id="tickerList"></datalist>
-      </div>
-
-      <div class="card">
-        <h2>Brokerage accounts</h2>
-        <div id="brokerage" class="muted">loading…</div>
-      </div>
-
-      <div class="card">
-        <h2>Close → open reconciliation</h2>
-        <div id="report" class="muted">loading…</div>
-      </div>
-
-      <div class="card">
-        <h2>Recent hedges</h2>
-        <table>
-          <thead><tr><th>When</th><th>Ticker</th><th>Side</th><th class="num">USD</th><th class="num">Price</th><th>Status</th></tr></thead>
-          <tbody id="hedges"><tr><td colspan="6" class="muted">none yet</td></tr></tbody>
-        </table>
-      </div>
-    </div>
-
-    <div>
-      <div class="card">
-        <h2>Open shorts</h2>
-        <div id="shorts" class="muted">loading…</div>
-        <form class="row" id="hedgeForm">
-          <select id="hedgeTicker"></select>
-          <input id="hedgeUsd" type="number" step="any" min="0" placeholder="USD" required />
-          <button type="submit" class="primary">Open short</button>
-        </form>
-      </div>
-
-      <div class="card">
-        <h2>Limits</h2>
-        <div id="limits"></div>
-        <form class="row" id="pauseForm"><button type="submit" id="pauseBtn">Pause</button></form>
-      </div>
+      </section>
+      <section>
+        <div class="head"><h2>Hedging wallet</h2></div>
+        <div id="wallet"></div>
+      </section>
     </div>
   </div>
 
-  <footer>Local dashboard, loopback only. In <span class="mono" id="modeFoot"></span> mode the hedge buttons
-    <span id="modeFootNote"></span>.</footer>
-</div>
+  <div data-view="history" hidden>
+    <div class="wrap">
+      <section>
+        <div class="head"><h2>Last time the market was closed</h2></div>
+        <div id="report"><p class="soft">Loading…</p></div>
+      </section>
+      <section>
+        <div class="head"><h2>Hedges</h2></div>
+        <ul class="list" id="hedgeLog"></ul>
+      </section>
+    </div>
+  </div>
+</main>
+<footer><div class="wrap small soft"><p class="prose">A hedge can only offset a further fall after it opens, and it loses money if the price climbs back. Prices while the market is closed come from tokenized versions of your stocks that trade around the clock, and can differ from the price your broker opens at.</p></div></footer>
+
+<dialog id="dialog" aria-labelledby="dialogTitle"></dialog>
+<div id="toast" role="status" hidden></div>
 
 <script>
 const $ = (id) => document.getElementById(id);
-let busy = false;
+let state = null, session = null, busy = false, syncOnReturn = false, updatedAt = null;
 
-// Everything below goes through innerHTML, so anything that isn't a locally formatted number gets
-// escaped - error text and notes come from upstream APIs and the chain, not from this app.
+// Everything here goes through innerHTML, so anything that isn't a locally formatted number gets
+// escaped: error text and notes come from upstream APIs and the chain, not from this app.
 const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ESCAPES[c]);
+const known = (n) => n !== null && n !== undefined && Number.isFinite(n);
+const usd = (n, digits = 2) => known(n) ? n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits }) : "no price";
+const brief = (n) => usd(n, Math.abs(n) >= 100 ? 0 : 2);
+const signed = (n, f = usd) => `${n < 0 ? "−" : "+"}${f(Math.abs(n))}`;
+const pct = (n) => known(n) ? `${n < 0 ? "−" : "+"}${Math.abs(n).toFixed(1)}%` : "";
+const tone = (n) => n < 0 ? "loss" : "gain";
+const shares = (n) => `${Number(n).toLocaleString("en-US", { maximumFractionDigits: 4 })} ${Number(n) === 1 ? "share" : "shares"}`;
+const when = (ts) => new Date(ts).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const dayTime = (ts) => new Date(ts).toLocaleString([], { weekday: "long", hour: "numeric", minute: "2-digit" });
+const marketDay = (ts) => new Date(ts).toLocaleDateString("en-US", { weekday: "long", timeZone: "America/New_York" });
+/** "2026-12-18" as a date, without shifting it a day in time zones behind UTC. */
+const date = (ymd) => new Date(`${ymd}T12:00:00`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+const practice = () => !state.live;
+/** Hedges trade the tokenized stock (TSLAX), but people know the stock they own (TSLA). */
+const stockName = (x) => state.holdings.find((h) => h.xstockTicker === x)?.ticker ?? x;
 
-const usd = (n) => n === null || n === undefined ? "—" : n.toLocaleString("en-US", { style: "currency", currency: "USD" });
-const pct = (n) => n === null || n === undefined ? "—" : `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
-const signedUsd = (n) => `${n < 0 ? "-" : "+"}${usd(Math.abs(n))}`;
-const cls = (n) => n === null || n === undefined ? "" : n >= 0 ? "up" : "down";
-const short = (s) => `${s.slice(0, 4)}…${s.slice(-4)}`;
+/** Writes only when something changed, so a refresh doesn't steal focus from a button. */
+function put(el, html) { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; } }
 
 async function api(path, body) {
   // X-Gap-Guard forces a CORS preflight, so another site in this browser can't POST here.
@@ -166,228 +328,430 @@ async function api(path, body) {
     ? { method: "POST", headers: { "Content-Type": "application/json", "X-Gap-Guard": "1" }, body: JSON.stringify(body) }
     : undefined);
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error || `request failed (${res.status})`);
+  if (!res.ok) throw new Error(json.error || `The request failed (${res.status}).`);
   return json;
 }
 
+let toastTimer;
 function say(text, ok = true) {
-  const el = $("msg");
-  el.textContent = text;
-  el.className = ok ? "ok" : "err";
-}
-
-function render(s) {
-  $("modePill").textContent = s.mode;
-  $("modePill").className = s.live ? "pill live" : "pill";
-  $("tgPill").textContent = s.telegram ? "telegram on" : "dashboard only";
-  $("walletPill").textContent = s.wallet ? `${short(s.wallet.address)} · ${s.wallet.sol.toFixed(3)} SOL · ${usd(s.wallet.usdc)}` : "no wallet";
-  $("modeFoot").textContent = s.mode;
-  $("modeFootNote").textContent = s.live ? "send real transactions" : "record simulated trades at the live price";
-  $("updated").textContent = `updated ${new Date().toLocaleTimeString()}`;
-
-  $("banner").className = `banner ${s.market.isOpen ? "open" : "closed"}`;
-  $("bannerDot").className = `dot ${s.market.isOpen ? "open" : "closed"}`;
-  $("bannerTitle").textContent = s.market.isOpen ? `Market open — closes in ${s.market.countdown}` : `Market closed — reopens in ${s.market.countdown}`;
-  $("bannerSub").textContent = s.market.isOpen
-    ? "Your broker and the xStock market agree while both are live."
-    : `Your broker can't act until then. Total exposure ${usd(s.totalExposure)}.`;
-
-  renderBrokerage(s.brokerage, s.holdings);
-
-  // Brokerage holdings follow the account, so only hand-entered ones can be removed here.
-  const source = (h) => h.account ? `<div class="muted" style="font-size:12px">${esc(h.account)}</div>` : "";
-  const removeBtn = (h) => h.account ? "" : `<button data-remove="${h.id}" aria-label="Remove ${esc(h.ticker)}">×</button>`;
-  $("holdings").innerHTML = s.holdings.length === 0
-    ? `<tr><td colspan="7" class="muted">No holdings yet. Add one below, or connect a brokerage account.</td></tr>`
-    : s.holdings.map((h) => h.error
-      ? `<tr><td>${esc(h.ticker)}${source(h)}</td><td class="num">${h.shares}</td><td colspan="4" class="down">${esc(h.error)}</td><td>${removeBtn(h)}</td></tr>`
-      : `<tr>
-           <td><b>${esc(h.ticker)}</b> <span class="muted">${esc(h.xstockTicker)}</span>${source(h)}</td>
-           <td class="num">${h.shares}</td>
-           <td class="num">${usd(h.refClose)}</td>
-           <td class="num">${usd(h.exposure)}</td>
-           <td class="num">${usd(h.livePrice)}</td>
-           <td class="num ${cls(h.gapPct)}">${pct(h.gapPct)}</td>
-           <td>${removeBtn(h)}</td>
-         </tr>`).join("");
-
-  const sh = s.shorts;
-  let html = "";
-  if (sh.error) html = `<p class="down">${esc(sh.error)}</p>`;
-  else if (sh.positions.length === 0) html = `<p class="muted">No open shorts.</p>`;
-  else {
-    if (sh.kind === "live") {
-      const ratio = sh.liquidationLtv ? Math.min(100, (sh.ltv / sh.liquidationLtv) * 100) : 0;
-      html += `<div class="kv"><span>Collateral</span><span>${usd(sh.collateralUsd)}</span></div>
-               <div class="kv"><span>Debt (borrow-factor adj.)</span><span>${usd(sh.debtUsd)}</span></div>
-               <div class="ltv"><span style="width:${ratio.toFixed(1)}%"></span></div>
-               <div class="muted" style="font-size:12px">LTV ${(sh.ltv * 100).toFixed(1)}% of ${(sh.liquidationLtv * 100).toFixed(1)}% liquidation</div>`;
-    }
-    html += sh.positions.map((p) => `
-      <div class="kv" style="border-top:1px solid var(--border);margin-top:8px;padding-top:10px">
-        <span><b>${esc(p.ticker)}</b> ${p.qty.toFixed(4)}${p.pnlUsd === undefined ? "" : ` <span class="${cls(p.pnlUsd)}">${signedUsd(p.pnlUsd)}</span>`}</span>
-        <span>${usd(p.usd)} <button data-unwind="${esc(p.ticker)}">Unwind</button></span>
-      </div>`).join("");
-  }
-  $("shorts").innerHTML = html;
-
-  $("limits").innerHTML = `
-    <div class="kv"><span>Hedged (24h)</span><span>${usd(s.limits.hedged24h)} / ${usd(s.limits.maxDailyUsd)}</span></div>
-    <div class="kv"><span>Per-hedge cap</span><span>${usd(s.limits.maxUsdPerHedge)}</span></div>
-    <div class="kv"><span>Gap alert threshold</span><span>${Number(s.limits.gapAlertThresholdPct)}%</span></div>
-    <div class="kv"><span>Kill switch</span><span class="${s.limits.paused ? "down" : "up"}">${s.limits.paused ? "PAUSED" : "active"}</span></div>`;
-  $("pauseBtn").textContent = s.limits.paused ? "Resume" : "Pause";
-  $("pauseBtn").className = s.limits.paused ? "primary" : "danger";
-
-  $("hedges").innerHTML = s.hedges.length === 0
-    ? `<tr><td colspan="6" class="muted">none yet</td></tr>`
-    : s.hedges.map((h) => `<tr>
-        <td class="muted">${esc(new Date(h.ts).toLocaleString())}</td>
-        <td>${esc(h.xstockTicker)}</td>
-        <td>${h.side === "open" ? "short" : "unwind"}</td>
-        <td class="num">${usd(h.usdAmount)}</td>
-        <td class="num">${usd(h.priceUsd)}</td>
-        <td>${h.txSignature
-          ? `<a class="tx" href="https://solscan.io/tx/${encodeURIComponent(h.txSignature)}" target="_blank" rel="noreferrer">${esc(h.status)}</a>`
-          : esc(h.status)}</td>
-      </tr>`).join("");
-
-  const picker = $("hedgeTicker");
-  if (picker.options.length !== s.supportedTickers.length) {
-    picker.innerHTML = s.supportedTickers.map((t) => `<option>${esc(t)}</option>`).join("");
-    $("tickerList").innerHTML = picker.innerHTML;
-  }
-}
-
-function renderBrokerage(b, holdings) {
-  if (!b.enabled) {
-    $("brokerage").innerHTML = `<p>Load your holdings from Fidelity, Vanguard, Schwab, Robinhood and others through SnapTrade. It is read-only: Gap Guard can't trade in your brokerage account.</p>
-      <p>To turn it on, create a free Personal API key at <a href="https://dashboard.snaptrade.com/api-key" target="_blank" rel="noreferrer">SnapTrade</a>, put it in the <code>.env</code> file as <code>SNAPTRADE_CLIENT_ID</code> and <code>SNAPTRADE_CONSUMER_KEY</code>, then restart Gap Guard.</p>`;
-    return;
-  }
-
-  const typed = new Set(holdings.filter((h) => !h.account).map((h) => h.ticker));
-  const twice = [...new Set(holdings.filter((h) => h.account && typed.has(h.ticker)).map((h) => h.ticker))];
-  const uncovered = b.accounts.flatMap((a) => a.uncovered.map((u) => ({ ...u, account: a.label })));
-
-  $("brokerage").innerHTML =
-    (b.error ? `<p class="down">Last sync failed: ${esc(b.error)} Showing the last known holdings.</p>` : "") +
-    (twice.length ? `<p class="down">${esc(twice.join(", "))} ${twice.length === 1 ? "is" : "are"} both entered by hand and loaded from a broker, so the shares are counted twice. Remove the hand-entered row if it's the same holding.</p>` : "") +
-    (b.accounts.length === 0 ? `<p>No accounts connected yet.</p>` : b.accounts.map((a) => `
-      <div class="kv">
-        <span><b style="color:var(--text)">${esc(a.label)}</b>${a.message ? `<div class="${a.status === "pending" ? "" : "down"}">${esc(a.message)}</div>` : ""}</span>
-        <span>${a.status === "reconnect" ? `<button data-connect="${esc(a.connectionId)}">Reconnect</button>` : a.asOf ? `as of ${esc(new Date(a.asOf).toLocaleString())}` : ""}</span>
-      </div>`).join("")) +
-    (uncovered.length === 0 ? "" : `
-      <h3 style="font-size:14px;margin:14px 0 2px;color:var(--text)">Not protected</h3>
-      <p style="margin:0 0 8px">You hold these, but Gap Guard can't watch or hedge them.</p>
-      <table><thead><tr><th>Holding</th><th class="num">Units</th><th>Why</th></tr></thead><tbody>${uncovered.map((u) => `
-        <tr><td><b style="color:var(--text)">${esc(u.symbol)}</b> ${esc(u.description)}<div style="font-size:12px">${esc(u.account)}</div></td>
-        <td class="num">${u.units === null ? "—" : Number(u.units)}</td><td>${esc(u.reason)}</td></tr>`).join("")}</tbody></table>`) +
-    `<div class="row" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
-      <button data-connect="" class="primary">Connect a broker</button>
-      <button data-sync>Sync now</button>
-      ${b.accounts.length ? `<a href="https://dashboard.snaptrade.com/home" target="_blank" rel="noreferrer" style="align-self:center">Disconnect at SnapTrade</a>` : ""}
-    </div>`;
-}
-
-function renderReport(rows) {
-  $("report").innerHTML = rows.length === 0
-    ? `<p class="muted">Add a holding to see its last close → open.</p>`
-    : rows.map((r) => r.error
-      ? `<div class="report"><h3>${esc(r.xstockTicker)}</h3><p>${esc(r.error)}</p></div>`
-      : `<div class="report">
-           <h3>${esc(r.underlyingTicker)} — ${esc(r.closeDate)} close → ${esc(r.reopenDate)} open</h3>
-           <p>Closed ${usd(r.priorClose)}, opened ${usd(r.realOpen)} (<span class="${cls(r.actualGapPct)}">${pct(r.actualGapPct)}</span>)</p>
-           <p>Your ${Number(r.shares)} sh moved <span class="${cls(r.exposureChangeUsd)}">${signedUsd(r.exposureChangeUsd)}</span> while your broker was closed</p>
-           ${r.predictedGapPct === null ? `<p>No xStock prices for that window</p>`
-             : `<p>${esc(r.xstockTicker)} moved <span class="${cls(r.predictedGapPct)}">${pct(r.predictedGapPct)}</span> while closed${r.pricesBackfilled ? " (backfilled)" : ""} — off by ${Math.abs(r.predictionErrorPp).toFixed(2)}pp</p>`}
-           ${r.basisPct === null ? "" : `<p>Token premium at the close: ${pct(r.basisPct)}</p>`}
-           ${r.peakMovePct === null ? "" : `<p>Biggest swing while closed: <span class="${cls(r.peakMovePct)}">${pct(r.peakMovePct)}</span></p>`}
-           ${r.hedgeCount === 0 ? "" : `<p>${r.simulated ? "Simulated hedge" : "Hedge"} P&L at the open: <span class="${cls(r.hedgePnlUsd)}">${signedUsd(r.hedgePnlUsd)}</span> · net <span class="${cls(r.netChangeUsd)}">${signedUsd(r.netChangeUsd)}</span></p>`}
-         </div>`).join("");
-}
-
-async function refresh() {
-  try { render(await api("/api/state")); } catch (err) { say(err.message, false); }
-}
-
-async function loadReport() {
-  try { renderReport(await api("/api/report")); } catch (err) { $("report").innerHTML = `<p class="down">${esc(err.message)}</p>`; }
+  $("toast").textContent = text;
+  $("toast").className = ok ? "" : "bad";
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $("toast").hidden = true; }, ok ? 6000 : 12000);
 }
 
 async function act(fn) {
   if (busy) return;
   busy = true;
-  try { await fn(); } catch (err) { say(err.message, false); } finally { busy = false; }
+  document.body.setAttribute("aria-busy", "true");
+  try { await fn(); } catch (err) { say(err.message, false); } finally { busy = false; document.body.removeAttribute("aria-busy"); }
 }
 
-$("refreshBtn").onclick = () => act(async () => { await refresh(); await loadReport(); });
+/* ---------- rendering ---------- */
 
-$("addForm").onsubmit = (e) => { e.preventDefault(); act(async () => {
-  await api("/api/holdings", { ticker: $("addTicker").value, shares: Number($("addShares").value) });
-  say(`Added ${$("addShares").value} sh ${$("addTicker").value.toUpperCase()}`);
-  $("addShares").value = "";
-  await refresh(); await loadReport();
-}); };
+/** One entry per stock, however many accounts hold it. */
+function groupStocks(holdings) {
+  const byTicker = new Map();
+  for (const h of holdings) {
+    const g = byTicker.get(h.ticker) ?? { ...h, shares: 0, exposure: 0, accounts: [] };
+    g.shares += h.shares;
+    g.exposure += h.exposure ?? 0;
+    g.error ??= h.error;
+    if (h.account) g.accounts.push(h.account);
+    byTicker.set(h.ticker, g);
+  }
+  return [...byTicker.values()].map((g) => ({ ...g, change: known(g.gapPct) ? (g.exposure * g.gapPct) / 100 : null }));
+}
 
-$("hedgeForm").onsubmit = (e) => { e.preventDefault(); act(async () => {
-  const ticker = $("hedgeTicker").value, amount = Number($("hedgeUsd").value);
-  say(`Opening ${usd(amount)} short on ${ticker}…`);
-  const out = await api("/api/hedge", { ticker, amount });
-  say(`${out.live ? "Shorted" : "[dry-run] Shorted"} ${usd(out.usdAmount)} of ${out.ticker} at ${usd(out.priceUsd)}${out.detail ? ` — ${out.detail}` : ""}`);
-  $("hedgeUsd").value = "";
-  await refresh();
-}); };
+function render() {
+  const s = state;
+  const stocks = groupStocks(s.holdings);
+  const total = stocks.reduce((sum, g) => sum + (g.change ?? 0), 0);
 
-$("pauseForm").onsubmit = (e) => { e.preventDefault(); act(async () => {
-  const out = await api("/api/pause", { paused: $("pauseBtn").textContent === "Pause" });
-  say(out.paused ? "Paused — no hedge will be signed." : "Resumed.");
-  await refresh();
-}); };
+  $("money").className = s.live ? "real" : "";
+  put($("money").firstElementChild, s.live
+    ? `<b>Real money.</b> Hedges use the funds in ${s.wallet ? `wallet ${esc(s.wallet.address.slice(0, 4))}…${esc(s.wallet.address.slice(-4))}` : "your hedging wallet"}.`
+    : `<b>Practice mode.</b> Prices are real, hedges are simulated, and no money moves.`);
 
-document.addEventListener("click", (e) => {
-  const unwind = e.target.closest("[data-unwind]");
-  if (unwind) return act(async () => {
-    const ticker = unwind.dataset.unwind;
-    say(`Unwinding ${ticker}…`);
-    const out = await api("/api/unwind", { ticker, amount: "all" });
-    say(`${out.live ? "Closed" : "[dry-run] Closed"} ${usd(out.usdAmount)} of ${out.ticker} at ${usd(out.priceUsd)}${out.detail ? ` — ${out.detail}` : ""}`);
-    await refresh();
-  });
+  $("pauseBtn").hidden = s.limits.paused;
+  $("paused").hidden = !s.limits.paused;
+  $("pausedText").textContent = `Hedging is stopped. Nothing new will open${s.shorts.positions.length ? ", and open hedges stay open until you resume" : ""}.`;
 
-  const connect = e.target.closest("[data-connect]");
-  if (connect) {
-    // Opened before the request, because browsers block pop-ups that aren't a direct result of a click.
-    const tab = window.open("about:blank", "_blank");
-    return act(async () => {
-      try {
-        const { url } = await api("/api/brokerage/connect", { connectionId: connect.dataset.connect || undefined });
-        if (!tab) throw new Error("Your browser blocked the SnapTrade tab. Allow pop-ups for this page and try again.");
-        tab.opener = null;
-        tab.location.href = url;
-        syncOnReturn = true;
-        say("Sign in to your broker in the new tab, then come back here. Your holdings load when you return.");
-      } catch (err) { tab?.close(); throw err; }
-    });
+  renderBand(s, stocks, total);
+  renderStocks(s, stocks);
+  renderOpenHedges(s);
+  renderPermission(s);
+  renderAccounts(s);
+  renderLog(s);
+
+  if ($("tickerList").options.length !== s.supportedTickers.length) {
+    $("tickerList").innerHTML = s.supportedTickers.map((t) => `<option>${esc(t)}</option>`).join("");
+  }
+}
+
+function renderBand(s, stocks, total) {
+  const empty = stocks.length === 0;
+  const priced = stocks.filter((g) => g.change !== null);
+  const missing = stocks.filter((g) => g.change === null).map((g) => g.ticker);
+  const next = dayTime(s.market.nextTransition);
+  $("band").className = s.market.isOpen ? "day" : empty ? "night-empty" : "";
+  $("starter").hidden = !empty;
+  $("below").classList.toggle("solo", empty && s.shorts.positions.length === 0);
+
+  if (empty) {
+    $("headline").textContent = "See what your stocks do while your broker is closed";
+    $("sub").textContent = "Connect your account and Gap Guard watches your stocks through nights, weekends and holidays. It can only read your account, never trade in it.";
+  } else if (s.market.isOpen) {
+    $("headline").textContent = "The market is open, so you can trade as usual";
+    $("sub").textContent = `Gap Guard takes over the watch when it closes, ${next} your time (in ${s.market.countdown}).`;
+  } else {
+    const since = session ? `${marketDay(session.closeTs)}'s close` : "the market closed";
+    put($("headline"), priced.length === 0 ? "No prices for your stocks right now"
+      : Math.abs(total) < 0.5 ? `Your stocks are flat since ${since}`
+      : `Your stocks are ${total < 0 ? "down" : "up"} <span class="${tone(total)}">${brief(Math.abs(total))}</span> since ${since}`);
+    $("sub").textContent = `The market reopens ${next} your time, in ${s.market.countdown}. Until then your broker's regular trading is closed.`
+      + (missing.length && priced.length ? ` ${missing.join(", ")} ${missing.length === 1 ? "has" : "have"} no price right now and ${missing.length === 1 ? "isn't" : "aren't"} counted.` : "");
   }
 
-  if (e.target.closest("[data-sync]")) return act(syncBrokerage);
+  const proposals = s.proposals ?? [];
+  $("scene").classList.toggle("asking", proposals.length > 0);
+  $("ask").hidden = proposals.length === 0;
+  put($("ask"), proposals.map((p) => askCard(p, s)).join(""));
+  drawChart(total);
+}
 
-  const remove = e.target.closest("[data-remove]");
-  if (remove) return act(async () => {
-    await api("/api/holdings/remove", { id: Number(remove.dataset.remove) });
-    await refresh(); await loadReport();
+/** What a hedge is worth if the stock keeps falling or bounces, before fees. */
+function outcomes(ticker, amount) {
+  const swing = amount * 0.05;
+  return `<dl class="outcomes">
+    <div><dt>${esc(ticker)} falls another 5%</dt><dd class="gain">hedge makes about ${usd(swing)}</dd></div>
+    <div><dt>${esc(ticker)} climbs 5%</dt><dd class="loss">hedge loses about ${usd(swing)}</dd></div>
+  </dl>`;
+}
+
+/** A capped hedge can be a sliver of the holding, and the user should see that before saying yes. */
+const coverage = (amount, held) => { const share = (amount / held) * 100; return share < 1 ? "less than 1%" : `about ${Math.min(100, Math.round(share))}%`; };
+
+function askCard(p, s) {
+  return `<article class="ask">
+    <h2>Hedge ${usd(p.usdAmount)} of ${esc(p.ticker)}?</h2>
+    <p>${esc(p.ticker)} is <span class="${tone(p.gapPct)}">${p.gapPct < 0 ? "down" : "up"} ${Math.abs(p.gapPct).toFixed(1)}%</span> since the close. You hold ${usd(p.exposure, 0)}, so this covers ${coverage(p.usdAmount, p.exposure)} of it.</p>
+    ${outcomes(p.ticker, p.usdAmount)}
+    <p class="small soft">Your yes covers both ends: the hedge opens now and closes by itself when the market reopens, ${esc(dayTime(p.expiresAt))}. Fees are extra.</p>
+    ${p.blockedReason ? `<p class="blocked small">${esc(p.blockedReason)}</p>` : ""}
+    <div class="choices">
+      <button class="decide" data-approve="${esc(p.id)}"${s.limits.paused ? " disabled" : ""}>${practice() ? "Approve practice hedge" : "Approve with real money"}</button>
+      <button class="quiet" data-decline="${esc(p.id)}">Not now</button>
+    </div>
+  </article>`;
+}
+
+const STATUS = { watching: "Watching", proposed: "Waiting for your answer", protected: "Hedged", unavailable: "Watch only" };
+
+function renderStocks(s, stocks) {
+  $("stocksSection").hidden = stocks.length === 0;
+  $("stocksTotal").textContent = `${usd(s.totalExposure)} at the last close`;
+  const biggest = Math.max(1, ...stocks.map((g) => Math.abs(g.change ?? 0)));
+  put($("stocks"), stocks.sort((a, b) => (a.change ?? Infinity) - (b.change ?? Infinity)).map((g) => {
+    const status = g.protection?.status;
+    const note = g.error ?? g.protection?.note;
+    const width = known(g.change) ? Math.max(2, (Math.abs(g.change) / biggest) * 50) : 0;
+    const canHedge = !g.error && status !== "unavailable" && status !== "proposed" && !s.limits.paused;
+    return `<li class="stock">
+      <div><b>${esc(g.ticker)}</b>${STATUS[status] ? ` <span class="small ${status === "protected" ? "gain" : "soft"}">${STATUS[status]}</span>` : ""}
+        <div class="soft small">${shares(g.shares)}${g.exposure ? `, ${usd(g.exposure)}` : ""}</div></div>
+      <div class="bar" aria-hidden="true">${width ? `<i class="${tone(g.change)}" style="width:${width.toFixed(1)}%"></i>` : ""}</div>
+      <div class="right">${known(g.change) ? `<span class="${tone(g.change)}">${signed(g.change)}</span><div class="soft small">${pct(g.gapPct)}</div>` : `<span class="soft">No price</span>`}</div>
+      <div class="right act">${canHedge ? `<button data-hedge="${esc(g.ticker)}" aria-label="Hedge ${esc(g.ticker)}">Hedge</button>` : ""}</div>
+      ${note ? `<div class="row-note small ${g.error ? "loss" : "soft"}">${esc(note)}</div>` : ""}
+    </li>`;
+  }).join(""));
+}
+
+function renderOpenHedges(s) {
+  const sh = s.shorts;
+  $("hedgesSection").hidden = !sh.error && sh.positions.length === 0;
+  let html = sh.error ? `<p class="loss">Your open hedges couldn't be loaded: ${esc(sh.error)}</p>` : "";
+  html += `<ul class="list">${sh.positions.map((p) => `<li class="plain">
+    <div><b>${esc(stockName(p.ticker))}</b><div class="soft small">${p.usd === null ? "No price" : `${usd(p.usd)} hedged`}${practice() ? ", practice" : ""}</div></div>
+    <div class="right">${known(p.pnlUsd) ? `<span class="${tone(p.pnlUsd)}">${signed(p.pnlUsd)}</span><div class="soft small">so far</div>` : ""}</div>
+    <div class="right act"><button data-unwind="${esc(p.ticker)}"${s.limits.paused ? " disabled" : ""}>Close hedge</button></div>
+  </li>`).join("")}</ul>`;
+  if (sh.kind === "live" && sh.positions.length && sh.liquidationLtv) {
+    const used = Math.min(100, (sh.ltv / sh.liquidationLtv) * 100);
+    html += `<p class="small" style="margin-top:16px">The borrowed stock is backed by ${usd(sh.collateralUsd)} of your collateral. The loan is at ${(sh.ltv * 100).toFixed(1)}%, and the lender sells your collateral at ${(sh.liquidationLtv * 100).toFixed(1)}%.</p>
+      <div class="meter" aria-hidden="true"><i style="width:${used.toFixed(1)}%"></i></div>`;
+  }
+  put($("openHedges"), html);
+}
+
+function renderPermission(s) {
+  const p = s.permission, l = s.limits;
+  $("modes").hidden = !p;
+  if (p) {
+    for (const input of document.querySelectorAll("[name=mode]")) {
+      input.checked = input.value === p.mode;
+      input.disabled = p.available === false && input.value !== "off";
+    }
+  }
+  const note = p && (p.available === false ? p.unavailableReason : p.note);
+  $("modeNote").hidden = !note;
+  $("modeNote").textContent = note ?? "";
+  put($("limitsView"), `<dl>
+      <div><dt>Most per hedge</dt><dd>${usd(l.maxUsdPerHedge, 0)}</dd></div>
+      <div><dt>Most per day</dt><dd>${usd(l.maxDailyUsd, 0)}</dd></div>
+      <div><dt>Used in the last 24 hours</dt><dd>${usd(l.hedged24h)}</dd></div>
+      <div><dt>${p ? "Steps in after a drop of" : "Alerts you after a move of"}</dt><dd>${Number(l.gapAlertThresholdPct)}%</dd></div>
+      ${p && known(p.hedgePct) ? `<div><dt>Share of a holding to hedge</dt><dd>${Number(p.hedgePct)}%</dd></div>` : ""}
+    </dl>${p ? `<button class="quiet" id="limitsEdit">Change limits</button>` : ""}`);
+}
+
+function renderAccounts(s) {
+  const b = s.brokerage ?? { enabled: false, accounts: [] };
+  const byHand = s.holdings.filter((h) => !h.account);
+  if (!b.enabled) {
+    put($("brokerage"), `<p class="prose">Gap Guard can load your holdings from your brokerage account through SnapTrade. It can only read your account, never trade in it.</p>
+      <p class="prose soft">This copy isn't set up for it yet. Create a free Personal API key at <a href="https://dashboard.snaptrade.com/api-key" target="_blank" rel="noreferrer">SnapTrade</a>, add it to the <code>.env</code> file as <code>SNAPTRADE_CLIENT_ID</code> and <code>SNAPTRADE_CONSUMER_KEY</code>, then restart Gap Guard.</p>`);
+  } else {
+    const typed = new Set(byHand.map((h) => h.ticker));
+    const twice = [...new Set(s.holdings.filter((h) => h.account && typed.has(h.ticker)).map((h) => h.ticker))];
+    put($("brokerage"),
+      (b.error ? `<p class="loss prose" style="margin-bottom:12px">The last update failed: ${esc(b.error)} These are the last known holdings.</p>` : "") +
+      (twice.length ? `<p class="loss prose" style="margin-bottom:12px">${esc(twice.join(", "))} ${twice.length === 1 ? "is" : "are"} in your broker account and also added by hand, so the shares count twice. If it's the same holding, remove the one added by hand.</p>` : "") +
+      (b.accounts.length === 0 ? `<p class="prose">No accounts connected yet. Gap Guard can only read your account, never trade in it.</p>`
+        : `<ul class="list">${b.accounts.map((a) => `<li class="plain">
+            <div><b>${esc(a.label)}</b><div class="small ${a.status === "ok" || a.status === "pending" ? "soft" : "loss"}">${a.message ? esc(a.message) : a.asOf ? `Updated ${esc(when(a.asOf))}` : "Connected"}</div></div>
+            <div></div><div class="right act">${a.status === "reconnect" ? `<button data-connect="${esc(a.connectionId)}">Reconnect</button>` : ""}</div>
+          </li>`).join("")}</ul>`) +
+      `<div class="actions"><button class="main" data-connect="">Connect a broker</button><button class="quiet" data-sync>Update now</button>
+        ${b.accounts.length ? `<a class="small" href="https://dashboard.snaptrade.com/home" target="_blank" rel="noreferrer">Disconnect at SnapTrade</a>` : ""}</div>`);
+  }
+
+  const uncovered = (b.accounts ?? []).flatMap((a) => a.uncovered.map((u) => ({ ...u, account: a.label })));
+  $("uncoveredSection").hidden = uncovered.length === 0;
+  put($("uncovered"), uncovered.map((u) => `<li class="plain"><div><b>${esc(u.symbol)}</b> ${esc(u.description)}<div class="soft small">${esc(u.reason)}</div></div>
+    <div class="right small soft">${u.units === null ? "" : Number(u.units)}</div><div class="right act small soft">${esc(u.account)}</div></li>`).join(""));
+
+  put($("manualList"), byHand.length === 0 ? `<li class="soft">None yet. Add a stock below to watch it without connecting an account.</li>`
+    : byHand.map((h) => `<li class="plain"><div><b>${esc(h.ticker)}</b><div class="soft small">${shares(h.shares)}</div></div><div></div>
+      <div class="right act"><button class="quiet" data-remove="${h.id}" aria-label="Remove ${esc(h.ticker)}">Remove</button></div></li>`).join(""));
+
+  put($("wallet"), s.wallet
+    ? `<p class="prose">${esc(s.wallet.address.slice(0, 4))}…${esc(s.wallet.address.slice(-4))} holds ${usd(s.wallet.usdc)} in USDC and ${s.wallet.sol.toFixed(3)} SOL for fees. Hedges are paid from here, not from your broker.</p>`
+    : `<p class="prose">${practice() ? "No wallet needed in practice mode." : "The wallet couldn't be loaded."}</p>`);
+}
+
+const STARTED_BY = { auto: "Opened by Gap Guard", approved: "You approved it", "auto:reopen": "Closed by Gap Guard at the open" };
+const RESULT = { "dry-run": "Practice", confirmed: "Done", pending: "In progress", failed: "Failed" };
+
+function renderLog(s) {
+  put($("hedgeLog"), s.hedges.length === 0 ? `<li class="soft">No hedges yet.</li>` : s.hedges.map((h) => {
+    const by = STARTED_BY[h.triggeredBy] ?? (h.triggeredBy?.startsWith("manual") ? "You did this" : "");
+    const result = esc(RESULT[h.status] ?? h.status);
+    return `<li class="plain">
+      <div><b>${h.side === "open" ? "Opened" : "Closed"} ${esc(stockName(h.xstockTicker))} hedge</b><div class="soft small">${esc(when(h.ts))}${by ? `. ${by}.` : ""}</div></div>
+      <div class="right">${usd(h.usdAmount)}<div class="soft small">at ${usd(h.priceUsd)}</div></div>
+      <div class="right act small ${h.status === "failed" ? "loss" : "soft"}">${h.txSignature ? `<a href="https://solscan.io/tx/${encodeURIComponent(h.txSignature)}" target="_blank" rel="noreferrer">${result}, see transaction</a>` : result}</div>
+    </li>`;
+  }).join(""));
+}
+
+function renderReport(rows) {
+  put($("report"), rows.length === 0 ? `<p class="soft">Add a stock to see how it moved between the last close and the next open.</p>`
+    : `<ul class="list">${rows.map((r) => r.error
+      ? `<li><div><b>${esc(r.xstockTicker)}</b><div class="soft small">${esc(r.error)}</div></div></li>`
+      : `<li class="plain"><div><b>${esc(r.underlyingTicker)}</b>
+          <div class="small">Closed at ${usd(r.priorClose)} on ${esc(date(r.closeDate))}, opened at ${usd(r.realOpen)} on ${esc(date(r.reopenDate))}.
+          ${r.predictedGapPct === null ? "There were no prices in between." : `Gap Guard's overnight price had moved ${pct(r.predictedGapPct)}.`}
+          ${r.hedgeCount === 0 ? "" : `${r.simulated ? "Your practice hedge" : "Your hedge"} ${r.hedgePnlUsd < 0 ? "lost" : "made"} ${usd(Math.abs(r.hedgePnlUsd))}, so you ended ${signed(r.netChangeUsd)} overall.`}</div></div>
+          <div class="right"><span class="${tone(r.exposureChangeUsd)}">${signed(r.exposureChangeUsd)}</span><div class="soft small">${pct(r.actualGapPct)}</div></div></li>`).join("")}</ul>`);
+}
+
+/* ---------- the closed-hours chart ---------- */
+
+function niceStep(range) {
+  const raw = range / 3, mag = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 5, 10].map((m) => m * mag).find((x) => x >= raw);
+}
+
+function drawChart(total) {
+  const box = $("chart");
+  const show = session && !state.market.isOpen && state.holdings.length > 0;
+  box.hidden = !show;
+  if (!show) return;
+
+  const width = box.clientWidth || 600, height = width < 520 ? 230 : 290;
+  const edge = width < 520 ? 30 : 44, left = edge, right = width - edge, top = 12, bottom = height - 30;
+  const points = session.points.length ? [...session.points, { ts: Date.now(), changeUsd: total }] : [];
+  const x = (ts) => left + ((ts - session.closeTs) / (session.openTs - session.closeTs)) * (right - left);
+
+  const values = [0, ...points.map((p) => p.changeUsd)];
+  let lo = Math.min(...values), hi = Math.max(...values);
+  const step = niceStep(Math.max(hi - lo, 3));
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  if (hi === lo) hi = lo + step;
+  const y = (v) => bottom - ((v - lo) / (hi - lo)) * (bottom - top - 14);
+
+  let svg = "";
+  for (let v = lo; v <= hi + step / 2; v += step) {
+    const zero = Math.abs(v) < step / 2;
+    svg += `<line x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}" stroke="${zero ? "#c5cef5" : "#4a5aa6"}" stroke-width="1"/>
+      <text x="${right - 8}" y="${y(v) - 6}" text-anchor="end">${zero ? "At the close" : signed(v, (n) => usd(n, step < 1 ? 2 : 0))}</text>`;
+  }
+  // Midnights in the viewer's own time zone.
+  const midnight = new Date(session.closeTs); midnight.setHours(24, 0, 0, 0);
+  const days = [];
+  for (const d = midnight; d.getTime() < session.openTs; d.setDate(d.getDate() + 1)) days.push(new Date(d));
+  for (const d of days) {
+    svg += `<line x1="${x(d)}" x2="${x(d)}" y1="${bottom}" y2="${bottom + 6}" stroke="#c5cef5"/>`;
+    if (right - x(d) > 34) svg += `<text x="${x(d) + 5}" y="${bottom + 18}">${d.toLocaleDateString([], { weekday: "short" })}</text>`;
+  }
+  // Daylight: the hours the broker is open, on either side of the dark.
+  svg += [[0, "Market closed"], [right, "Market opens"]].map(([at, label]) => `<rect x="${at}" y="0" width="${edge}" height="${bottom}" fill="#bfe0fa"/>
+    <text class="on-sky" transform="translate(${at + edge / 2 + 5} ${bottom - 12}) rotate(-90)">${label}</text>`).join("");
+
+  if (points.length) {
+    svg += `<path d="${points.map((p, i) => `${i ? "L" : "M"}${x(p.ts).toFixed(1)} ${y(p.changeUsd).toFixed(1)}`).join("")}" fill="none" stroke="#fff" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
+    const at = points.at(-1);
+    svg += `<circle cx="${x(at.ts)}" cy="${y(at.changeUsd)}" r="6" fill="#fff" stroke="#1d2b6b" stroke-width="2"/>
+      <g id="cross" visibility="hidden"><line y1="0" y2="${bottom}" stroke="#fff" stroke-dasharray="3 3"/><circle r="5" fill="#fff" stroke="#1d2b6b" stroke-width="2"/></g>`;
+  } else {
+    svg += `<text x="${left + 14}" y="${top + 22}">${session.loading ? "Loading prices since the close…" : "The line starts with the next price check."}</text>`;
+  }
+  const label = points.length ? `Your stocks since the market closed: now ${signed(total)}, lowest ${signed(Math.min(...values))}, highest ${signed(Math.max(...values))}.` : "No prices recorded since the close yet.";
+  box.innerHTML = `<svg viewBox="0 0 ${width} ${height}" height="${height}" role="img" aria-label="${esc(label)}">${svg}</svg><div id="tip" hidden></div>`;
+  if (!points.length) return;
+
+  const el = box.firstElementChild, cross = $("cross"), tip = $("tip");
+  el.onpointermove = (e) => {
+    const px = e.clientX - el.getBoundingClientRect().left;
+    const p = points.reduce((a, b) => Math.abs(x(b.ts) - px) < Math.abs(x(a.ts) - px) ? b : a);
+    cross.setAttribute("visibility", "visible");
+    cross.firstElementChild.setAttribute("x1", x(p.ts)); cross.firstElementChild.setAttribute("x2", x(p.ts));
+    cross.lastElementChild.setAttribute("cx", x(p.ts)); cross.lastElementChild.setAttribute("cy", y(p.changeUsd));
+    tip.hidden = false;
+    tip.textContent = `${signed(p.changeUsd)}, ${new Date(p.ts).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
+    tip.style.left = `${Math.max(0, Math.min(width - tip.offsetWidth, x(p.ts) - tip.offsetWidth / 2))}px`;
+  };
+  el.onpointerleave = () => { cross.setAttribute("visibility", "hidden"); tip.hidden = true; };
+}
+
+/* ---------- loading ---------- */
+
+async function refresh() {
+  try {
+    const [s, sess] = await Promise.all([api("/api/state"), api("/api/session").catch(() => session)]);
+    state = s; session = sess; updatedAt = new Date();
+    $("offline").hidden = true;
+    render();
+  } catch (err) {
+    $("offline").hidden = false;
+    $("offlineText").textContent = updatedAt
+      ? `Can't reach Gap Guard, so these numbers are from ${updatedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Check that it's still running.`
+      : `Can't load your stocks: ${err.message}`;
+  }
+}
+
+async function loadReport() {
+  try { renderReport(await api("/api/report")); } catch (err) { put($("report"), `<p class="loss">${esc(err.message)}</p>`); }
+}
+
+function showView() {
+  const view = ["overview", "accounts", "history"].find((v) => `#${v}` === location.hash) ?? "overview";
+  for (const el of document.querySelectorAll("[data-view]")) el.hidden = el.dataset.view !== view;
+  for (const a of document.querySelectorAll("nav a")) a.hash === `#${view}` ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+  window.scrollTo(0, 0);
+  if (view === "overview" && state) render();
+}
+
+/* ---------- actions ---------- */
+
+const dialog = $("dialog");
+/** Shows a dialog and calls onYes with its form when confirmed. */
+function ask(html, onYes, onNo) {
+  dialog.innerHTML = `<form method="dialog">${html}</form>`;
+  dialog.returnValue = "";
+  dialog.onclose = () => dialog.returnValue === "yes" ? act(onYes) : onNo?.();
+  dialog.showModal();
+}
+const buttons = (yes, no = "Cancel") => `<div class="choices"><button class="main" value="yes">${yes}</button><button class="quiet" value="" formnovalidate>${no}</button></div>`;
+const done = (out, verb) => `${verb} a ${usd(out.usdAmount)} ${out.live ? "" : "practice "}hedge on ${stockName(out.ticker)} at ${usd(out.priceUsd)}.`;
+
+function hedgeDialog(ticker) {
+  const s = state, held = groupStocks(s.holdings).find((g) => g.ticker === ticker);
+  const room = Math.max(0, Math.min(s.limits.maxUsdPerHedge, s.limits.maxDailyUsd - s.limits.hedged24h));
+  if (room <= 0) return say("You've reached your daily limit, so no new hedge can open yet.", false);
+  const most = Math.floor(Math.min(room, held?.exposure || room) * 100) / 100;
+  ask(`<h2 id="dialogTitle">Hedge ${esc(ticker)}</h2>
+    <p>You hold ${usd(held?.exposure)}. Your limits allow up to ${usd(room)} right now.</p>
+    <label>Amount to hedge ($)<input id="amount" type="number" min="0.01" max="${room}" step="any" value="${most}" required /></label>
+    <div class="presets">${[0.25, 0.5, 1].map((f) => `<button type="button" data-amount="${(most * f).toFixed(2)}">${usd(most * f)}</button>`).join("")}</div>
+    <div id="preview"></div>
+    <p class="small soft">You close this hedge yourself. Fees are extra.</p>
+    ${buttons(practice() ? "Open practice hedge" : "Open with real money")}`, async () => {
+    const amount = Number($("amount").value);
+    say(`Opening the ${ticker} hedge…`);
+    say(done(await api("/api/hedge", { ticker, amount }), "Opened"));
+    await refresh();
   });
+  $("amount").oninput = () => {
+    const amount = Number($("amount").value) || 0;
+    $("preview").innerHTML = (held?.exposure ? `<p>This covers ${coverage(amount, held.exposure)} of what you hold.</p>` : "") + outcomes(ticker, amount);
+  };
+  $("amount").oninput();
+}
+
+document.addEventListener("click", (e) => {
+  const hit = (name) => e.target.closest(`[data-${name}]`)?.dataset[name];
+  let v;
+  if ((v = hit("amount")) !== undefined) { $("amount").value = v; $("amount").oninput(); return; }
+  if ((v = hit("hedge")) !== undefined) return hedgeDialog(v);
+  if ((v = hit("approve")) !== undefined) {
+    const p = state.proposals.find((x) => String(x.id) === v);
+    return act(async () => {
+      say(`Opening the ${p?.ticker ?? ""} hedge…`);
+      try { say(done(await api("/api/proposals/approve", { id: p?.id ?? v }), "Opened")); } finally { await refresh(); }
+    });
+  }
+  if ((v = hit("decline")) !== undefined) {
+    const p = state.proposals.find((x) => String(x.id) === v);
+    return act(async () => { await api("/api/proposals/decline", { id: p?.id ?? v }); say(`No ${p?.ticker ?? ""} hedge was opened.`); await refresh(); });
+  }
+  if ((v = hit("unwind")) !== undefined) {
+    return ask(`<h2 id="dialogTitle">Close the ${esc(stockName(v))} hedge?</h2><p>This locks in its result so far. After that, a further fall is no longer offset.</p>
+      ${buttons(practice() ? "Close practice hedge" : "Close with real money", "Keep it open")}`, async () => {
+      say(`Closing the ${stockName(v)} hedge…`);
+      say(done(await api("/api/unwind", { ticker: v, amount: "all" }), "Closed"));
+      await refresh();
+    });
+  }
+  if ((v = hit("remove")) !== undefined) return act(async () => { await api("/api/holdings/remove", { id: Number(v) }); await refresh(); void loadReport(); });
+  if ((v = hit("connect")) !== undefined) return connectBroker(v);
+  if (hit("sync") !== undefined) return act(syncBrokerage);
+  if (e.target.id === "limitsEdit") return editLimits(true);
 });
 
-let syncOnReturn = false;
+function connectBroker(connectionId) {
+  // Opened before the request, because browsers block pop-ups that aren't a direct result of a click.
+  const tab = window.open("about:blank", "_blank");
+  return act(async () => {
+    try {
+      const { url } = await api("/api/brokerage/connect", { connectionId: connectionId || undefined });
+      if (!tab) throw new Error("Your browser blocked the SnapTrade tab. Allow pop-ups for this page and try again.");
+      tab.opener = null;
+      tab.location.href = url;
+      syncOnReturn = true;
+      say("Sign in to your broker in the new tab, then come back here. Your holdings load when you return.");
+    } catch (err) { tab?.close(); throw err; }
+  });
+}
 
 async function syncBrokerage() {
   say("Reading your brokerage accounts…");
   const out = await api("/api/brokerage/sync", {});
   await refresh();
-  if (out.accounts === 0) say("No brokerage accounts found. If you just connected one, wait a minute and press Sync now.");
+  if (out.accounts === 0) say("No brokerage accounts found. If you just connected one, wait a minute and press Update now.");
   else say(`Read ${out.accounts - out.failed} of ${out.accounts} brokerage account${out.accounts === 1 ? "" : "s"}.`, out.failed === 0);
   void loadReport();
 }
@@ -398,7 +762,65 @@ window.addEventListener("focus", () => {
   act(syncBrokerage);
 });
 
-refresh();
+$("startConnect").onclick = () => state?.brokerage?.enabled ? connectBroker("") : (location.hash = "#accounts");
+$("startManual").onclick = () => { location.hash = "#accounts"; setTimeout(() => { $("addTicker").focus(); }, 0); };
+
+$("addForm").onsubmit = (e) => { e.preventDefault(); act(async () => {
+  const ticker = $("addTicker").value.trim().toUpperCase(), count = Number($("addShares").value);
+  await api("/api/holdings", { ticker, shares: count });
+  say(`Added ${shares(count)} of ${ticker}.`);
+  $("addForm").reset();
+  await refresh(); void loadReport();
+}); };
+
+async function setPaused(paused) {
+  await api("/api/pause", { paused });
+  say(paused ? "Hedging is stopped." : "Hedging is on again.");
+  await refresh();
+}
+$("pauseBtn").onclick = () => act(() => setPaused(true));
+$("resumeBtn").onclick = () => act(() => setPaused(false));
+
+$("modes").onchange = (e) => {
+  const mode = e.target.value, l = state.limits, p = state.permission;
+  const save = async () => {
+    try {
+      await api("/api/permission", { mode });
+      say({ approve: "Gap Guard will ask before every hedge.", auto: "Gap Guard will act on its own, within your limits.", off: "Gap Guard will only watch." }[mode]);
+    } finally { await refresh(); }
+  };
+  if (mode !== "auto") return act(save);
+  ask(`<h2 id="dialogTitle">Let Gap Guard act on its own?</h2>
+    <p>While the market is closed, it will open a ${practice() ? "practice " : ""}hedge without asking when one of your stocks is down ${Number(l.gapAlertThresholdPct)}% or more. It closes the hedge when the market reopens.</p>
+    <p>It stays within ${usd(l.maxUsdPerHedge, 0)} per hedge and ${usd(l.maxDailyUsd, 0)} per day. ${practice() ? "No money moves in practice mode." : "This uses real money, and a hedge loses money if the price climbs back."}</p>
+    <p>You can stop it at any time with Stop hedging.</p>
+    ${buttons("Let it act on its own", "Keep asking me")}`, save, () => renderPermission({ ...state, permission: p }));
+};
+
+function editLimits(on) {
+  const f = $("limitsForm");
+  f.hidden = !on; $("limitsView").hidden = on;
+  if (!on) return;
+  for (const k of ["maxUsdPerHedge", "maxDailyUsd", "gapAlertThresholdPct"]) f.elements[k].value = state.limits[k];
+  f.elements.hedgePct.value = state.permission.hedgePct;
+  f.elements.maxUsdPerHedge.focus();
+}
+$("limitsCancel").onclick = () => editLimits(false);
+$("limitsForm").onsubmit = (e) => { e.preventDefault(); act(async () => {
+  const f = $("limitsForm").elements, n = (k) => Number(f[k].value);
+  await api("/api/limits", { maxUsdPerHedge: n("maxUsdPerHedge"), maxDailyUsd: n("maxDailyUsd"), gapAlertThresholdPct: n("gapAlertThresholdPct") });
+  if (n("hedgePct") !== state.permission.hedgePct) await api("/api/permission", { hedgePct: n("hedgePct") });
+  editLimits(false);
+  say("Limits saved.");
+  await refresh();
+}); };
+
+window.addEventListener("hashchange", showView);
+let resizeTimer;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => state && render(), 120); });
+
+showView();
+refresh().then(() => { if (session?.loading) setTimeout(refresh, 8000); });
 loadReport();
 setInterval(refresh, 20000);
 </script>
