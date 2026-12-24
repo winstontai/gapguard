@@ -5,6 +5,7 @@
  *
  * - Stocks: daily bars and dividends from Yahoo Finance, from 2005.
  * - Tokens: 15-minute prices. TSLAx, NVDAx and others from Bybit, SPYx and QQQx from Kraken, each from its first day.
+ * - Earnings: when NVDA and TSLA filed their results with the SEC.
  *
  * Only what is missing is fetched, so it can be stopped and run again. No account or key is needed.
  */
@@ -23,10 +24,10 @@ export type StockBar = [number, number, number, number];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function getJson(url: string): Promise<any> {
+async function getJson(url: string, agent = "Mozilla/5.0 (compatible; GapGuard/0.1)"): Promise<any> {
   for (let attempt = 0; ; attempt++) {
     try {
-      const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; GapGuard/0.1)" }, signal: AbortSignal.timeout(20_000) });
+      const res = await fetch(url, { headers: { "User-Agent": agent }, signal: AbortSignal.timeout(20_000) });
       const body: any = res.ok ? await res.json() : null;
       const limited = body?.error?.some?.((e: string) => /rate|too many/i.test(e)) || body?.retCode === 10006;
       if (res.ok && !limited) return body;
@@ -99,6 +100,25 @@ async function kraken(ticker: string, pair: string): Promise<void> {
   console.log(`${ticker}x: ${state.bars.length} bars from ${new Date(state.bars[0]![0]).toISOString()}`);
 }
 
+/** Times at which results were filed (8-K, item 2.02) outside trading hours. */
+export async function earnings(ticker: string, cik: string): Promise<void> {
+  const base = "https://data.sec.gov/submissions/";
+  const main = await getJson(`${base}CIK${cik}.json`, "research-script");
+  const parts = [main.filings.recent];
+  for (const f of main.filings.files) parts.push(await getJson(base + f.name, "research-script"));
+  const times: number[] = [];
+  for (const p of parts) {
+    p.form.forEach((form: string, i: number) => {
+      const at = Date.parse(p.acceptanceDateTime[i]);
+      // Tesla files its delivery counts under the same item in the morning. Its results come after the close.
+      const evening = new Date(at).getUTCHours() >= 19 || new Date(at).getUTCHours() < 4;
+      if (form === "8-K" && p.items[i].includes("2.02") && evening) times.push(at);
+    });
+  }
+  save(`earnings-${ticker}.json`, times.sort((a, b) => a - b));
+  console.log(`${ticker}: ${times.length} earnings filings`);
+}
+
 if (process.argv[1]?.endsWith("fetch.ts")) {
   mkdirSync(CACHE, { recursive: true });
   const jobs = [
@@ -115,6 +135,10 @@ if (process.argv[1]?.endsWith("fetch.ts")) {
       for (const [t, p] of Object.entries(KRAKEN)) await kraken(t, p);
     },
   ];
+  jobs.push(async () => {
+    await earnings("NVDA", "0001045810");
+    await earnings("TSLA", "0001318605");
+  });
   const results = await Promise.allSettled(jobs.map((j) => j()));
   for (const r of results) if (r.status === "rejected") console.error(String(r.reason));
 }

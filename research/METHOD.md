@@ -20,7 +20,8 @@ Short the token, close it when the market reopens.
 
 - Opened at the last token trade before the close, closed at the last token trade before the open.
 - A price older than 2 hours counts as "couldn't hedge", and the session stays unhedged in the result.
-- Sensitivity: opened 30 minutes after the close, and closed 15 minutes after the open.
+- Sensitivity: opened 30 minutes after the close, and closed 15 minutes after the open. Also closed two hours after
+  the open, for users who must confirm the close in their own wallet and may be away.
 
 ## Costs
 
@@ -85,3 +86,8 @@ Every forecast uses only sessions that had ended before the close it is made at.
 - Costs come from quotes on one day, not from hedges that were really made.
 - Four well-known, successful stocks. Results for others may differ.
 - A holder can also cut overnight risk by holding less. The always-hedge comparison stands in for that.
+
+## Changes after the plan
+
+- Before any result: added the case where the hedge is closed two hours late, because a user who signs in their own
+  wallet has to confirm the close.
