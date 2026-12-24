@@ -216,6 +216,30 @@ export function listHedgeSteps(hedgeId: number): HedgeStep[] {
   return rows.map((r) => ({ ...r, data: JSON.parse(r.data) as HedgeStepData }));
 }
 
+/**
+ * What Gap Guard borrowed in this wallet and hasn't repaid, per xStock ticker in base units, without interest.
+ * A wallet can also hold loans its owner took out elsewhere, and those aren't ours to close.
+ */
+export function listOpenedLoans(walletAddress: string): Map<string, bigint> {
+  const steps = getDb()
+    .prepare(
+      `SELECT h.xstock_ticker AS ticker, s.step, s.data FROM hedge_steps s JOIN hedge_ledger h ON h.id = s.hedge_id
+       WHERE h.user_id = ? AND h.wallet_address = ?
+         AND ((s.step = 'borrow' AND s.status IN ('sent', 'confirmed')) OR (s.step = 'repay' AND s.status = 'confirmed'))
+       ORDER BY s.id`
+    )
+    .all(currentUserId(), walletAddress) as { ticker: string; step: string; data: string }[];
+  const loans = new Map<string, bigint>();
+  for (const { ticker, step, data } of steps) {
+    const { qtyBase = "0", closeAll } = JSON.parse(data) as HedgeStepData;
+    const before = loans.get(ticker) ?? 0n;
+    const after = step === "borrow" ? before + BigInt(qtyBase) : closeAll ? 0n : before - BigInt(qtyBase);
+    if (after > 0n) loans.set(ticker, after);
+    else loans.delete(ticker);
+  }
+  return loans;
+}
+
 // A hedge that failed after its borrow went out still owes that money, so it counts towards the limits.
 const FAILED_AFTER_BORROWING = `(status = 'failed' AND EXISTS (
   SELECT 1 FROM hedge_steps s WHERE s.hedge_id = hedge_ledger.id AND s.step = 'borrow' AND s.status IN ('sent', 'confirmed')))`;

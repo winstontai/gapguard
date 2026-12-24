@@ -225,7 +225,7 @@ async function recoverUnwind(hedge: PendingHedge, settings: Settings): Promise<R
   const { account } = await getShortContext(owner.toBase58(), xstock.mint, xstock.decimals);
   const debt = account.debts.get(xstock.mint) ?? 0;
   if (repaid && debt > 0) return complete(hedge, fill, "the loan was repaid; another loan on this xStock is open and was left alone");
-  if (debt <= 0 && (!closeAll || account.debtUsdBorrowFactorAdjusted >= 0.01 || account.collateralUsd <= 0.01)) {
+  if (debt <= 0 && (!closeAll || wallet.keepsSecurity || account.debtUsdBorrowFactorAdjusted >= 0.01 || account.collateralUsd <= 0.01)) {
     return complete(hedge, fill, "the loan is repaid");
   }
   if (closeAll && debt > targetQty * 1.02) {

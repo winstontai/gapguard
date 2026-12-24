@@ -160,6 +160,7 @@ export type KaminoOp =
   /** Repays all of it and takes back all the security, in one transaction. Only possible if it is the only loan. */
   | { kind: "repayAndWithdraw"; xstockMint: string }
   | { kind: "repay"; xstockMint: string; qtyBase: bigint | "all" }
+  | { kind: "deposit"; usdcBase: bigint }
   | { kind: "withdrawCollateral"; usdcBase: bigint | "all" };
 
 async function buildAction(ownerAddress: string, op: KaminoOp): Promise<KaminoAction> {
@@ -195,6 +196,8 @@ async function buildAction(ownerAddress: string, op: KaminoOp): Promise<KaminoAc
             borrowReserveAddress: xReserve,
           });
     }
+    case "deposit":
+      return KaminoAction.buildDepositTxns({ ...common, amount: op.usdcBase.toString(), reserveAddress: usdcReserve });
     case "repayAndWithdraw":
       return KaminoAction.buildRepayAndWithdrawTxns({
         ...common,
@@ -242,25 +245,20 @@ async function withoutExistingAccounts(steps: { label: string; ix: TransactionIn
   return steps.filter((s) => !done.has(s));
 }
 
-/**
- * Builds a lending step for this wallet, ready to sign. The step itself is the last transaction. If it
- * doesn't fit in one, the accounts it needs are opened by smaller ones before it.
- */
-export async function prepareKaminoOp(wallet: HedgeWallet, op: KaminoOp, text: string): Promise<BuiltTx[]> {
+interface Step {
+  label: string;
+  ix: TransactionInstruction;
+}
+
+async function stepsOf(wallet: HedgeWallet, op: KaminoOp): Promise<{ steps: Step[]; luts: string[] }> {
   const action = await buildAction(wallet.owner.toBase58(), op);
   const labels = KaminoAction.actionToIxLabels(action);
   const steps = await withoutExistingAccounts(KaminoAction.actionToIxs(action).map((ix, i) => ({ label: labels[i] ?? "", ix: toWeb3(ix) })));
-  // Kamino can list a table that doesn't exist yet, and a table can't be used by the transaction that creates it.
-  const tables = await loadTables(getConnection(), action.luts.map((a) => new PublicKey(a)));
-  const build = (ixs: TransactionInstruction[], what: string) => buildFor(wallet, ixs, tables, what);
-  try {
-    return [await build(steps.map((s) => s.ix), text)];
-  } catch (err) {
-    if (!(err instanceof TooLargeError)) throw err;
-  }
+  return { steps, luts: action.luts.map(String) };
+}
 
-  const setup = steps.filter((s) => SETUP.test(s.label)).map((s) => s.ix);
-  const main = steps.filter((s) => !SETUP.test(s.label)).map((s) => s.ix);
+/** Opens these accounts in as few transactions as they fit in. */
+async function packSetup(setup: TransactionInstruction[], build: (ixs: TransactionInstruction[], what: string) => Promise<BuiltTx>): Promise<BuiltTx[]> {
   const built: BuiltTx[] = [];
   for (let start = 0; start < setup.length; ) {
     let count = setup.length - start;
@@ -275,7 +273,50 @@ export async function prepareKaminoOp(wallet: HedgeWallet, op: KaminoOp, text: s
     }
     start += count;
   }
-  return [...built, await build(main, text)];
+  return built;
+}
+
+/**
+ * Builds a lending step for this wallet, ready to sign. The step itself is the last transaction. If it
+ * doesn't fit in one, the accounts it needs are opened by smaller ones before it.
+ */
+export async function prepareKaminoOp(wallet: HedgeWallet, op: KaminoOp, text: string): Promise<BuiltTx[]> {
+  const { steps, luts } = await stepsOf(wallet, op);
+  // Kamino can list a table that doesn't exist yet, and a table can't be used by the transaction that creates it.
+  const tables = await loadTables(getConnection(), luts.map((a) => new PublicKey(a)));
+  const build = (ixs: TransactionInstruction[], what: string) => buildFor(wallet, ixs, tables, what);
+  try {
+    return [await build(steps.map((s) => s.ix), text)];
+  } catch (err) {
+    if (!(err instanceof TooLargeError)) throw err;
+  }
+  const setup = steps.filter((s) => SETUP.test(s.label)).map((s) => s.ix);
+  const main = steps.filter((s) => !SETUP.test(s.label)).map((s) => s.ix);
+  return [...(await packSetup(setup, build)), await build(main, text)];
+}
+
+const sameStep = (ix: TransactionInstruction) => [ix.programId, ...ix.keys.map((k) => k.pubkey), ix.data.toString("hex")].join();
+
+/**
+ * Puts up security, and opens every account that shorting these xStocks will need. Done once by the wallet's
+ * owner, so that hedging from it later never has to pay for an account.
+ */
+export async function prepareStandingSecurity(wallet: HedgeWallet, usdcBase: bigint, xstockMints: string[], text: string): Promise<BuiltTx[]> {
+  const deposit = usdcBase > 0n ? await stepsOf(wallet, { kind: "deposit", usdcBase }) : { steps: [], luts: [] };
+  const borrows = await Promise.all(xstockMints.map((xstockMint) => stepsOf(wallet, { kind: "borrow", xstockMint, qtyBase: 1n, depositUsdcBase: 0n })));
+  const setup = new Map<string, TransactionInstruction>();
+  for (const { steps } of [deposit, ...borrows]) for (const { label, ix } of steps) if (SETUP.test(label)) setup.set(sameStep(ix), ix);
+  const luts = new Set([deposit, ...borrows].flatMap((b) => b.luts));
+  const tables = await loadTables(getConnection(), [...luts].map((a) => new PublicKey(a)));
+  const build = (ixs: TransactionInstruction[], what: string) => buildFor(wallet, ixs, tables, what);
+  const main = deposit.steps.filter((s) => !SETUP.test(s.label)).map((s) => s.ix);
+  return [...(await packSetup([...setup.values()], build)), ...(main.length > 0 ? [await build(main, text)] : [])];
+}
+
+/** Whether this market lets a loan be changed by orders left behind, which the separate wallet's limits don't see. */
+export async function marketAllowsOrders(): Promise<boolean> {
+  const { state } = await getMarket();
+  return [state.obligationOrderCreationEnabled, state.obligationOrderExecutionEnabled, state.borrowOrderCreationEnabled, state.borrowOrderExecutionEnabled].some((on) => on !== 0);
 }
 
 // 0x1781 = ObligationStale (6017), 0x1797 = PriceTooOld (6039). Kamino won't act on a price it

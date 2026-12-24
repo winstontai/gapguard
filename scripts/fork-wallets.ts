@@ -4,11 +4,12 @@
  *
  *   surfpool start --network mainnet
  *   RUN_MODE=mainnet-live SOLANA_RPC_URL=http://127.0.0.1:8899 SOLANA_WS_URL=ws://127.0.0.1:8900 \
- *   DATABASE_PATH=$(mktemp -d)/fork.sqlite npx tsx scripts/fork-wallets.ts approve|away|limited|cancel-open|night-approve|night-limited
+ *   DATABASE_PATH=$(mktemp -d)/fork.sqlite npx tsx scripts/fork-wallets.ts approve|away|limited|cancel-open|night-approve|night-limited|own-loan
  */
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { recordHedge } from "../src/hedge/executor.js";
 import { USDC_MINT } from "../src/hedge/jupiter.js";
+import { executeKaminoOp } from "../src/hedge/kamino.js";
 import { hedgeWalletMode, readHedgeAccounts } from "../src/hedge/wallets.js";
 import { getDb, listPendingHedges } from "../src/portfolio/db.js";
 import { Protection } from "../src/protection/engine.js";
@@ -16,6 +17,7 @@ import { SettingsStore } from "../src/settings.js";
 import { pendingApproval } from "../src/wallet/approvals.js";
 import { getRawTokenBalance } from "../src/wallet/balances.js";
 import { getConnection } from "../src/wallet/connection.js";
+import type { HedgeWallet } from "../src/wallet/hedgeWallet.js";
 import { currentLimitedWallet } from "../src/wallet/limitedWallet.js";
 import { resolveTicker } from "../src/xstocks/resolver.js";
 import { resolveUnderlying } from "../src/xstocks/underlying.js";
@@ -94,12 +96,19 @@ if (part === "approve" || part === "away") {
 
   person.asked.length = 0;
   person.away = true;
+  const solBefore = await connection.getBalance(wallet);
+  getDb().prepare("UPDATE limited_wallets SET program_slot = 1").run();
+  await refused(() => hedge("open", SIZE), /changed by its makers/, "nothing opens after Swig was changed");
+  await post("limited/resume");
   const opened = await hedge("open", SIZE);
+  // Changed again with a hedge open: closing it still has to work.
+  getDb().prepare("UPDATE limited_wallets SET program_slot = 1").run();
   console.log("     ", opened.detail);
   check((await loan()).debt > 0, "a hedge opens with nobody there");
   await hedge("unwind", "all");
   const closed = await loan();
-  check(closed.debt === 0 && closed.collateral < 0.01, "and closes");
+  check(closed.debt === 0 && closed.collateral > 200, `and closes, with the security left at Kamino ($${closed.collateral.toFixed(2)})`);
+  check((await connection.getBalance(wallet)) >= solBefore, "without paying for any account");
   check(person.asked.length === 0, "without asking the user's wallet");
   await refused(() => hedge("open", SIZE), /refills in about \d+ hours/, "a second one right after is over the limits");
   console.log(`      separate wallet: ${(await usdc(wallet)).toFixed(2)} USDC, ${(await connection.getBalance(wallet)) / 1e9} SOL; key: ${(await connection.getBalance(new PublicKey(currentLimitedWallet()!.signerAddress))) / 1e9} SOL`);
@@ -113,6 +122,7 @@ if (part === "approve" || part === "away") {
   check((await connection.getBalance(signer)) === 0, "the leftover fees went back");
   const had = await usdc(user.publicKey);
   await post("limited/take", { id, usdc: "all" });
+  check((await loan()).collateral < 0.01, "the security came back too");
   check((await usdc(wallet)) === 0 && (await usdc(user.publicKey)) > had, "the money is back in the user's own wallet");
 } else if (part === "cancel-open") {
   const plan = await post("limited/plan", { hedgeUsd: SIZE });
@@ -169,11 +179,37 @@ if (part === "approve" || part === "away") {
     check(person.asked.length === 0, "it closes without asking either");
   }
   const after = await loan();
-  check(after.debt === 0 && after.collateral < 0.01, "the hedge is closed and the security is back");
+  const kept = part === "night-limited";
+  check(after.debt === 0 && (kept ? after.collateral > 200 : after.collateral < 0.01), `the hedge is closed and the security is ${kept ? "kept for the next one" : "back"}`);
   await protection.tick();
   check(protection.proposalsView().length === 0, "and nothing is left to answer");
   console.log("      told:", told);
-} else throw new Error("say which part: approve, away, limited, cancel-open, night-approve or night-limited");
+} else if (part === "own-loan") {
+  // The user's own business with the same lender, which Gap Guard has to leave alone.
+  const own: HedgeWallet = {
+    kind: "approve", owner: user.publicKey, feePayer: user.publicKey, interactive: true,
+    async sign(txs) {
+      for (const { tx } of txs) tx.sign([user]);
+      return txs;
+    },
+  };
+  await executeKaminoOp(own, { kind: "deposit", usdcBase: 100_000_000n }, "");
+  await refused(() => hedge("open", SIZE), /isn't part of an open hedge/, "no hedge from a wallet with the user's own money at Kamino");
+  await refused(() => hedge("unwind", "all"), /no open Kamino short/, "and closing doesn't take that money out");
+  await post("forget");
+  await proveWallet();
+  check(true, "the wallet can still be changed");
+  await executeKaminoOp(own, { kind: "withdrawCollateral", usdcBase: "all" }, "");
+  await hedge("open", SIZE);
+  const ours = (await loan()).debt;
+  await executeKaminoOp(own, { kind: "borrow", xstockMint: xstock.mint, qtyBase: 5_000_000n, depositUsdcBase: 100_000_000n }, "");
+  check((await loan()).debt > ours * 1.5, "later the user borrows more of the same stock themselves");
+  await refused(() => post("forget"), /close your open hedges/, "a hedge of ours still holds the wallet");
+  await hedge("unwind", "all");
+  const left = await loan();
+  check(Math.abs(left.debt - 0.05) < 0.001 && left.collateral > 200, `closing the hedge leaves their own loan (${left.debt.toFixed(4)}) and the security`);
+  await refused(() => hedge("unwind", "all"), /wasn't opened by Gap Guard/, "and closing again doesn't touch it");
+} else throw new Error("say which part: approve, away, limited, cancel-open, night-approve, night-limited or own-loan");
 
 console.log("steps", getDb().prepare("SELECT h.id, h.side, h.status, group_concat(s.step || ':' || s.status, ' ') AS steps FROM hedge_ledger h LEFT JOIN hedge_steps s ON s.hedge_id = h.id GROUP BY h.id").all());
 process.exit(0);

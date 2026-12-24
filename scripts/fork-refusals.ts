@@ -15,7 +15,7 @@ import { prepareKaminoOp, type KaminoOp } from "../src/hedge/kamino.js";
 import { SettingsStore } from "../src/settings.js";
 import { getConnection } from "../src/wallet/connection.js";
 import { buildFor, sendBuilt, type HedgeWallet } from "../src/wallet/hedgeWallet.js";
-import { currentLimitedWallet, limitedHedgeWallet, limitedWalletAsOwner, RENT_LAMPORTS } from "../src/wallet/limitedWallet.js";
+import { currentLimitedWallet, limitedHedgeWallet, limitedWalletAsOwner, KEY_LAMPORTS } from "../src/wallet/limitedWallet.js";
 import { resolveTicker } from "../src/xstocks/resolver.js";
 import { moveIn, person, post, proveWallet, user } from "./fork-person.js";
 import { check, giveTokens } from "./fork-setup.js";
@@ -142,13 +142,13 @@ const eightAccounts = () => [
 ];
 let stopped: string | null = null;
 for (let i = 0; i < 12 && !stopped; i++) {
-  const ixs = eightAccounts();
+  const ixs = eightAccounts().slice(0, 2);
   const [signed] = await thiefs.sign([await buildFor(thiefs, ixs, [], "")]);
   stopped = await sendBuilt(signed!).then(() => null, (err: Error) => err.message);
 }
 const wasted = before - (await connection.getBalance(wallet));
 console.log(`      ${stopped?.replace(/\s+/g, " ").slice(0, 260)}`);
-check(/insufficient ?funds/i.test(stopped ?? "") && wasted <= RENT_LAMPORTS, `wasting SOL on other people's accounts stops at the limit (${wasted / 1e9} of ${before / 1e9} SOL gone)`);
+check(/insufficient ?funds/i.test(stopped ?? "") && wasted <= KEY_LAMPORTS, `wasting SOL on other people's accounts stops at the limit (${wasted / 1e9} of ${before / 1e9} SOL gone)`);
 check((await attempt(owners, eightAccounts())) === null, "and it is the limit that stops it: the owner still can");
 
 // Selling a stock: more than the limit, or one the wallet wasn't set up for.

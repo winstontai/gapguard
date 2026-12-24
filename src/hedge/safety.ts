@@ -10,6 +10,7 @@ import { listMappedXStockTickers } from "../xstocks/underlying.js";
 import type { KaminoAccount } from "./kamino.js";
 import { assessLiquidation, LiquidationAlerter, type LiquidationRisk } from "./liquidation.js";
 import { recoverInterruptedHedges, type RecoveryResult } from "./recovery.js";
+import { currentLimitedWallet, pausedBecause } from "../wallet/limitedWallet.js";
 import { readHedgeAccounts } from "./wallets.js";
 
 const URGENT_REPEAT_MS = 30 * 60 * 1000;
@@ -67,6 +68,7 @@ export function createSafetyChecker(settingsStore: SettingsStore, notify: (text:
     return alerter;
   };
   const announcedWaiting = new Set<number>();
+  const announcedPauses = new Set<string>();
   let failures = 0;
 
   async function recover(): Promise<void> {
@@ -92,8 +94,17 @@ export function createSafetyChecker(settingsStore: SettingsStore, notify: (text:
     }
   }
 
+  async function checkSeparateWallet(): Promise<void> {
+    const wallet = currentLimitedWallet();
+    const paused = wallet?.status === "active" ? await pausedBecause(wallet) : null;
+    const key = `${wallet?.id}:${paused?.reason}`;
+    if (!paused || announcedPauses.has(key)) return;
+    if (await notify(`*Acting on its own is paused*\n${escapeMd(paused.text)}. A hedge that is open is still closed as usual.`, `paused:${key}`)) announcedPauses.add(key);
+  }
+
   return {
     async check() {
+      await checkSeparateWallet().catch((err) => logger.error({ err }, "couldn't check the separate wallet"));
       await recover().catch((err) => logger.error({ err }, "hedge recovery failed"));
       try {
         await checkLiquidation();

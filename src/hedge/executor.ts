@@ -5,7 +5,7 @@ import { getGapReading } from "../market/gap.js";
 import type { TokenPrice } from "../market/priceFeed.js";
 import { hedgePnlAt } from "../market/reconcileMath.js";
 import { assertNothingHalfFinished, simulatedOpenUsd } from "./openShorts.js";
-import { assertCanSign, currentHedgeWallet, readHedgeAccounts, walletToClose } from "./wallets.js";
+import { assertCanSign, assertOnlyOurLoans, currentHedgeWallet, loanToClose, readHedgeAccounts, walletToClose } from "./wallets.js";
 import { assertHedgeAllowed, assertLtvAllowed, assertOpenTotalAllowed, assertUnwindAllowed, RiskLimitError } from "./riskLimits.js";
 import type { Settings } from "../settings.js";
 import { finishHedge, insertHedge, listHedgeFillsBetween, listPendingHedges } from "../portfolio/db.js";
@@ -149,6 +149,8 @@ async function openShort(
   beforeSend: () => void
 ): Promise<LiveResult> {
   const { owner } = wallet;
+  await wallet.assertUsable?.();
+  await assertOnlyOurLoans(wallet);
   const ctx = await getShortContext(owner.toBase58(), xstock.mint, xstock.decimals);
   if (!ctx.borrowable) {
     throw new RiskLimitError(`${ctx.notBorrowableReason} - hedge that exposure through SPY or QQQ instead`);
@@ -268,16 +270,18 @@ export async function closeShort(
   beforeSend?: () => void
 ): Promise<LiveResult> {
   const { owner } = wallet;
-  const closeAll = amount === "all";
   const ctx = await getShortContext(owner.toBase58(), xstock.mint, xstock.decimals);
-  const debtQty = ctx.account.debts.get(xstock.mint) ?? 0;
-  const onlyCollateralLeft = closeAll && debtQty <= 0 && canWithdrawAll(ctx.account);
+  const owedQty = ctx.account.debts.get(xstock.mint) ?? 0;
+  const debtQty = loanToClose(wallet, xstock, owedQty);
+  // Part of the loan may be the user's own, taken out elsewhere. That part, and the security for it, stays.
+  const closeAll = amount === "all" && debtQty === owedQty;
+  const onlyCollateralLeft = closeAll && !wallet.keepsSecurity && debtQty <= 0 && canWithdrawAll(ctx.account);
   if (debtQty <= 0 && !onlyCollateralLeft) throw new Error(`no open Kamino short on ${xstock.ticker}`);
 
   const signatures: string[] = [];
   let priceUsd = live.usd / live.shares;
   const refPrice = closingPrice(live.usd, ctx.oraclePriceUsd);
-  const repayQty = closeAll ? debtQty : Math.min(debtQty, amount / refPrice);
+  const repayQty = amount === "all" ? debtQty : Math.min(debtQty, amount / refPrice);
   let detail = "nothing was owed";
 
   if (!onlyCollateralLeft) {
@@ -285,7 +289,7 @@ export async function closeShort(
     const needRaw = buybackRaw(repayRaw, await getRawTokenBalance(owner, xstock.mint), buybackBufferBps);
     // Taking the security back in the same transaction only works while nothing else is owed.
     const onlyLoan = ctx.account.debtUsd <= debtQty * ctx.oraclePriceUsd * 1.001 + 0.01;
-    const repay: RepayPlan = { amount: closeAll ? "all" : repayRaw, qtyBase: repayRaw, withdraw: closeAll && onlyLoan };
+    const repay: RepayPlan = { amount: closeAll ? "all" : repayRaw, qtyBase: repayRaw, withdraw: closeAll && onlyLoan && !wallet.keepsSecurity };
     let approvedRepay: BuiltTx[] | undefined;
     if (needRaw > 0n) {
       const needQty = Number(needRaw) / 10 ** xstock.decimals;
@@ -325,7 +329,7 @@ export async function closeShort(
     detail = `repaid ${repayQty.toFixed(6)} ${xstock.ticker}`;
   }
 
-  if (closeAll) {
+  if (closeAll && !wallet.keepsSecurity) {
     const { account } = await getShortContext(owner.toBase58(), xstock.mint, xstock.decimals);
     if (canWithdrawAll(account)) {
       try {
@@ -448,7 +452,7 @@ export async function recordHedge(
       throw new RiskLimitError("an earlier hedge was interrupted and is still being recovered - try again once that is settled");
     }
     if (side === "open") await assertNothingHalfFinished();
-    const wallet = side === "open" ? currentHedgeWallet() : await walletToClose(xstock.mint);
+    const wallet = side === "open" ? currentHedgeWallet() : await walletToClose(xstock);
     assertCanSign(wallet);
 
     assertAllowed();
