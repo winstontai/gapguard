@@ -135,7 +135,7 @@ Everything is on one page, and it refreshes every 20 seconds.
 - **Stop hedging** is always in the header. The strip at the very top says whether hedges are practice or real money.
 
 To see every state with sample data, run `npm run preview:ui` and open
-http://127.0.0.1:8790/?scene=ask (also `planned`, `auto`, `open`, `empty`, `paused`, `failed` and `real`).
+http://127.0.0.1:8790/?scene=ask (also `results`, `planned`, `auto`, `open`, `empty`, `paused`, `failed` and `real`).
 
 The server binds to loopback only, and action routes additionally require a loopback client, because
 in `mainnet-live` those buttons sign transactions. Refusals from the risk limits surface in the UI

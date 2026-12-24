@@ -1,6 +1,6 @@
 // Serves the dashboard with made-up holdings and prices, to look at every state without a broker,
 // a wallet or a closed market:  npm run preview:ui  then open http://127.0.0.1:8790/?scene=ask
-// Scenes: ask (default), auto, open, empty, paused, failed, real. Add &wallets=1 for stand-in crypto wallets, or &wallets=refuse for ones that say no. Nothing here touches the real app or its data.
+// Scenes: ask (default), auto, open, empty, paused, failed, real. Add &wallets=1 for stand-in crypto wallets, or &wallets=refuse for ones that say no. Add &pays= to scene=real for how hedges are paid: see walletAnswer. Nothing here touches the real app or its data.
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -32,6 +32,8 @@ function standInWallets(refuse) {
           return { accounts: wallet.accounts };
         } },
         "standard:disconnect": { version: "1.0.0", disconnect: async () => { localStorage.removeItem(key); wallet.switchTo(null); } },
+        "solana:signMessage": { version: "1.1.0", signMessage: async () => { await new Promise((done) => setTimeout(done, 900)); return [{ signature: new Uint8Array(64) }]; } },
+        "solana:signTransaction": { version: "1.0.0", signTransaction: () => new Promise(() => {}) },
         "standard:events": { version: "1.0.0", on: (_, f) => { listeners.add(f); return () => listeners.delete(f); } },
       },
     };
@@ -52,7 +54,7 @@ const HOUR = 3_600_000;
 const closeTs = Date.now() - 41 * HOUR;
 const openTs = closeTs + 65.5 * HOUR;
 // Hedges are decided before the close, so the scenes that ask are a trading afternoon.
-const DAYTIME = ["ask", "planned", "paused", "open"];
+const DAYTIME = ["ask", "planned", "paused", "open", "results"];
 const nextClose = Date.now() + 3.17 * HOUR;
 
 const stock = (id, ticker, xstockTicker, shares, refClose, gapPct, account, status, note = null, risk = null) => ({
@@ -60,17 +62,19 @@ const stock = (id, ticker, xstockTicker, shares, refClose, gapPct, account, stat
   livePrice: refClose * (1 + gapPct / 100), exposure: shares * refClose, protection: { status, note, risk },
 });
 
+const TESLA_RESULTS = "TSLA probably reports results tonight, going by last year. The date isn't confirmed. It opened 7.9% away on average after recent results.";
+
 function makeState(scene) {
   const day = DAYTIME.includes(scene);
   const holdings = scene === "empty" ? [] : [
-    stock(1, "TSLA", "TSLAX", 12, 351.2, day ? -1.2 : -4.6, "Moomoo ****4821", { ask: "proposed", paused: "proposed", planned: "planned", auto: "protected", real: "protected" }[scene] ?? "watching", "$100.00 hedged", { sizePct: 3.4, calmerPct: 91, risky: scene !== "open" }),
-    stock(2, "NVDA", "NVDAX", 20, 182.4, -1.4, "Moomoo ****4821", "watching", null, { sizePct: 2.1, calmerPct: 55, risky: false }),
-    stock(3, "SPY", "SPYX", 6, 668.1, -0.5, "Interactive Brokers ****0937", "watching", null, { sizePct: 0.6, calmerPct: 38, risky: false }),
+    stock(1, "TSLA", "TSLAX", 12, 351.2, day ? -1.2 : -4.6, "Moomoo ****4821", { ask: "proposed", results: "proposed", paused: "proposed", planned: "planned", auto: "protected", real: "protected" }[scene] ?? "watching", "$100.00 hedged", scene === "results" ? { sizePct: 7.9, calmerPct: 62, risky: true, results: { state: "likely", note: TESLA_RESULTS } } : { sizePct: 3.4, calmerPct: 91, risky: scene !== "open", results: null }),
+    stock(2, "NVDA", "NVDAX", 20, 182.4, -1.4, "Moomoo ****4821", "watching", null, { sizePct: 2.1, calmerPct: 55, risky: false, results: scene === "results" ? { state: "unknown", note: "Couldn't check when NVDA reports results. A night with results would be much riskier than this forecast." } : null }),
+    stock(3, "SPY", "SPYX", 6, 668.1, -0.5, "Interactive Brokers ****0937", "watching", null, { sizePct: 0.6, calmerPct: 38, risky: false, results: null }),
     stock(4, "AAPL", "APPLX", 15, 246.3, 0.7, null, "unavailable", "AAPL can't be hedged, only watched"),
   ];
   const proposal = {
     id: 1, side: "open", status: scene === "planned" ? "approved" : "pending", ticker: "TSLA", xstockTicker: "TSLAX", usdAmount: 100, shares: 0.288, livePrice: 347, refClose: 351.2, gapPct: -1.2, costUsd: 0.16, exposure: 4214.4,
-    reason: "TSLA stays within about 3.4% on most nights like this, a wider range than on 91% of nights in the past year. This hedges 2% of your TSLA, held down by your per-hedge limit.",
+    reason: (scene === "results" ? TESLA_RESULTS : "TSLA stays within about 3.4% on most nights like this, a wider range than on 91% of nights in the past year.") + " This hedges 2% of your TSLA, held down by your per-hedge limit.",
     blockedReason: null, createdAt: Date.now() - 6e5, opensAt: nextClose - HOUR / 6, opensNow: false, expiresAt: nextClose + 2 * HOUR, reopensAt: nextClose + 17.5 * HOUR,
   };
   const hedge = { ts: Date.now() - 9 * HOUR, xstockTicker: "TSLAX", side: "open", usdAmount: 100, priceUsd: 341.9, status: "dry-run", txSignature: null, notes: null, triggeredBy: "auto" };
@@ -86,7 +90,7 @@ function makeState(scene) {
     ] },
     permission: { mode: scene === "auto" ? "auto" : "approve", hedgePct: 50, nights: "risky", yearlyCostUsd: 21, available: !live, unavailableReason: live ? "Suggested hedges only run in practice mode for now." : null, note: null,
       failure: scene === "failed" ? "The TSLA hedge failed and won't be tried again. Check your open hedges. The price service didn't answer." : null },
-    proposals: ["ask", "planned", "paused"].includes(scene) ? [proposal] : [],
+    proposals: ["ask", "planned", "paused", "results"].includes(scene) ? [proposal] : [],
     shorts: scene === "auto" ? { kind: "simulated", positions: [{ ticker: "TSLAX", qty: 0.2925, usd: 98, pnlUsd: 2 }] }
       : live ? { kind: "live", collateralUsd: 415, debtUsd: 166, ltv: 0.66, liquidationLtv: 0.75, risk: { level: "warn", bufferPct: 13.6 }, positions: [{ ticker: "TSLAX", qty: 0.2925, usd: 98 }] }
       : { kind: "simulated", positions: [] },
@@ -151,6 +155,21 @@ function apply(s, path, body) {
   return null;
 }
 
+const PLAN = (hedgeUsd) => ({ stocks: ["NVDA", "SPY", "TSLA"], hedgeUsd, refillHours: 36.4, suggestedUsdc: hedgeUsd * 5, sol: 0.05, atRiskUsd: hedgeUsd * 11.4 });
+const APPROVAL = { id: "sample", transactions: [{ text: "Lock up $210.00 USDC as security and borrow $50.00 of TSLA", base64: "AA==" }, { text: "Sell the borrowed TSLA for about $49.90 USDC", base64: "AA==" }] };
+
+/** How hedges are paid for, with scene=real: pays=new (not confirmed yet), own, ask (it is asking now), offer (a separate wallet can be set up), away (one is on) or cancelled. */
+function walletAnswer(pays, path, body) {
+  const separate = (status) => ({ id: 1, status, stocks: ["NVDA", "SPY", "TSLA"], hedgeUsd: 50, usdc: 250.5 });
+  if (path === "/api/wallet/hedging") return !pays ? { mode: "practice", verified: null, limited: [], separateAvailable: false }
+    : { mode: pays === "away" ? "limited" : "approve", verified: pays === "new" ? null : { address: "SampLePhantomAddress1111111111111111" }, refillHours: 36.4,
+        separateAvailable: ["offer", "away", "cancelled"].includes(pays), limited: pays === "away" ? [separate("active")] : pays === "cancelled" ? [separate("cancelled")] : [] };
+  if (path === "/api/wallet/limited/plan") return PLAN(body.hedgeUsd ?? 50);
+  if (path === "/api/wallet/approval") return { pending: pays === "ask" ? APPROVAL : null };
+  if (path === "/api/wallet/prove/start") return { message: "Sample" };
+  return path.startsWith("/api/wallet/") && path !== "/api/wallet/balance" ? {} : null;
+}
+
 createServer(async (req, res) => {
   const send = (status, body) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
   const path = new URL(req.url, "http://127.0.0.1").pathname;
@@ -164,7 +183,7 @@ createServer(async (req, res) => {
     res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
     return res.end((wallets ? `(${standInWallets})(${wallets === "refuse"});\n` : "") + readFileSync(walletScript, "utf-8"));
   }
-  if (path === "/api/state") return send(200, s);
+  if (path === "/api/state") return send(200, { ...s, walletMode: !s.live ? "practice" : param(req, "pays") === "away" ? "limited" : "approve" });
   if (path === "/api/report") return send(200, s.holdings.length ? report : []);
   if (path === "/api/trades") { s.trades ??= makeTrades(sceneOf(req)); return send(200, { trades: s.trades, practice: sum(s.trades, true), real: sum(s.trades, false) }); }
   if (path === "/api/session") {
@@ -179,7 +198,8 @@ createServer(async (req, res) => {
   if (req.method === "POST") {
     let raw = "";
     for await (const chunk of req) raw += chunk;
-    const out = apply(s, path, JSON.parse(raw || "{}"));
+    const body = JSON.parse(raw || "{}");
+    const out = walletAnswer(param(req, "pays"), path, body) ?? apply(s, path, body);
     return out ? send(200, out) : send(400, { error: "This preview uses sample data, so that action isn't available here." });
   }
   send(404, { error: "no such route" });
