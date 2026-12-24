@@ -10,6 +10,8 @@ import { getSettingsOverrides, setSettingOverride } from "./portfolio/db.js";
 export const settingsSchema = z.object({
   maxUsdPerHedge: z.number().positive(),
   maxDailyUsd: z.number().positive(),
+  /** Most that may be hedged at once, across every open hedge. Follows the daily limit until it is set. */
+  maxOpenUsd: z.number().positive().optional(),
   minSecondsBetweenHedges: z.number().nonnegative(),
   gapAlertThresholdPct: z.number().nonnegative(),
   paused: z.boolean().default(false),
@@ -23,6 +25,10 @@ export const settingsSchema = z.object({
 export class InvalidSettingError extends Error {}
 
 export type Settings = z.infer<typeof settingsSchema>;
+
+export function openLimitUsd(settings: Settings): number {
+  return settings.maxOpenUsd ?? settings.maxDailyUsd;
+}
 
 export function defaultSettings(): Settings {
   return settingsSchema.parse({
@@ -61,6 +67,7 @@ export class SettingsStore {
   update(changes: Partial<Settings>): void {
     const updated = settingsSchema.parse({ ...this.current, ...changes });
     if (updated.maxUsdPerHedge > updated.maxDailyUsd) throw new InvalidSettingError("The per-hedge limit can't be above the daily limit.");
+    if (updated.maxUsdPerHedge > openLimitUsd(updated)) throw new InvalidSettingError("The per-hedge limit can't be above the limit on all open hedges.");
     this.current = updated;
     for (const [key, value] of Object.entries(changes)) setSettingOverride(key, value);
   }

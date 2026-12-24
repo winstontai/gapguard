@@ -2,6 +2,7 @@ import { config, isLiveMode } from "../config.js";
 import { listBrokerAccounts } from "../brokerage/store.js";
 import { brokerageStatus } from "../brokerage/sync.js";
 import { recordHedge, type HedgeOutcome } from "../hedge/executor.js";
+import { simulatedOpenUsd } from "../hedge/openShorts.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
 import { logger } from "../logger.js";
 import { getMarketState, type MarketState } from "../market/clock.js";
@@ -206,6 +207,7 @@ export class Protection {
       gap,
       shortUsd: short.total * gap.livePrice,
       hedged24hUsd: getRollingHedgeUsd(DAY_MS, now),
+      openUsd: simulatedOpenUsd({ ticker: position.xstockTicker, price: gap.livePrice }),
       msUntilOpen: sessionEndOf(market) - now,
       settings,
       alreadyProposed,

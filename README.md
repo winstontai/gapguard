@@ -79,7 +79,7 @@ Implemented and verified against live data:
   history, so the report works without days of prior uptime.
 - **Real shorts on Kamino** in `mainnet-live` (see "How a hedge works").
 - **Local dashboard** on `http://127.0.0.1:8788` with the same state and actions as the bot.
-- **Risk limits**: per-hedge cap, daily cap, minimum interval, `/pause`, and an LTV ceiling.
+- **Risk limits**: per-hedge cap, daily cap, cap on all open hedges, minimum interval, `/pause`, and an LTV ceiling.
 
 ### Verified end to end on a mainnet fork
 
@@ -241,7 +241,7 @@ While the market is closed, Gap Guard can hedge a falling holding for you. You c
 
 - **When it acts.** A holding is down by the alert threshold (default 2%) against the last close, on two checks
   in a row. It never acts on a rise, or in the last 15 minutes before the open.
-- **How much.** `hedgePct` of the holding's value (default 50%), then cut to the per-hedge and daily limits.
+- **How much.** `hedgePct` of the holding's value (default 50%), then cut to the per-hedge, daily and open-hedge limits.
 - **Once per holding per closed session.** A no is final until the market has opened and closed again, and small
   hedges can't add up past the per-hedge limit.
 - **One yes covers the round trip.** The hedge closes by itself when the market reopens, or at the next start if
@@ -288,7 +288,7 @@ Optional — leave the token blank to run dashboard-only.
 | `/report` | Reconciliation for the most recent close → open |
 | `/wallet` | Hot wallet address, SOL and USDC balances |
 | `/pause`, `/resume` | Kill switch |
-| `/limits maxPerHedge <USD>`, `/limits maxDaily <USD>`, `/limits gapThreshold <PCT>` | Adjust limits |
+| `/limits maxPerHedge <USD>`, `/limits maxDaily <USD>`, `/limits maxOpen <USD>`, `/limits gapThreshold <PCT>` | Adjust limits |
 
 ## Real-market ticker coverage
 
@@ -386,7 +386,7 @@ escaped, since error text comes from upstream APIs rather than from this app.
 folder. `.env` and `wallet*.json` are gitignored, and the logger redacts key-shaped values so a
 secret can't leak through a log line. Nothing ever prints a private key.
 
-**Spending.** Per-hedge and daily caps, a minimum interval, an LTV ceiling and the `/pause` kill
+**Spending.** Per-hedge, daily and total open caps (the last follows the daily cap until you set it), a minimum interval, an LTV ceiling and the `/pause` kill
 switch are enforced in `src/hedge/riskLimits.ts`, not in config — editing `.env` changes the numbers,
 not whether they're checked. Unwinds deliberately skip the caps, since closing a short only reduces
 risk, but still respect the kill switch.

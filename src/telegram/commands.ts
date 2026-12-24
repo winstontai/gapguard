@@ -1,7 +1,7 @@
 import type { CommandContext, Context } from "grammy";
 import { getBot } from "./bot.js";
 import { config, isLiveMode } from "../config.js";
-import type { SettingsStore } from "../settings.js";
+import { openLimitUsd, type Settings, type SettingsStore } from "../settings.js";
 import type { Protection } from "../protection/engine.js";
 import {
   addHolding,
@@ -214,7 +214,7 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
       off: "Off. You get alerts only.",
     }[s.protectionMode];
     return ctx.reply(
-      `${meaning}\nTriggers at ${s.gapAlertThresholdPct}% down, hedges ${s.hedgePct}% of the holding, at most ${usd(s.maxUsdPerHedge)} each and ${usd(s.maxDailyUsd)} a day.` +
+      `${meaning}\nTriggers at ${s.gapAlertThresholdPct}% down, hedges ${s.hedgePct}% of the holding, at most ${usd(s.maxUsdPerHedge)} each, ${usd(s.maxDailyUsd)} a day and ${usd(openLimitUsd(s))} open at once.` +
         (isLiveMode ? "\nIt only works in simulation for now, so it is inactive in live mode." : "")
     );
   });
@@ -280,23 +280,32 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
   bot.command("limits", async (ctx) => {
     const [sub, ...rest] = ctx.match.trim().split(/\s+/);
     const n = Number(rest.join(" "));
+    const save = (changes: Partial<Settings>, done: string) => {
+      try {
+        settingsStore.update(changes);
+      } catch (err) {
+        return ctx.reply(`Not changed: ${errMessage(err)}`);
+      }
+      return ctx.reply(done);
+    };
 
     switch (sub) {
       case "maxPerHedge":
         if (!Number.isFinite(n) || n <= 0) return ctx.reply("Usage: /limits maxPerHedge <USD>");
-        settingsStore.set("maxUsdPerHedge", n);
-        return ctx.reply(`Per-hedge cap set to ${usd(n)}.`);
+        return save({ maxUsdPerHedge: n }, `Per-hedge cap set to ${usd(n)}.`);
       case "maxDaily":
         if (!Number.isFinite(n) || n <= 0) return ctx.reply("Usage: /limits maxDaily <USD>");
-        settingsStore.set("maxDailyUsd", n);
-        return ctx.reply(`Daily cap set to ${usd(n)}.`);
+        return save({ maxDailyUsd: n }, `Daily cap set to ${usd(n)}.`);
+      case "maxOpen":
+        if (!Number.isFinite(n) || n <= 0) return ctx.reply("Usage: /limits maxOpen <USD>");
+        return save({ maxOpenUsd: n }, `Cap on all open hedges set to ${usd(n)}.`);
       case "gapThreshold":
         if (!Number.isFinite(n) || n < 0) return ctx.reply("Usage: /limits gapThreshold <PCT>");
         settingsStore.set("gapAlertThresholdPct", n);
         return ctx.reply(`Gap alert threshold set to ${n}%.`);
       default:
         return ctx.reply(
-          `Mode: ${config.RUN_MODE}\nUsage:\n/limits maxPerHedge <USD>\n/limits maxDaily <USD>\n/limits gapThreshold <PCT>`
+          `Mode: ${config.RUN_MODE}\nUsage:\n/limits maxPerHedge <USD>\n/limits maxDaily <USD>\n/limits maxOpen <USD>\n/limits gapThreshold <PCT>`
         );
     }
   });

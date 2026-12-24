@@ -87,6 +87,7 @@ vi.mock("../src/hedge/jupiter.js", () => ({
   },
 }));
 vi.mock("../src/hedge/kamino.js", () => ({
+  getKaminoAccount: async (_: string, [mint]: string[]) => ({ debts: new Map([[mint, Number(chain.debt) / 1e8]]) }),
   getShortContext: async (_: string, mint: string) => ({
     borrowable: true,
     availableQty: 1e6,
@@ -94,6 +95,7 @@ vi.mock("../src/hedge/kamino.js", () => ({
     oraclePriceUsd: PRICE,
     account: {
       collateralUsd: chain.collateral,
+      debtUsd: (Number(chain.debt) / 1e8) * PRICE,
       debtUsdBorrowFactorAdjusted: (Number(chain.debt) / 1e8) * PRICE * 1.66,
       debts: chain.debt > 0n ? new Map([[mint, Number(chain.debt) / 1e8]]) : new Map(),
     },
@@ -223,6 +225,32 @@ describe("opening a short, interrupted", () => {
 
     await app.recordHedge("unwind", "QQQX", "all", settings, "test");
     expect(chain).toMatchObject({ debt: 0n, collateral: 0 });
+  });
+
+  it("opens nothing new while a failed hedge has left borrowed stock behind", async () => {
+    chain.fault = { op: "sell", fault: "reject" };
+    const app = await boot();
+    await runUntilStopped(app, "open", 50);
+    expect(chain.ops).toEqual(["borrow"]);
+    const refused = await app.recordHedge("open", "QQQX", 10, settings, "test").catch((e: Error) => e);
+    expect(refused).toMatchObject({ message: expect.stringContaining("stopped halfway") });
+    expect(chain.ops).toEqual(["borrow"]);
+    expect(statuses(app)).toEqual(["failed"]);
+
+    await app.recordHedge("unwind", "QQQX", "all", settings, "test");
+    await app.recordHedge("open", "QQQX", 10, settings, "test");
+    // Stock the owner keeps in this wallet later on is no reason to block again.
+    chain.xstock += 500_000_000n;
+    await app.recordHedge("open", "QQQX", 10, settings, "test");
+    expect(statuses(app).filter((s) => s === "confirmed")).toHaveLength(3);
+  });
+
+  it("opens nothing new while stock was bought back but the loan wasn't repaid", async () => {
+    const app = await boot();
+    await runUntilStopped(app, "open", 50);
+    chain.fault = { op: "repay", fault: "reject" };
+    await runUntilStopped(app, "unwind", "all");
+    await expect(app.recordHedge("open", "QQQX", 10, settings, "test")).rejects.toThrow(/stopped halfway/);
   });
 
   it("signs nothing while paused, then finishes on resume", async () => {
