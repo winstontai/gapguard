@@ -20,7 +20,8 @@
     "fork:e2e": "tsx scripts/fork-e2e.ts",
     "fork:safety": "tsx scripts/fork-safety.ts",
     "backtest": "tsx scripts/backtest.ts",
-    "backtest:protection": "tsx scripts/backtest-protection.ts",
+    "research:fetch": "tsx research/fetch.ts",
+    "research": "tsx research/all.ts",
     "demo": "tsx scripts/demo.ts"
   },
   "dependencies": {

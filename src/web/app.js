@@ -142,7 +142,7 @@ function renderCore(s, stocks, total) {
 function outcomes(ticker, amount) {
   const swing = amount * 0.05;
   return `<dl class="outcomes">
-    <div><dt>${esc(ticker)} falls 5% more</dt><dd class="gain">hedge gains ${usd(swing)}</dd></div>
+    <div><dt>${esc(ticker)} falls 5%</dt><dd class="gain">hedge gains ${usd(swing)}</dd></div>
     <div><dt>${esc(ticker)} climbs 5%</dt><dd class="loss">hedge loses ${usd(swing)}</dd></div>
   </dl>`;
 }
@@ -151,11 +151,24 @@ function outcomes(ticker, amount) {
 const coverage = (amount, held) => { const share = (amount / held) * 100; return share < 1 ? "less than 1%" : `about ${Math.min(100, Math.round(share))}%`; };
 
 function askCard(p, s) {
+  if (p.side === "unwind") return `<article class="ask">
+    <h2>Close the ${esc(p.ticker)} hedge?</h2>
+    <p>${esc(p.reason)} Your wallet will ask you to confirm.</p>
+    ${p.blockedReason ? `<p class="blocked small">${esc(p.blockedReason)}</p>` : ""}
+    <div class="choices"><button class="decide" data-approve="${esc(p.id)}"${s.limits.paused ? " disabled" : ""}>Close hedge</button></div>
+  </article>`;
+  const later = !p.opensNow;
+  if (p.status === "approved") return `<article class="ask">
+    <h2>${esc(p.ticker)} will be hedged at the close</h2>
+    <p>You agreed to ${usd(p.usdAmount)}. It opens just before the market closes, ${esc(dayTime(p.opensAt))}, and closes by itself when the market reopens, ${esc(dayTime(p.reopensAt))}.</p>
+    ${p.blockedReason ? `<p class="blocked small">${esc(p.blockedReason)}</p>` : ""}
+    <div class="choices"><button class="quiet" data-decline="${esc(p.id)}">Don't hedge after all</button></div>
+  </article>`;
   return `<article class="ask">
-    <h2>Hedge ${usd(p.usdAmount)} of ${esc(p.ticker)}?</h2>
+    <h2>Hedge ${usd(p.usdAmount)} of ${esc(p.ticker)}${later ? " tonight" : ""}?</h2>
     <p>${p.reason ? esc(p.reason) : `${esc(p.ticker)} is ${p.gapPct < 0 ? "down" : "up"} ${Math.abs(p.gapPct).toFixed(1)}% since the close. This covers ${coverage(p.usdAmount, p.exposure)} of your ${esc(p.ticker)}.`}</p>
     ${outcomes(p.ticker, p.usdAmount)}
-    <p class="small soft">Your yes covers both ends: the hedge opens now and closes by itself when the market reopens, ${esc(dayTime(p.expiresAt))}. It's insurance: about as likely to cost you as to pay out, and fees are extra.</p>
+    <p class="small soft">Your yes covers both ends: the hedge opens ${later ? `just before the close, ${esc(dayTime(p.opensAt))},` : "now"} and closes by itself when the market reopens, ${esc(dayTime(p.reopensAt))}. It costs about ${usd(p.costUsd)}. It's insurance against a bad opening, so expect to lose a little on most nights.</p>
     ${p.blockedReason ? `<p class="blocked small">${esc(p.blockedReason)}</p>` : ""}
     <div class="choices">
       <button class="decide" data-approve="${esc(p.id)}"${s.limits.paused ? " disabled" : ""}>${practice() ? "Approve practice hedge" : "Approve with real money"}</button>
@@ -164,17 +177,19 @@ function askCard(p, s) {
   </article>`;
 }
 
-const STATUS = { watching: "Watching", proposed: "Waiting for your answer", protected: "Hedged", unavailable: "Watch only" };
+const STATUS = { watching: "Watching", proposed: "Waiting for your answer", planned: "Hedges at the close", protected: "Hedged", unavailable: "Watch only" };
 
 function renderStocks(s, stocks) {
   $("stocksTotal").textContent = `${usd(s.totalExposure, 0)} at the close`;
   put($("stocks"), stocks.sort((a, b) => (a.change ?? Infinity) - (b.change ?? Infinity)).map((g) => {
     const status = g.protection?.status;
     const label = (status === "protected" && g.protection.note) || STATUS[status];
-    const canHedge = !g.error && status !== "unavailable" && status !== "proposed" && !s.limits.paused;
+    const risk = g.protection?.risk;
+    const canHedge = !g.error && status !== "unavailable" && status !== "proposed" && status !== "planned" && !s.limits.paused;
     return `<li class="stock" data-row="${esc(g.ticker)}">
       <div><b>${esc(g.ticker)}</b>${label ? `<div class="small ${status === "protected" ? "gain" : "soft"}">${esc(label)}</div>` : ""}
-        <div class="soft small">${shares(g.shares)}${g.exposure ? `, ${usd(g.exposure, 0)}` : ""}</div></div>
+        <div class="soft small">${shares(g.shares)}${g.exposure ? `, ${usd(g.exposure, 0)}` : ""}</div>
+        ${risk ? `<div class="soft small">${risk.risky ? "Riskier night than usual" : "Usual night"}: often moves ${risk.sizePct.toFixed(1)}% by the open</div>` : ""}</div>
       <div class="right">${known(g.change) ? `<span class="${tone(g.change)}">${signed(g.change)}</span><div class="soft small">${pct(g.gapPct)}</div>` : `<span class="soft">No price</span>`}</div>
       <div class="right act">${canHedge ? `<button data-hedge="${esc(g.ticker)}" aria-label="Hedge ${esc(g.ticker)}">Hedge</button>` : ""}</div>
       ${g.error ? `<div class="row-note small loss">${esc(g.error)}</div>` : ""}
@@ -219,8 +234,10 @@ function renderPermission(s) {
       <div><dt>Most per day</dt><dd>${usd(l.maxDailyUsd, 0)}</dd></div>
       <div><dt>Most open at once</dt><dd>${usd(l.maxOpenUsd, 0)}</dd></div>
       <div><dt>Used in the last 24 hours</dt><dd>${usd(l.hedged24h)}</dd></div>
-      <div><dt>${p ? "Steps in after a drop of" : "Alerts you after a move of"}</dt><dd>${Number(l.gapAlertThresholdPct)}%</dd></div>
-      ${p && known(p.hedgePct) ? `<div><dt>Share of a holding to hedge</dt><dd>${Number(p.hedgePct)}%</dd></div>` : ""}
+      <div><dt>Alerts you after a move of</dt><dd>${Number(l.gapAlertThresholdPct)}%</dd></div>
+      ${p && known(p.hedgePct) ? `<div><dt>Share of a holding to hedge</dt><dd>${Number(p.hedgePct)}%</dd></div>
+      <div><dt>Nights to hedge</dt><dd>${p.nights === "every" ? "Every night" : "Risky ones"}</dd></div>
+      ${known(p.yearlyCostUsd) ? `<div><dt>Expected cost in a year</dt><dd>${usd(p.yearlyCostUsd, 0)}</dd></div>` : ""}` : ""}
     </dl>${p ? `<button class="quiet" id="limitsEdit">Change limits</button>` : ""}`);
 }
 
@@ -299,14 +316,17 @@ function renderTrades() {
 /** What it is doing now, why, and the last few things it did. */
 function renderGuard(s, stocks) {
   const proposals = s.proposals ?? [], holding = s.shorts.positions, mode = s.permission?.mode ?? "off", auto = mode === "auto";
-  const trigger = Number(s.limits.gapAlertThresholdPct), next = dayTime(s.market.nextTransition);
+  const asking = proposals.filter((p) => p.status !== "approved"), next = dayTime(s.market.nextTransition);
   const names = (list) => new Intl.ListFormat("en").format([...new Set(list)]);
   const canHedge = stocks.filter((g) => known(g.gapPct) && g.protection?.status !== "unavailable");
-  const lowest = canHedge.filter((g) => g.gapPct < 0).sort((a, b) => a.gapPct - b.gapPct)[0];
+  const risky = canHedge.filter((g) => g.protection?.risk?.risky);
   let now, why = "", stage = -1;
   if (s.limits.paused) now = "Stopped. It won't open or close anything.";
-  else if (proposals.length) {
-    now = `Waiting for your answer on ${names(proposals.map((p) => p.ticker))}`; stage = 1;
+  else if (asking.length) {
+    now = `Waiting for your answer on ${names(asking.map((p) => p.ticker))}`; stage = 1;
+  } else if (proposals.length) {
+    now = `Will hedge ${names(proposals.map((p) => p.ticker))} at the close`; stage = 1;
+    why = `You agreed. It opens just before the close, ${dayTime(proposals[0].opensAt)}.`;
   } else if (s.shorts.error) {
     now = "Can't read your open hedges right now"; why = "It tries again every 20 seconds.";
   } else if (holding.length) {
@@ -316,13 +336,15 @@ function renderGuard(s, stocks) {
     why = unknown ? "Couldn't check who opened " + (holding.length === 1 ? "it" : "them") + ". A hedge you opened yourself stays open until you close it."
       : byHand ? "Hedges you opened yourself stay open until you close them. Ones it opened close when the market reopens." : `${holding.length === 1 ? "The hedge closes by itself" : "The hedges close by themselves"} when the market reopens, ${next}.`;
   } else if (s.market.isOpen) {
-    now = "Resting while the market is open"; why = `It starts watching again at the close, ${next}.`;
+    now = "Checking tonight's risk"; stage = 0;
+    why = mode === "off" ? "You chose Only watch, so it won't suggest a hedge."
+      : s.permission.nights === "every" ? `It ${auto ? "hedges at" : "asks before"} the close, ${next}.`
+      : risky.length ? `${names(risky.map((g) => g.ticker))} ${risky.length === 1 ? "looks" : "look"} riskier than usual tonight. It ${auto ? "hedges at" : "asks before"} the close, ${next}.`
+      : `Nothing looks riskier than usual so far. It decides before the close, ${next}.`;
   } else {
     now = `Watching ${stocks.length} ${stocks.length === 1 ? "stock" : "stocks"}`; stage = 0;
     why = mode === "off" ? "You chose Only watch, so it won't suggest a hedge."
-      : lowest && lowest.gapPct <= -trigger ? `${lowest.ticker} is down ${Math.abs(lowest.gapPct).toFixed(1)}%, past your ${trigger}% trigger. It checks twice before acting, and acts once per stock until the market has reopened.`
-      : lowest ? `${lowest.ticker} is closest to a hedge: down ${Math.abs(lowest.gapPct).toFixed(1)}%. It steps in at ${trigger}%.`
-      : canHedge.length ? `None of the stocks it can hedge are down. It steps in at ${trigger}%.` : "None of these stocks can be hedged, so it only shows you how they move.";
+      : canHedge.length ? `It alerts you after a ${Number(s.limits.gapAlertThresholdPct)}% move. It decides on hedges before each close, not after a fall, because waiting for one didn't help in tests.` : "None of these stocks can be hedged, so it only shows you how they move.";
   }
   $("guardNow").textContent = now;
   $("guardWhy").textContent = why;
@@ -340,7 +362,7 @@ function renderGuard(s, stocks) {
   put($("activity"), events.map((e) => `<li>${e.html}<div class="soft small">${esc(when(e.ts))}</div></li>`).join(""));
 }
 
-const MODE_TEXT = { approve: "Ask me first is on: it suggests a hedge and waits for your yes.", auto: "Act on its own is on: it hedges within your limits, without asking.", off: "Only watch is on: it never suggests a hedge." };
+const MODE_TEXT = { approve: "Ask me first is on: it suggests a hedge before a risky night and waits for your yes.", auto: "Act on its own is on: it hedges within your limits, without asking.", off: "Only watch is on: it never suggests a hedge." };
 
 /** A first visit shows three steps in place of empty panels. */
 function renderSetup(s, empty) {
@@ -568,8 +590,11 @@ document.addEventListener("click", (e) => {
   if ((v = hit("approve")) !== undefined) {
     const p = state.proposals.find((x) => String(x.id) === v);
     return act(async () => {
-      say(`Opening the ${p?.ticker ?? ""} hedge…`);
-      try { say(done(await api("/api/proposals/approve", { id: p?.id ?? v }), "Opened")); } finally { await refresh(); }
+      say(p?.side === "unwind" ? `Closing the ${p.ticker} hedge…` : `Setting up the ${p?.ticker ?? ""} hedge…`);
+      try {
+        const out = await api("/api/proposals/approve", { id: p?.id ?? v });
+        say(out.scheduled ? `Agreed. The ${out.ticker} hedge opens just before the close.` : done(out, p?.side === "unwind" ? "Closed" : "Opened"));
+      } finally { await refresh(); }
     });
   }
   if ((v = hit("decline")) !== undefined) {
@@ -659,7 +684,8 @@ $("modes").onchange = (e) => {
   };
   if (mode !== "auto") return act(save);
   ask(`<h2 id="dialogTitle">Let Gap Guard act on its own?</h2>
-    <p>While the market is closed, it will open a ${practice() ? "practice " : ""}hedge without asking when one of your stocks is down ${Number(l.gapAlertThresholdPct)}% or more. It closes the hedge when the market reopens.</p>
+    <p>${p.nights === "every" ? "Before every close" : "Before the close on nights that look riskier than usual"}, it will open ${practice() ? "practice hedges" : "hedges"} without asking. It closes them when the market reopens.</p>
+    <p>Hedging is insurance, not a way to earn. ${known(p.yearlyCostUsd) ? `At these settings, expect to pay about ${usd(p.yearlyCostUsd, 0)} a year.` : "Expect it to cost money on most nights."}</p>
     <p>It stays within ${usd(l.maxUsdPerHedge, 0)} per hedge, ${usd(l.maxDailyUsd, 0)} per day and ${usd(l.maxOpenUsd, 0)} open at once. ${practice() ? "No money moves in practice mode." : "This uses real money, and a hedge loses money if the price climbs back."}</p>
     <p>You can stop it at any time with Stop hedging.</p>
     ${buttons("Let it act on its own", "Keep asking me")}`, save, () => renderPermission({ ...state, permission: p }));
@@ -671,13 +697,15 @@ function editLimits(on) {
   if (!on) return;
   for (const k of ["maxUsdPerHedge", "maxDailyUsd", "maxOpenUsd", "gapAlertThresholdPct"]) f.elements[k].value = state.limits[k];
   f.elements.hedgePct.value = state.permission.hedgePct;
+  f.elements.nights.value = state.permission.nights;
   f.elements.maxUsdPerHedge.focus();
 }
 $("limitsCancel").onclick = () => editLimits(false);
 $("limitsForm").onsubmit = (e) => { e.preventDefault(); act(async () => {
   const f = $("limitsForm").elements, n = (k) => Number(f[k].value);
   await api("/api/limits", { maxUsdPerHedge: n("maxUsdPerHedge"), maxDailyUsd: n("maxDailyUsd"), maxOpenUsd: n("maxOpenUsd"), gapAlertThresholdPct: n("gapAlertThresholdPct") });
-  if (n("hedgePct") !== state.permission.hedgePct) await api("/api/permission", { hedgePct: n("hedgePct") });
+  const nights = f.nights.value;
+  if (n("hedgePct") !== state.permission.hedgePct || nights !== state.permission.nights) await api("/api/permission", { hedgePct: n("hedgePct"), nights });
   editLimits(false);
   say("Limits saved.");
   await refresh();

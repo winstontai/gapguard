@@ -1,12 +1,13 @@
 /**
- * Runs the real app on a pretend weekend, so the approval step can be tried without waiting for a
- * holding to fall:
+ * Runs the real app on a pretend evening, so a whole hedge can be tried in a minute:
  *
  *   npm run demo            # then open http://127.0.0.1:8795
  *
- * - The clock is moved to the coming Saturday, and xStock prices are lowered by 3.5%.
+ * - The clock goes back to an hour before the latest real close, so it asks about that night. It is set to
+ *   ask every night, because the real one may have looked calm.
+ * - Press Enter to jump to the close, when hedges you agreed to open. Press it again to jump to the next open,
+ *   with prices 3.5% lower, when they close.
  * - Sample holdings go into a throwaway database. Your own holdings and settings aren't touched.
- * - Press Enter to jump to Monday's open, when Gap Guard closes the hedges it opened.
  *
  * Always simulated: the wallet, Telegram and brokerage settings are blanked before the app loads.
  */
@@ -40,7 +41,7 @@ Object.assign(process.env, {
 
 const RealDate = Date;
 let offsetMs = 0;
-let dropPct = DROP_PCT;
+let dropPct = 0;
 
 globalThis.Date = class extends RealDate {
   constructor(...args: unknown[]) {
@@ -62,31 +63,35 @@ globalThis.fetch = async (input, init) => {
   return Response.json(prices);
 };
 
-/** The first moment from `from` on, in half-hour steps, that satisfies `test`. */
-function findTime(from: number, test: (d: Date) => boolean): number {
-  let t = Math.ceil(from / (HOUR_MS / 2)) * (HOUR_MS / 2);
-  while (!test(new RealDate(t))) t += HOUR_MS / 2;
-  return t;
-}
-
-const { isMarketOpen } = await import("../src/market/clock.js");
+const { closedSession, isMarketOpen } = await import("../src/market/clock.js");
 const { addHolding } = await import("../src/portfolio/db.js");
+const { SettingsStore } = await import("../src/settings.js");
 const { resolveXStockFor } = await import("../src/xstocks/underlying.js");
 
-const saturday = findTime(RealDate.now(), (d) => d.getUTCDay() === 6 && d.getUTCHours() === 16);
-offsetMs = saturday - RealDate.now();
+// While the market is open, the latest close is last night's.
+const realNow = RealDate.now();
+const night = closedSession(isMarketOpen(new RealDate(realNow)) ? realNow - 12 * HOUR_MS : realNow);
+const moveTo = (time: number) => (offsetMs = time - RealDate.now());
+moveTo(night.closeAt - HOUR_MS);
 
-for (const [ticker, shares] of [["TSLA", 12], ["NVDA", 30], ["QQQ", 4], ["AAPL", 20]] as const) {
+for (const [ticker, shares] of [["TSLA", 3], ["NVDA", 8], ["QQQ", 2], ["AAPL", 5]] as const) {
   addHolding(ticker, resolveXStockFor(ticker)!, shares);
 }
+new SettingsStore().update({ hedgeNights: "every" });
 
 await import("../src/index.js");
 
-console.log(`\nDemo: http://127.0.0.1:${process.env.WEB_PORT}  (pretend Saturday, prices down ${DROP_PCT}%, all simulated)`);
-console.log("Press Enter to jump to the next market open. Ctrl+C stops it.\n");
+console.log(`\nDemo: http://127.0.0.1:${process.env.WEB_PORT}  (an hour before the close, all simulated)`);
+console.log("Agree to a hedge, then press Enter to jump to the close. Ctrl+C stops it.\n");
 
-createInterface({ input: process.stdin }).once("line", () => {
-  offsetMs = findTime(Date.now(), isMarketOpen) + 60_000 - RealDate.now();
-  dropPct = DROP_PCT + 1;
-  console.log("\nThe market has reopened. Hedges Gap Guard opened close within a few seconds.\n");
+let step = 0;
+createInterface({ input: process.stdin }).on("line", () => {
+  if (++step === 1) {
+    moveTo(night.closeAt - 60_000);
+    console.log("\nIt is the close. Hedges you agreed to open within a few seconds. Press Enter for the next open.\n");
+  } else if (step === 2) {
+    moveTo(night.reopenAt + 60_000);
+    dropPct = DROP_PCT;
+    console.log("\nThe market has reopened lower. Hedges Gap Guard opened close within a few seconds.\n");
+  }
 });

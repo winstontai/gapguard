@@ -109,12 +109,12 @@ export function planHedge(input: PlanInput): Plan {
   const share = (usdAmount / value) * 100;
   const tightest = settings.maxUsdPerHedge <= Math.min(leftToday, leftOpen) ? "per-hedge limit" : leftToday <= leftOpen ? "daily limit" : "limit on all open hedges";
   const limited = usdAmount < uncovered - 0.01 ? `, held down by your ${tightest}` : "";
-  const needsPerson =
-    Math.abs(gap.gapPct) > ODD_PRICE_PCT
-      ? `The token is ${Math.abs(gap.gapPct).toFixed(1)}% ${gap.gapPct < 0 ? "below" : "above"} the stock, which is unusual at the close. Please check the news and the price yourself.`
-      : position.staleAccounts.length > 0
-        ? `${position.staleAccounts.join(" and ")} couldn't be read recently, so the share count may be wrong. Please check it yourself.`
-        : null;
+  const doubts = [
+    Math.abs(gap.gapPct) > ODD_PRICE_PCT &&
+      `The token is ${Math.abs(gap.gapPct).toFixed(1)}% ${gap.gapPct < 0 ? "below" : "above"} the stock, which is unusual at the close. Please check the news and the price yourself.`,
+    position.staleAccounts.length > 0 &&
+      `${position.staleAccounts.join(" and ")} couldn't be read recently, so the share count may be wrong. Please check it yourself.`,
+  ].filter(Boolean);
 
   return {
     kind: "hedge",
@@ -124,7 +124,7 @@ export function planHedge(input: PlanInput): Plan {
       `${position.ticker} usually moves about ${risk.sizePct.toFixed(1)}% before the next open on a night like this, ` +
       `more than on ${Math.round(risk.calmerPct)}% of nights in the past year. ` +
       `This hedges ${share < 1 ? "less than 1" : share.toFixed(0)}% of your ${position.ticker}${limited}.`,
-    needsPerson,
+    needsPerson: doubts.join(" ") || null,
   };
 }
 

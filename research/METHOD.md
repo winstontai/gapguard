@@ -91,3 +91,6 @@ Every forecast uses only sessions that had ended before the close it is made at.
 
 - Before any result: added the case where the hedge is closed two hours late, because a user who signs in their own
   wallet has to confirm the close.
+- After the results: the yes-or-no form of the forecast was judged as well, prices from the Solana pools were added as a
+  second source, and a run with the app's price check was added. [README.md](README.md) says why.
+- The dividend a borrower owes was missing from the first run on token prices. Adding it changed no result by more than one point.

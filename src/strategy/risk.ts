@@ -39,12 +39,14 @@ export function pastSessions(bars: DayBar[]): PastSession[] {
   });
 }
 
-/** Risk of the closed session that starts at the last bar's close. Null without about three years of history. */
+/** Risk of the closed session that starts at the last bar's close. Null without two years of usable history. */
 export function gapRisk(bars: DayBar[], reopenAt: number): GapRisk | null {
   const past = pastSessions(bars);
   if (past.length < MIN_HISTORY + YEAR) return null;
   const [previous, last] = bars.slice(-2) as [DayBar, DayBar];
-  const now = forecastGap(past, { day: (last.close + last.dividend) / previous.close - 1, long: reopenAt - last.sessionStartTs > LONG_MS }, FORECAST)!;
+  const now = forecastGap(past, { day: (last.close + last.dividend) / previous.close - 1, long: reopenAt - last.sessionStartTs > LONG_MS }, FORECAST);
+  // Prices that never move, for example, leave nothing to forecast from.
+  if (now === null || !Number.isFinite(now)) return null;
   const year = Array.from({ length: YEAR }, (_, k) => past.length - YEAR + k).map((i) => forecastGap(past.slice(0, i), past[i]!, FORECAST)!);
   return {
     sizePct: now * 100,

@@ -149,7 +149,7 @@ describe("sessions", () => {
 });
 
 describe("what counts as loosening", () => {
-  const base = { maxUsdPerHedge: 100, maxDailyUsd: 500, minSecondsBetweenHedges: 30, gapAlertThresholdPct: 2, paused: false, protectionMode: "approve" as const, hedgePct: 50 };
+  const base = { maxUsdPerHedge: 100, maxDailyUsd: 500, minSecondsBetweenHedges: 30, gapAlertThresholdPct: 2, paused: false, protectionMode: "approve" as const, hedgeNights: "risky" as const, hedgePct: 50 };
   it.each([
     [{}, { maxUsdPerHedge: 101 }, true],
     [{}, { maxDailyUsd: 501 }, true],
@@ -158,7 +158,8 @@ describe("what counts as loosening", () => {
     [{}, { hedgePct: 51 }, true],
     [{}, { minSecondsBetweenHedges: 29 }, true],
     [{}, { protectionMode: "auto" as const }, true],
-    [{ protectionMode: "auto" as const }, { gapAlertThresholdPct: 1 }, true],
+    [{ protectionMode: "auto" as const }, { hedgeNights: "every" as const }, true],
+    [{}, { hedgeNights: "every" as const }, false],
     [{}, { gapAlertThresholdPct: 1 }, false],
     [{ protectionMode: "auto" as const }, { protectionMode: "off" as const }, false],
     [{ paused: true }, { paused: false }, true],
@@ -170,7 +171,7 @@ describe("what counts as loosening", () => {
   });
 
   it("covers every setting: decide in loosens() what a new one means, then add it here", () => {
-    expect(Object.keys(settingsSchema.shape).sort()).toEqual(["gapAlertThresholdPct", "hedgePct", "maxDailyUsd", "maxOpenUsd", "maxUsdPerHedge", "minSecondsBetweenHedges", "paused", "protectionMode"]);
+    expect(Object.keys(settingsSchema.shape).sort()).toEqual(["gapAlertThresholdPct", "hedgeNights", "hedgePct", "maxDailyUsd", "maxOpenUsd", "maxUsdPerHedge", "minSecondsBetweenHedges", "paused", "protectionMode"]);
   });
 });
 

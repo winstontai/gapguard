@@ -1,6 +1,6 @@
 import { afterEach } from "vitest";
 import { App, ny, snapTradeEnv, type Json } from "./app.js";
-import { StandIn } from "./standIn.js";
+import { StandIn, type Bar } from "./standIn.js";
 
 /**
  * A pretend weekend for the whole app, run as a user would run it: its own process, its dashboard, its
@@ -9,12 +9,28 @@ import { StandIn } from "./standIn.js";
 
 export const FRIDAY_OPEN = ny("2027-01-08 09:30");
 export const FRIDAY_CLOSE = ny("2027-01-08 16:00");
+/** Before Gap Guard asks about the coming night. */
+export const MORNING = ny("2027-01-08 10:30");
+/** Just after the close, when a hedge can still open. */
+export const EVENING = ny("2027-01-08 16:30");
 export const SATURDAY = ny("2027-01-09 12:00");
 export const MONDAY_OPEN = ny("2027-01-11 09:30");
 export const MINUTE = 60_000;
 
 export let app: App;
 export let world: StandIn;
+
+/** Four years of weekday sessions before `before`. Small gaps, and larger ones over the last two weeks if `restless`. */
+export function history(price: number, restless: boolean, before = FRIDAY_OPEN): Bar[] {
+  const starts: number[] = [];
+  for (let at = before - 24 * 60 * MINUTE; starts.length < 1000; at -= 24 * 60 * MINUTE) {
+    if (![0, 6].includes(new Date(at).getUTCDay())) starts.unshift(at);
+  }
+  return starts.map((start, i) => {
+    const gap = restless && i >= starts.length - 10 ? 0.03 : 0.002 + 0.001 * (i % 3);
+    return { start, open: price * (1 + (i % 2 ? gap : -gap)), close: price * (1 + (i % 3 ? 0.001 : -0.001)) };
+  });
+}
 
 /** A Friday close at 500 with QQQ held at a broker, and the xStock level with it. */
 export async function weekend(env: (world: StandIn) => Record<string, string> = () => ({})): Promise<void> {
@@ -28,8 +44,8 @@ export async function weekend(env: (world: StandIn) => Record<string, string> = 
   world.quotes = { QQQ: { price: 500, time: FRIDAY_CLOSE }, AAPL: { price: 200, time: FRIDAY_CLOSE } };
   world.prices = { QQQX: 500, APPLX: 200 };
   world.bars = {
-    QQQ: [{ start: FRIDAY_OPEN, open: 498, close: 500 }],
-    AAPL: [{ start: FRIDAY_OPEN, open: 199, close: 200 }],
+    QQQ: [...history(500, true), { start: FRIDAY_OPEN, open: 498, close: 500 }],
+    AAPL: [...history(200, false), { start: FRIDAY_OPEN, open: 199, close: 200 }],
   };
   app = new App(world, { ...snapTradeEnv, ...env(world) });
 }

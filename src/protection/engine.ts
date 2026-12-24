@@ -141,6 +141,7 @@ export class Protection {
       if (settings.paused) return;
 
       await this.closeDue(now);
+      this.dropClosed();
 
       const session = this.deps.session(now);
       const wanted = byDollarsAtRisk(await this.look(session));
@@ -161,6 +162,7 @@ export class Protection {
   /** Runs a waiting hedge because the user said yes. */
   approve(id: number): Promise<HedgeOutcome | Scheduled> {
     return this.exclusive(async () => {
+      if (!this.deps.available) throw new ProtectionError("Automatic protection only works in simulation for now.");
       const proposal = this.requireUndecided(id);
       if (proposal.side === "unwind") return this.runUnwind(proposal);
       const now = this.deps.now();
@@ -233,10 +235,11 @@ export class Protection {
       }));
   }
 
-  private times(p: Proposal): { opensAt: number | null; expiresAt: number | null; reopensAt: number } {
-    if (p.side === "unwind") return { opensAt: null, expiresAt: null, reopensAt: p.sessionEnd };
+  private times(p: Proposal): { opensAt: number | null; opensNow: boolean; expiresAt: number | null; reopensAt: number } {
+    if (p.side === "unwind") return { opensAt: null, opensNow: false, expiresAt: null, reopensAt: p.sessionEnd };
     const { closeAt } = this.deps.session(p.createdTs);
-    return { opensAt: closeAt - OPEN_BEFORE_CLOSE_MS, expiresAt: closeAt + OPEN_AFTER_CLOSE_MS, reopensAt: p.sessionEnd };
+    const opensAt = closeAt - OPEN_BEFORE_CLOSE_MS;
+    return { opensAt, opensNow: this.deps.now() >= opensAt, expiresAt: closeAt + OPEN_AFTER_CLOSE_MS, reopensAt: p.sessionEnd };
   }
 
   holdingView(ticker: string, xstockTicker: string, shortUsd: number): HoldingProtection {
@@ -521,6 +524,15 @@ export class Protection {
       moveProposal(id, "executing", "pending", this.deps.now());
       setBlockedReason(id, sentence(err instanceof Error ? err.message : String(err)));
       throw err;
+    }
+  }
+
+  /** Requests to close a hedge that has been closed some other way. */
+  private dropClosed(): void {
+    for (const p of listPendingProposals()) {
+      if (p.side === "unwind" && protectionShortShares(listHedgeFillsBetween(p.xstockTicker, 0, this.deps.now() + 1)).protection === 0) {
+        moveProposal(p.id, "pending", "withdrawn", this.deps.now());
+      }
     }
   }
 

@@ -1,18 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { telegramEnv } from "./app.js";
-import { app, world, weekend, reopen, state, proposal, shorts, closedTrade, SATURDAY, MONDAY_OPEN, MINUTE } from "./weekend.js";
+import { app, world, weekend, reopen, state, proposal, shorts, closedTrade, MORNING, EVENING, MONDAY_OPEN, MINUTE } from "./weekend.js";
 
 describe("when the app is killed", () => {
   it("finishes the round trip after being killed with a hedge open", async () => {
     await weekend();
-    await app.start(SATURDAY);
+    await app.start(MORNING);
     world.prices.QQQX = 480;
-    await app.setClock(SATURDAY + MINUTE);
+    await app.setClock(EVENING);
     await app.post("/api/proposals/approve", { id: (await proposal()).id });
     await app.kill();
 
     // Back up while still closed: the hedge is remembered and not opened a second time.
-    await app.start(SATURDAY + 60 * MINUTE);
+    await app.start(EVENING + 60 * MINUTE);
     await app.settle();
     expect(await shorts()).toMatchObject([{ ticker: "QQQX", usd: 960 }]);
     expect((await state()).proposals).toEqual([]);
@@ -27,15 +27,15 @@ describe("when the app is killed", () => {
 
   it("keeps a waiting question, the pause and the limits through a restart", async () => {
     await weekend();
-    await app.start(SATURDAY);
+    await app.start(MORNING);
     world.prices.QQQX = 480;
-    await app.setClock(SATURDAY + MINUTE);
+    await app.setClock(EVENING);
     const asked = await proposal();
     await app.post("/api/limits", { maxUsdPerHedge: 300 });
     await app.post("/api/pause", { paused: true });
     await app.kill();
 
-    await app.start(SATURDAY + 5 * MINUTE);
+    await app.start(EVENING + 5 * MINUTE);
     const s = await state();
     expect(s.limits).toMatchObject({ maxUsdPerHedge: 300, paused: true });
     expect(s.proposals[0].id).toBe(asked.id);
@@ -51,13 +51,13 @@ describe("when the app is killed", () => {
     const heard = (what: RegExp) => world.messages.filter((m) => what.test(m.text)).length;
     const alert = /Gap alert: QQQX/;
     const report = /here's what happened while it was closed/;
-    await app.start(SATURDAY);
+    await app.start(MORNING);
     world.prices.QQQX = 480;
-    await app.setClock(SATURDAY + MINUTE);
+    await app.setClock(EVENING);
     await app.until("the alert", () => heard(alert));
     await app.settle(); // killed in the instant between sending and noting it, it would send again
     await app.kill();
-    await app.start(SATURDAY + 60 * MINUTE);
+    await app.start(EVENING + 60 * MINUTE);
     await app.settle();
     expect(heard(alert)).toBe(1);
 
@@ -72,7 +72,7 @@ describe("when the app is killed", () => {
 
   it("still sends the reopening report when it was off as the market opened", async () => {
     await weekend(telegramEnv);
-    await app.start(SATURDAY);
+    await app.start(MORNING);
     // Imported from the broker before the weekend's end.
     await app.until("the holdings", async () => (await state()).holdings.length > 0);
     await app.kill();
