@@ -231,6 +231,9 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
   const page = join(__dirname, "index.html");
 
   const server = createServer((req, res) => {
+    // No other site may show the dashboard inside its own page, where a disguised click could approve a hedge.
+    res.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
+    res.setHeader("X-Frame-Options", "DENY");
     void (async () => {
       // A path like "//" isn't a valid URL. Left to throw here, it would take the whole process down.
       const base = `http://127.0.0.1:${config.WEB_PORT}`;

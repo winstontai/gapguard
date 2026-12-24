@@ -250,6 +250,7 @@ While the market is closed, Gap Guard can hedge a falling holding for you. You c
 - **Even on Auto, it asks** when a drop is over 20% (possibly a stock split or a wrong price), or when a brokerage
   account couldn't be read, so the share count may be old.
 - **Pause stops everything**, including the automatic close, so open hedges stay open until you resume.
+- **A hedge that breaks off is never retried.** It may already have borrowed, so it stops there and tells you.
 - **Only SPY, QQQ, NVDA and TSLA** can be hedged, because those are what Kamino lends. Others are watched only.
 
 `npm run demo` starts a separate copy on http://127.0.0.1:8795 with sample holdings, a pretend Saturday and a

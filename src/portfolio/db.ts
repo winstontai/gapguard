@@ -184,6 +184,10 @@ export function listHedgeSteps(hedgeId: number): HedgeStep[] {
   return rows.map((r) => ({ ...r, data: JSON.parse(r.data) as HedgeStepData }));
 }
 
+// A hedge that failed after its borrow went out still owes that money, so it counts towards the limits.
+const FAILED_AFTER_BORROWING = `(status = 'failed' AND EXISTS (
+  SELECT 1 FROM hedge_steps s WHERE s.hedge_id = hedge_ledger.id AND s.step = 'borrow' AND s.status IN ('sent', 'confirmed')))`;
+
 /** Sum of confirmed, in-progress (or dry-run, so caps still mean something in demo mode) hedge USD notional in the trailing `windowMs`. */
 export function getRollingHedgeUsd(windowMs: number, now = Date.now()): number {
   const db = getDb();
@@ -191,7 +195,7 @@ export function getRollingHedgeUsd(windowMs: number, now = Date.now()): number {
     .prepare(
       `SELECT COALESCE(SUM(usd_amount), 0) AS total
        FROM hedge_ledger
-       WHERE side = 'open' AND status IN ('pending', 'confirmed', 'dry-run') AND ts >= ?`
+       WHERE side = 'open' AND (status IN ('pending', 'confirmed', 'dry-run') OR ${FAILED_AFTER_BORROWING}) AND ts >= ?`
     )
     .get(now - windowMs) as { total: number };
   return row.total;
@@ -200,7 +204,7 @@ export function getRollingHedgeUsd(windowMs: number, now = Date.now()): number {
 export function getLastHedgeTs(): number | null {
   const db = getDb();
   const row = db
-    .prepare(`SELECT MAX(ts) AS lastTs FROM hedge_ledger WHERE status IN ('pending', 'confirmed', 'dry-run')`)
+    .prepare(`SELECT MAX(ts) AS lastTs FROM hedge_ledger WHERE status IN ('pending', 'confirmed', 'dry-run') OR ${FAILED_AFTER_BORROWING}`)
     .get() as { lastTs: number | null };
   return row.lastTs;
 }

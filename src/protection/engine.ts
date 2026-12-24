@@ -18,6 +18,7 @@ import {
   getProposal,
   insertProposal,
   lastSessionEnd,
+  listFailedProposals,
   listPendingProposals,
   moveProposal,
   refreshProposal,
@@ -171,6 +172,10 @@ export class Protection {
     const s = this.settingsStore.get();
     if (!this.deps.available) return null;
     if (s.paused) return "Paused. Nothing will be opened or closed, and hedges already open stay open.";
+    const failed = listFailedProposals(this.deps.now());
+    if (failed.length > 0) {
+      return `The ${failed.map((p) => p.ticker).join(" and ")} hedge failed and won't be tried again. Check your open hedges. ${failed.at(-1)?.blockedReason ?? ""}`.trim();
+    }
     if (s.protectionMode === "off") return "Off. You get alerts, but no hedges are proposed.";
     if (this.deps.market().isOpen) return "The market is open. Protection starts when it closes.";
     return null;
@@ -289,8 +294,17 @@ export class Protection {
       moveProposal(id, "executing", "executed", this.deps.now(), by);
       return outcome;
     } catch (err) {
-      moveProposal(id, "executing", "pending", this.deps.now());
-      setBlockedReason(id, sentence(err instanceof Error ? err.message : String(err)));
+      const reason = sentence(err instanceof Error ? err.message : String(err));
+      setBlockedReason(id, reason);
+      if (err instanceof RiskLimitError) {
+        // Refused before anything was sent, so it can wait for the limit to clear.
+        moveProposal(id, "executing", "pending", this.deps.now());
+      } else {
+        // Anything else may have sent a transaction. Trying again could borrow twice, so it ends here.
+        moveProposal(id, "executing", "failed", this.deps.now());
+        logger.error({ err, id, ticker: proposal.ticker }, "hedge broke off, not retrying");
+        await this.deps.notify(`*The ${proposal.ticker} hedge failed*\n${escapeMd(reason)}\nIt won't be tried again. Check your open hedges before doing anything else.`);
+      }
       throw err;
     }
   }

@@ -60,8 +60,9 @@ CREATE TABLE IF NOT EXISTS hedge_proposals (
   ref_close REAL NOT NULL,
   gap_pct REAL NOT NULL,
   reason TEXT NOT NULL,
+  -- failed = it broke off and may have moved funds, so it is never retried and a person has to look
   -- withdrawn = the price recovered or the holding was sold before anyone decided
-  status TEXT NOT NULL CHECK (status IN ('pending', 'executing', 'executed', 'declined', 'expired', 'withdrawn')),
+  status TEXT NOT NULL CHECK (status IN ('pending', 'executing', 'executed', 'failed', 'declined', 'expired', 'withdrawn')),
   blocked_reason TEXT,           -- why it couldn't run yet
   decided_by TEXT CHECK (decided_by IN ('user', 'auto')),
   created_ts INTEGER NOT NULL,

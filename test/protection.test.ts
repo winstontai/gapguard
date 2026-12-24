@@ -15,9 +15,9 @@ vi.hoisted(() => {
 });
 
 import type { recordHedge } from "../src/hedge/executor.js";
-import { assertHedgeAllowed, assertUnwindAllowed } from "../src/hedge/riskLimits.js";
+import { assertHedgeAllowed, assertUnwindAllowed, RiskLimitError } from "../src/hedge/riskLimits.js";
 import type { GapReading } from "../src/market/gap.js";
-import { addHolding, clearHoldings, getDb, insertHedge, listHedgeFillsBetween, listRecentHedges } from "../src/portfolio/db.js";
+import { addHolding, clearHoldings, getDb, getLastHedgeTs, getRollingHedgeUsd, insertHedge, insertHedgeStep, settleHedgeStep, listHedgeFillsBetween, listRecentHedges } from "../src/portfolio/db.js";
 import { Protection, type ProtectionDeps } from "../src/protection/engine.js";
 import { protectionShortShares, staleAccountLabels } from "../src/protection/plan.js";
 import { SettingsStore } from "../src/settings.js";
@@ -86,7 +86,7 @@ const reopen = () => {
 };
 
 beforeEach(() => {
-  getDb().exec("DELETE FROM holdings; DELETE FROM hedge_ledger; DELETE FROM hedge_proposals; DELETE FROM settings_overrides; DELETE FROM brokerage_accounts;");
+  getDb().exec("DELETE FROM holdings; DELETE FROM hedge_steps; DELETE FROM hedge_ledger; DELETE FROM hedge_proposals; DELETE FROM settings_overrides; DELETE FROM brokerage_accounts;");
   now = SAT;
   reopens = MONDAY_OPEN;
   isOpen = false;
@@ -195,10 +195,10 @@ describe("asking first", () => {
     await protection.approve(qqq!.id);
     expect(ledger().map((l) => l[2])).toEqual([485, 515]);
 
-    const again = make({ execute: async () => Promise.reject(new Error("price service down")) });
+    const again = make({ execute: async () => Promise.reject(new RiskLimitError("too soon after the last hedge")) });
     getDb().exec("DELETE FROM hedge_ledger; UPDATE hedge_proposals SET status = 'pending'");
-    await expect(again.approve(tsla!.id)).rejects.toThrow("price service down");
-    expect(waiting().find((p) => p.id === tsla!.id)!.blockedReason).toBe("Price service down.");
+    await expect(again.approve(tsla!.id)).rejects.toThrow("too soon");
+    expect(waiting().find((p) => p.id === tsla!.id)!.blockedReason).toBe("Too soon after the last hedge.");
   });
 });
 
@@ -277,6 +277,42 @@ describe("full trust", () => {
     protection.setMode("auto");
     await tick();
     expect(ledger()).toEqual([["open", "TSLAX", 485, "auto"]]);
+  });
+});
+
+describe("a hedge that breaks off", () => {
+  it("is never retried, by itself or by a yes, and says so", async () => {
+    let attempts = 0;
+    protection = make({ execute: async () => Promise.reject(new Error(`borrowed but selling failed ${++attempts}`)) });
+    protection.setMode("auto");
+    await tick(12);
+    expect(attempts).toBe(1);
+    expect(waiting()).toEqual([]);
+    await expect(protection.approve(1)).rejects.toThrow();
+    expect(attempts).toBe(1);
+    expect(protection.permissionView().note).toContain("TSLA hedge failed");
+    expect(messages.at(-1)).toContain("won't be tried again");
+  });
+
+  it("isn't retried after a crash in the middle either", async () => {
+    await tick(2);
+    getDb().exec("UPDATE hedge_proposals SET status = 'executing'");
+    protection = make();
+    protection.setMode("auto");
+    await tick(5);
+    expect(ledger()).toEqual([]);
+    expect(protection.permissionView().note).toContain("stopped in the middle");
+  });
+
+  it("counts what it borrowed towards the limits, but not a failure before borrowing", () => {
+    const failed = (borrow: "confirmed" | "failed") => {
+      const id = insertHedge({ ts: now, xstockTicker: "TSLAX", mint: "m", side: "open", usdAmount: 100, priceUsd: 97, gapPctAtHedge: 0, txSignature: null, status: "failed", triggeredBy: "auto", notes: null });
+      settleHedgeStep(insertHedgeStep(id, "borrow", { owner: "o" }), borrow);
+    };
+    failed("failed");
+    expect([getRollingHedgeUsd(1000, now), getLastHedgeTs()]).toEqual([0, null]);
+    failed("confirmed");
+    expect([getRollingHedgeUsd(1000, now), getLastHedgeTs()]).toEqual([100, now]);
   });
 });
 
