@@ -192,6 +192,29 @@ describe("alerts", () => {
     expect(plainText("*Gap alert: BRK\\_B*\nfell 3%\n/hedge X 5 to hedge it.")).toBe("Gap alert: BRK_B\nfell 3%");
   });
 
+  it("tried again after Telegram was down show once on the dashboard", async () => {
+    vi.resetModules();
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "1:token");
+    let down = true;
+    vi.stubGlobal("fetch", async () => (down ? Promise.reject(new Error("down")) : Response.json({ ok: true, result: {} })));
+    const [alerts, bot, context, db, users] = await Promise.all([import("../src/alerts.js"), import("../src/telegram/bot.js"), import("../src/users/context.js"), import("../src/portfolio/db.js"), import("../src/users/users.js")]);
+    vi.spyOn(bot.getBot().api, "sendMessage").mockImplementation((async () => { if (down) throw new Error("down"); return {}; }) as never);
+    users.linkTelegram("9", users.issueCode("telegram", 1, DAY));
+    await context.runAsUser(1, async () => {
+      expect(await alerts.notifyUser("*TSLA* down 3%", "gap:TSLA")).toBe(false);
+      expect(await alerts.notifyUser("*QQQ* down 3%", "gap:QQQ")).toBe(false);
+      expect(await alerts.notifyUser("*TSLA* down 4%", "gap:TSLA")).toBe(false);
+      down = false;
+      expect(await alerts.notifyUser("*TSLA* down 5%", "gap:TSLA")).toBe(true);
+      expect(alerts.listAlerts().map((a) => a.text)).toEqual(["QQQ down 3%", "TSLA down 5%"]);
+      expect(await alerts.notifyUser("*TSLA* down 6%", "gap:TSLA")).toBe(true);
+      expect(alerts.listAlerts()).toHaveLength(3);
+    });
+    db.getDb().close();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
   it("keep the latest 200", async () => {
     const user = await newUser();
     await runAsUser(user, async () => {
