@@ -423,7 +423,7 @@ risk, but still respect the kill switch.
 concatenation. There is no `eval`, no shell execution, and no user-controlled file path anywhere in
 the codebase.
 
-**Dependencies.** `npm audit` reports 21 advisories (13 high, 8 moderate), every one of them
+**Dependencies.** `npm audit` reports 20 advisories (12 high, 8 moderate), every one of them
 transitive through `@kamino-finance/klend-sdk` and `@solana/web3.js` — mostly `bigint-buffer`,
 `toml`, `uuid` and `stream-json`. None are reachable from untrusted input in this app's usage, and
 `npm audit fix --force` downgrades the Kamino SDK past the API this project is built on. They're
