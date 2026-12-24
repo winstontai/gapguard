@@ -1,0 +1,5 @@
+# Caddy gets and renews the certificate by itself. It replaces any X-Forwarded-For a visitor sends.
+{$PUBLIC_URL} {
+	encode
+	reverse_proxy gapguard:8788
+}

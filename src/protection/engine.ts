@@ -10,7 +10,9 @@ import { getMarketState, type MarketState } from "../market/clock.js";
 import { getGapReading, type GapReading } from "../market/gap.js";
 import { getRollingHedgeUsd, listHedgedTickers, listHedgeFillsBetween, listHoldings } from "../portfolio/db.js";
 import type { Settings, SettingsStore } from "../settings.js";
-import { notifyOwner } from "../telegram/bot.js";
+import { currentUserId } from "../users/context.js";
+import { forEachUser } from "../users/users.js";
+import { notifyUser } from "../alerts.js";
 import { escapeMd, pct, usd } from "../telegram/format.js";
 import { groupHoldings, planHedge, protectionShortShares, SHORTABLE, staleAccountLabels, type Plan, type Position } from "./plan.js";
 import {
@@ -55,7 +57,7 @@ const defaultDeps: ProtectionDeps = {
   gap: getGapReading,
   execute: recordHedge,
   staleAccounts: () => staleAccountLabels(listBrokerAccounts(), brokerageStatus().error !== null, Date.now()),
-  notify: notifyOwner,
+  notify: notifyUser,
   // Simulation only for now. Hedging real money unattended needs more than this: see README.
   available: !isLiveMode,
 };
@@ -379,13 +381,23 @@ export function describeProposal(id: number, p: Pick<Proposal, "ticker" | "usdAm
   ].join("\n");
 }
 
-export function startProtection(protection: Protection): () => void {
+/** Each user's own Protection, made the first time they need it. They share nothing, so one user's hedge never waits for another's. */
+export function protectionPerUser(settingsStore: SettingsStore, deps: Partial<ProtectionDeps> = {}): () => Protection {
+  const byUser = new Map<number, Protection>();
+  return () => {
+    const userId = currentUserId();
+    let protection = byUser.get(userId);
+    if (!protection) byUser.set(userId, (protection = new Protection(settingsStore, deps)));
+    return protection;
+  };
+}
+
+export function startProtection(protection: () => Protection): () => void {
   let running = false;
   const run = () => {
     if (running) return;
     running = true;
-    protection
-      .tick()
+    forEachUser("protection check", () => protection().tick())
       .then(() => health.ok("protection"))
       .catch((err) => {
         health.failed("protection", err);

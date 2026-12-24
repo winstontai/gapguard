@@ -42,6 +42,7 @@ export class App {
   async start(now: number): Promise<void> {
     this.port ||= await freePort();
     this.exitCode = null;
+    this.world.clockOffsetMs = now - Date.now();
     const child = fork(join(root, "src/index.ts"), {
       cwd: this.dir,
       execArgv: ["--import", import.meta.resolve("tsx"), "--import", new URL("./preload.mjs", import.meta.url).href],
@@ -96,6 +97,7 @@ export class App {
   async setClock(now: number): Promise<void> {
     const child = this.child!;
     const heard = new Promise((done) => child.once("message", done));
+    this.world.clockOffsetMs = now - Date.now();
     child.send({ now });
     await heard;
   }

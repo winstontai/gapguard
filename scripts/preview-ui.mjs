@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 const PORT = Number(process.env.PREVIEW_PORT ?? 8790);
 const page = fileURLToPath(new URL("../src/web/index.html", import.meta.url));
 const appScript = fileURLToPath(new URL("../src/web/app.js", import.meta.url));
+const accountScript = fileURLToPath(new URL("../src/web/account.js", import.meta.url));
 const walletScript = fileURLToPath(new URL("../src/web/wallet.js", import.meta.url));
 
 /** Runs in the page before wallet.js: Phantom and Solflare as the real extensions announce themselves, Backpack missing. */
@@ -145,6 +146,8 @@ createServer(async (req, res) => {
   const s = stateFor(sceneOf(req));
   if (path === "/") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return res.end(readFileSync(page)); }
   if (path === "/app.js") { res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" }); return res.end(readFileSync(appScript)); }
+  if (path === "/account.js") { res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" }); return res.end(readFileSync(accountScript)); }
+  if (path === "/api/alerts") return send(200, []);
   if (path === "/wallet.js") {
     const wallets = param(req, "wallets");
     res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });

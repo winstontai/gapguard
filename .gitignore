@@ -4,6 +4,9 @@ dist/
 *.log
 data/*.sqlite
 data/*.sqlite-*
+data/*.sqlite.*
+data/backups/
+data/secret.key
 data/moomoo-auth.json
 wallet*.json
 .surfpool/

@@ -31,6 +31,9 @@ async function api(path, body) {
     ? { method: "POST", headers: { "Content-Type": "application/json", "X-Gap-Guard": "1" }, body: JSON.stringify(body) }
     : undefined);
   const json = await res.json().catch(() => ({}));
+  // Only on a hosted copy: signed out, or a change that needs the password typed again.
+  if (res.status === 401) location.replace("/login");
+  if (json.confirm && await window.gapguard.confirmPassword(json.needsCode)) return api(path, body);
   if (!res.ok) throw new Error(json.error || `The request failed (${res.status}).`);
   return json;
 }
@@ -246,6 +249,7 @@ function renderAccounts(s) {
       ${b.enabled
         ? `<p class="prose"><b>Interactive Brokers:</b> first turn on SnapTrade on its website, under Performance &amp; Reports, Third-Party Reports. Its holdings can be up to a business day old.</p>
            <p class="prose">See ${link("https://support.snaptrade.com/brokerages", "all supported brokers")}, or ${link("https://dashboard.snaptrade.com/home", "disconnect a broker at SnapTrade")}.</p>`
+        : s.account ? `<p class="prose"><b>Interactive Brokers and others</b> can't be connected here yet. You can add those stocks by hand below.</p>`
         : `<p class="prose"><b>Interactive Brokers and others</b> connect through SnapTrade, which isn't set up on this copy yet. Create a free Personal key at ${link("https://dashboard.snaptrade.com/api-key", "SnapTrade")}, add it to the <code>.env</code> file as <code>SNAPTRADE_CLIENT_ID</code> and <code>SNAPTRADE_CONSUMER_KEY</code>, then restart Gap Guard.</p>`}
     </div>`);
 
@@ -682,8 +686,8 @@ $("limitsForm").onsubmit = (e) => { e.preventDefault(); act(async () => {
 let resizeTimer;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => state && render(), 120); });
 
-// What the wallet script, /wallet.js, builds on. It fills #walletSlot and #walletPanel.
-window.gapguard = { api, say, ask };
+// What /wallet.js and /account.js build on. The first fills #walletSlot and #walletPanel.
+window.gapguard = { api, say, ask, esc };
 
 document.body.classList.add("boot");
 setTimeout(() => document.body.classList.remove("boot"), 2200);

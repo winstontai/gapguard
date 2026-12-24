@@ -62,6 +62,14 @@ export class Health {
     return { ok: !Object.values(parts).includes("broken"), parts };
   }
 
+  /** Whether one of the loops has stopped, which only a restart fixes. */
+  stalled(): boolean {
+    return LOOPS.some((part) => {
+      const okAt = this.parts.get(part)?.okAt;
+      return okAt !== undefined && okAt !== null && this.now() - okAt >= LOOP_STALL_MS;
+    });
+  }
+
   /** Tells the owner once when a part breaks and once when it works again. `notify` answers false if it wasn't delivered. */
   async tellOwner(notify: (text: string) => Promise<boolean>): Promise<void> {
     for (const [part, state] of this.parts) {

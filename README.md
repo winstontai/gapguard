@@ -28,7 +28,7 @@ npm install && cp .env.example .env
 npm run dev                # dashboard on http://127.0.0.1:8788
 ```
 
-That's the whole setup. No account, no key, no money: dry-run mode uses live xStock and stock prices
+Needs Node 22.12 or newer. That's the whole setup. No account, no key, no money: dry-run mode uses live xStock and stock prices
 and simulates hedges. From there:
 
 ```bash
@@ -36,6 +36,12 @@ npm run backtest           # score the core claim against real historical gaps
 npm test                   # unit tests and the whole app against stand-in services, no network needed
 npm run fork:e2e           # the real hedge path on a local mainnet fork, with fake funds
 ```
+
+## For more than one person
+
+On your own computer Gap Guard has one user and no sign-in, and only that computer can open it. Set `HOSTED=true` and
+it becomes a site with accounts: each person has their own stocks, limits, broker connections, hedges and alerts, and
+hedges are always simulated. [docs/hosting.md](docs/hosting.md) has the Docker setup, backups and admin commands.
 
 Running it for real, health checks, logs, backups and what to do when something breaks:
 [docs/operations.md](docs/operations.md).
@@ -124,6 +130,7 @@ Everything is on one page, and it refreshes every 20 seconds.
   Practice and real results are never added together.
 - **The side panel** has the wallet and broker connections, what Gap Guard may do on its own, and your limits.
   "Manage stocks and accounts" opens the details.
+- **Alerts** keeps the messages Gap Guard sent you, whether or not you use Telegram.
 - **Stop hedging** is always in the header. The strip at the very top says whether hedges are practice or real money.
 
 To see every state with sample data, run `npm run preview:ui` and open
@@ -228,10 +235,10 @@ SnapTrade also offers Moomoo, for US and Canadian accounts only. Use one route, 
 - **If a read fails**, the last known holdings stay in place and the dashboard says so.
 - **Disconnecting** Moomoo is a button on the dashboard. Other brokers are disconnected in the SnapTrade
   dashboard, and their holdings disappear here at the next sync.
-- **Where the moomoo sign-in is kept:** `data/moomoo-auth.json`, readable only by your user account and
-  gitignored. It isn't encrypted.
-- **One person only.** A SnapTrade Personal key reaches its owner's accounts, and this app keeps one moomoo sign-in. Offering this to other people needs a
-  SnapTrade Commercial key, user logins and hosting.
+- **Where the moomoo sign-in is kept:** encrypted in the database. The key is in `data/secret.key`, readable only by
+  your user account and gitignored, so a copy of the database alone gives nothing away.
+- **With accounts on,** everyone can connect their own moomoo. A SnapTrade Personal key reaches its owner's accounts, so
+  only the owner can use it. A Commercial key (`SNAPTRADE_PLAN=commercial`) gives each person separate connections.
 
 ## Automatic protection
 
@@ -366,9 +373,10 @@ against any non-local RPC, since it signs and sends real transactions.
 - **Breakdowns are reported.** If prices, the broker, Telegram or the checks themselves stop working for 10 minutes,
   you're told, and told again when they're back. `/healthz` gives the same to a monitoring tool.
 - **Interrupted hedges are recovered** and **shorts near liquidation raise an alert** (see "How a hedge
-  works"). Without Telegram, alerts appear only in the log and on the dashboard.
+  works"). Without Telegram, alerts appear only on the dashboard.
 - **LTV ceiling:** a short can't open above 60% LTV, regardless of config.
-- **The dashboard is loopback-only**, since its buttons can sign transactions.
+- **The dashboard is loopback-only**, since its buttons can sign transactions. With `HOSTED=true` it is public, and
+  live mode and wallet keys are refused.
 - Never commit `.env` or any wallet keypair JSON. Both are already gitignored.
 
 ## Security
@@ -387,8 +395,18 @@ ever reading the response. `src/web/guard.ts` closes that:
 | `Origin`, when sent, must be this dashboard | Cross-origin calls |
 | Mutating requests need `X-Gap-Guard: 1` | CSRF — a custom header forces a preflight this server never approves |
 
-All four are unit-tested in `test/guard.test.ts`. Everything the page renders through `innerHTML` is
+With accounts on, the first check is replaced by a sign-in, and `Host` and `Origin` must be `PUBLIC_URL`.
+All of it is unit-tested in `test/guard.test.ts` and `test/accounts.test.ts`. Everything the page renders through `innerHTML` is
 escaped, since error text comes from upstream APIs rather than from this app.
+
+**Accounts** (only with `HOSTED=true`).
+- Everything personal carries its owner's id, and every query asks the current user's. Code that runs without a user
+  fails instead of falling back to somebody. `test/isolation.test.ts` signs in as two people and tries to reach one's
+  data from the other through every route.
+- Passwords are hashed with scrypt. Sign-in attempts are limited, and two-factor sign-in is available.
+- Sessions are random tokens in an `HttpOnly`, `Secure` cookie, stored hashed. They end after 7 days unused or 30 in all.
+- Raising a limit, turning on automatic hedging or changing the account needs a password typed in the last 15 minutes.
+- Broker sign-ins and two-factor keys are encrypted (AES-256-GCM), each tied to its user and purpose.
 
 **Wallet and secrets.** Use a dedicated burner keypair kept outside the repo and outside any synced
 folder. `.env` and `wallet*.json` are gitignored, and the logger redacts key-shaped values so a
@@ -448,6 +466,8 @@ npm run fork:safety # kill a hedge midway, recover it, and trigger a liquidation
 
 Unit tests cover:
 - the dashboard request guard (CSRF, DNS rebinding, cross-origin, loopback)
+- accounts: that nobody can reach anyone else's data, sign-in, sessions, two-factor, encrypted secrets
+- the database: upgrades from older versions, backups, restoring, and one process at a time
 - the market clock (session boundaries, holidays, half days)
 - automatic protection: permissions, limits, double approval, price recovery, closing after the reopening
 - hedge P&L accounting
@@ -498,6 +518,17 @@ Unit tests cover:
 - `src/wallet/`: keypair, RPC connection, balances, and send/confirm/simulate helpers.
 - `src/xstocks/`: xStock ticker → mint registry and xStock ↔ real ticker mapping.
 - `src/portfolio/db.ts`: holdings, hedge ledger, and price snapshots (SQLite).
+- `src/portfolio/migrations/`, `src/portfolio/migrate.ts`: the database structure, one numbered file per change.
+- `src/alerts.ts`: messages to a user, on the dashboard and Telegram.
+
+**Accounts and hosting**
+- `src/users/context.ts`: whose data the running code may touch.
+- `src/users/users.ts`, `src/users/password.ts`, `src/users/totp.ts`: accounts, sessions, passwords and two-factor sign-in.
+- `src/users/secrets.ts`, `src/users/crypto.ts`: encrypted storage.
+- `src/web/auth.ts`, `src/web/login.html`, `src/web/account.js`: the sign-in and account routes and pages.
+- `src/admin.ts`: the admin commands. `src/backup.ts`, `src/health.ts`, `src/instanceLock.ts`: running it safely.
+- `Dockerfile`, `deploy/`: the image, and a setup for your own server.
+
 - `scripts/backtest.ts`: scores the tape against real gaps.
 - `scripts/fork-e2e.ts`: the mainnet-fork end-to-end check.
 - `scripts/fork-safety.ts`: the mainnet-fork crash recovery and liquidation alert check.

@@ -1,0 +1,10 @@
+# Only what the image needs gets in, so no .env, key or database ever can.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!scripts/copy-assets.mjs
+!src
+!data/xstocks.json
+!data/underlying-map.json
+!deploy/run.sh

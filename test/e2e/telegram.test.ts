@@ -18,6 +18,11 @@ describe("Telegram", () => {
     await app.settle();
     expect(await shorts()).toEqual([]);
 
+    // Typed while the app was off, about a price that has passed.
+    world.say(`/approve ${id}`, undefined, 5 * MINUTE);
+    await app.settle();
+    expect(await shorts()).toEqual([]);
+
     world.say(`/approve ${id}`);
     await heard(/\[dry-run\] Shorted \$960\.00 of QQQX/);
     for (const command of ["/status", "/holdings", "/limits", "/protect"]) world.say(command);

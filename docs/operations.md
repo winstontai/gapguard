@@ -39,9 +39,12 @@ in the database and survive a restart.
 
 `failing` means it failed on the last try and may fix itself. A part appears once it has been used.
 
-The owner gets a Telegram message when a part breaks and another when it works again. Without Telegram the message is
-only in the log. **Gap Guard can't report its own death**, so have something outside it call `/healthz` every few
-minutes. It answers only on the same computer.
+The owner gets a message when a part breaks and another when it works again, under Alerts on the dashboard and on
+Telegram if it is set up. **Gap Guard can't report its own death**, so have something outside it call `/healthz` every few
+minutes. It answers only on the same computer, unless it is [hosted](hosting.md).
+
+`GET /livez` is for a host that restarts the app by itself. It answers 503 only when the database or a check has stopped,
+not when an outside service is down, because a restart wouldn't fix that.
 
 ## Logs
 
@@ -73,26 +76,29 @@ a Solana explorer.
 
 ## Data and backups
 
-Everything is in the SQLite file at `DATABASE_PATH`. The moomoo sign-in is next to it in `moomoo-auth.json`. Treat both
-as private. To copy the database while the app runs:
+Everything is in the SQLite file at `DATABASE_PATH`. The broker sign-in inside it is encrypted, with the key in
+`secret.key` beside it. Treat both as private, and keep them apart when you copy them somewhere.
+
+Gap Guard copies the database once a day to `data/backups` and keeps the last 14. To make a copy now, or go back to one:
 
 ```bash
-sqlite3 data/gapguard.sqlite ".backup 'backup.sqlite'"
+npm run admin -- backup
+npm run admin -- restore data/backups/<file>    # stop Gap Guard first
 ```
 
-Don't copy the file directly while the app runs: recent changes are in the `-wal` file beside it. To restore, stop the
-app, put the backup in place, delete the old `-wal` and `-shm` files, and start it.
+Restoring keeps the replaced database beside it. Don't copy the live file by hand: recent changes are in the `-wal`
+file next to it.
 
 ## Updating
 
 ```bash
-sqlite3 data/gapguard.sqlite ".backup 'before-update.sqlite'"
 git pull
 npm ci && npm run build
 # restart the app, then check /healthz
 ```
 
-To go back, check out the previous commit, build, and restore the backup.
+A new version upgrades the database by itself and first saves the old one as `gapguard.sqlite.before-upgrade-<time>`.
+To go back, check out the previous commit, build, and restore that copy.
 
 ## Turning on Telegram
 
