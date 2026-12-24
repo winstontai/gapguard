@@ -30,6 +30,20 @@ export function openLimitUsd(settings: Settings): number {
   return settings.maxOpenUsd ?? settings.maxDailyUsd;
 }
 
+/** Whether a change lets Gap Guard hedge more, sooner or with less asking. Someone who got in must not be able to do that easily. */
+export function loosens(before: Settings, changes: Partial<Settings>): boolean {
+  const after = { ...before, ...changes };
+  return (
+    after.maxUsdPerHedge > before.maxUsdPerHedge ||
+    after.maxDailyUsd > before.maxDailyUsd ||
+    openLimitUsd(after) > openLimitUsd(before) ||
+    after.hedgePct > before.hedgePct ||
+    after.minSecondsBetweenHedges < before.minSecondsBetweenHedges ||
+    (after.protectionMode === "auto" && (before.protectionMode !== "auto" || after.gapAlertThresholdPct < before.gapAlertThresholdPct)) ||
+    (before.paused && !after.paused)
+  );
+}
+
 export function defaultSettings(): Settings {
   return settingsSchema.parse({
     maxUsdPerHedge: config.MAX_USD_PER_HEDGE,

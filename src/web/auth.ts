@@ -174,7 +174,7 @@ export async function handleAccount(route: string, body: Body, session: Session,
 
     case "POST /api/auth/confirm":
       if (!perUser.allow(`confirm:${userId}`)) throw tooMany();
-      if (!(await passwordMatches(userId, body.password))) throw new RequestError("That password is wrong.", 403);
+      if (!(await passwordsAtOnce.run(`user:${userId}`, () => passwordMatches(userId, body.password)))) throw new RequestError("That password is wrong.", 403);
       if (!checkTwoFactor(userId, text(body.code))) throw new RequestError("That code is wrong or was already used. Try the next one.", 403);
       perUser.reset(`confirm:${userId}`);
       confirmSession(token);
@@ -182,7 +182,8 @@ export async function handleAccount(route: string, body: Body, session: Session,
 
     case "POST /api/account/password":
       requireConfirmed(session);
-      await setPassword(userId, body.password, token);
+      if (!perUser.allow(`password:${userId}`)) throw tooMany();
+      await passwordsAtOnce.run(`user:${userId}`, () => setPassword(userId, body.password, token));
       logger.warn({ userId }, "password changed");
       return { changed: true };
 

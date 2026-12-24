@@ -1,7 +1,7 @@
 import type { CommandContext, Context } from "grammy";
 import { getBot } from "./bot.js";
 import { appUrl, config, isLiveMode } from "../config.js";
-import { openLimitUsd, type Settings, type SettingsStore } from "../settings.js";
+import { loosens, openLimitUsd, type Settings, type SettingsStore } from "../settings.js";
 import type { Protection } from "../protection/engine.js";
 import {
   addHolding,
@@ -208,11 +208,23 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
     }
   }
 
+  /**
+   * A chat has no password to ask for, so where others can sign up or money is real it may only stop and
+   * tighten. True if it answered with a refusal.
+   */
+  async function refused(ctx: Context, changes: Partial<Settings>): Promise<boolean> {
+    if (!(config.HOSTED || isLiveMode) || !loosens(settingsStore.get(), changes)) return false;
+    await ctx.reply(`Not changed. That gives me more room to act, so do it on the dashboard, ${config.HOSTED ? "where it asks for your password" : "on the computer it runs on"}: ${appUrl}`);
+    return true;
+  }
+
   bot.command("protect", async (ctx) => {
     const modes = { ask: "approve", auto: "auto", off: "off" } as const;
     const word = ctx.match.trim().toLowerCase();
-    if (word === "ask" || word === "auto" || word === "off") protection().setMode(modes[word]);
-    else if (word) return ctx.reply("Usage: /protect ask | auto | off");
+    if (word === "ask" || word === "auto" || word === "off") {
+      if (await refused(ctx, { protectionMode: modes[word] })) return;
+      protection().setMode(modes[word]);
+    } else if (word) return ctx.reply("Usage: /protect ask | auto | off");
     const s = settingsStore.get();
     const meaning = {
       approve: "Asking first. When a holding falls while the market is closed, I propose a hedge and wait for your yes.",
@@ -287,6 +299,7 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
   });
 
   bot.command("resume", async (ctx) => {
+    if (await refused(ctx, { paused: false })) return;
     settingsStore.set("paused", false);
     logger.warn("kill switch deactivated via telegram");
     await ctx.reply("Resumed.");
@@ -295,7 +308,8 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
   bot.command("limits", async (ctx) => {
     const [sub, ...rest] = ctx.match.trim().split(/\s+/);
     const n = Number(rest.join(" "));
-    const save = (changes: Partial<Settings>, done: string) => {
+    const save = async (changes: Partial<Settings>, done: string) => {
+      if (await refused(ctx, changes)) return;
       try {
         settingsStore.update(changes);
       } catch (err) {
@@ -316,8 +330,7 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
         return save({ maxOpenUsd: n }, `Cap on all open hedges set to ${usd(n)}.`);
       case "gapThreshold":
         if (!Number.isFinite(n) || n < 0) return ctx.reply("Usage: /limits gapThreshold <PCT>");
-        settingsStore.set("gapAlertThresholdPct", n);
-        return ctx.reply(`Gap alert threshold set to ${n}%.`);
+        return save({ gapAlertThresholdPct: n }, `Gap alert threshold set to ${n}%.`);
       default:
         return ctx.reply(
           `Mode: ${config.RUN_MODE}\nUsage:\n/limits maxPerHedge <USD>\n/limits maxDaily <USD>\n/limits maxOpen <USD>\n/limits gapThreshold <PCT>`
