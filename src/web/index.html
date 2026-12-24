@@ -522,7 +522,7 @@ function renderAccounts(s) {
     (b.accounts.length === 0 ? `<p class="prose">Connect an account to load your holdings. Gap Guard can only read it. It can't trade there and never sees your broker password.</p>`
       : `<ul class="list">${b.accounts.map((a) => `<li class="plain">
           <div><b>${esc(a.label)}</b><div class="small ${a.status === "ok" || a.status === "pending" ? "soft" : "loss"}">${a.message ? esc(a.message) : a.asOf ? `Updated ${esc(when(a.asOf))}` : "Connected"}</div></div>
-          <div></div><div class="right act">${a.status === "reconnect" ? (a.source === "moomoo" ? `<button data-connect="MOOMOO">Reconnect</button>` : `<button data-connect="" data-connection="${esc(a.connectionId)}">Reconnect</button>`) : ""}</div>
+          <div></div><div class="right act">${a.status === "reconnect" ? (a.source === "moomoo" ? `<button data-connect="MOOMOO">Reconnect</button>` : `<button data-connect="" data-connection="${esc(a.connectionId)}">Reconnect</button>`) : a.source === "moomoo" ? `<button class="quiet" data-moomoo-off>Disconnect</button>` : ""}</div>
         </li>`).join("")}</ul>`) +
     `<div class="actions">
       ${b.moomooConnected ? "" : `<button class="main" data-connect="MOOMOO">Connect Moomoo</button>`}
@@ -531,7 +531,7 @@ function renderAccounts(s) {
       ${b.enabled || b.moomooConnected ? `<button class="quiet" data-sync>Update now</button>` : ""}
     </div>
     <div class="small soft" style="margin-top:18px">
-      ${b.moomooConnected ? `<p class="prose"><button class="quiet" data-moomoo-off>Disconnect Moomoo</button></p>` : `<p class="prose"><b>Moomoo:</b> on its sign-in page, allow reading only. Gap Guard refuses a sign-in that could place orders.</p>`}
+      ${b.moomooConnected ? (b.accounts.some((a) => a.source === "moomoo") ? "" : `<p class="prose"><button class="quiet" data-moomoo-off>Disconnect Moomoo</button></p>`) : `<p class="prose"><b>Moomoo:</b> on its sign-in page, allow reading only. Gap Guard refuses a sign-in that could place orders.</p>`}
       ${b.enabled
         ? `<p class="prose"><b>Interactive Brokers:</b> first turn on SnapTrade on its website, under Performance &amp; Reports, Third-Party Reports. Its holdings can be up to a business day old.</p>
            <p class="prose">See ${link("https://support.snaptrade.com/brokerages", "all supported brokers")}, or ${link("https://dashboard.snaptrade.com/home", "disconnect a broker at SnapTrade")}.</p>`
