@@ -33,7 +33,7 @@ and simulates hedges. From there:
 
 ```bash
 npm run backtest           # score the core claim against real historical gaps
-npm test                   # unit tests, no network needed
+npm test                   # unit tests and the whole app against stand-in services, no network needed
 npm run fork:e2e           # the real hedge path on a local mainnet fork, with fake funds
 ```
 
@@ -42,6 +42,9 @@ npm run fork:e2e           # the real hedge path on a local mainnet fork, with f
 On your own computer Gap Guard has one user and no sign-in, and only that computer can open it. Set `HOSTED=true` and
 it becomes a site with accounts: each person has their own stocks, limits, broker connections, hedges and alerts, and
 hedges are always simulated. [docs/hosting.md](docs/hosting.md) has the Docker setup, backups and admin commands.
+
+Running it for real, health checks, logs, backups and what to do when something breaks:
+[docs/operations.md](docs/operations.md).
 
 ## Does the tape actually predict the open?
 
@@ -367,6 +370,8 @@ against any non-local RPC, since it signs and sends real transactions.
 - **Spending caps are enforced in code.** Editing `.env` only changes the cap values; the
   enforcement lives in `src/hedge/riskLimits.ts`. Unwinds skip the caps because closing a short only
   reduces risk.
+- **Breakdowns are reported.** If prices, the broker, Telegram or the checks themselves stop working for 10 minutes,
+  you're told, and told again when they're back. `/healthz` gives the same to a monitoring tool.
 - **Interrupted hedges are recovered** and **shorts near liquidation raise an alert** (see "How a hedge
   works"). Without Telegram, alerts appear only on the dashboard.
 - **LTV ceiling:** a short can't open above 60% LTV, regardless of config.

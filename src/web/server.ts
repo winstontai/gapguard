@@ -4,8 +4,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appUrl, config, isLiveMode } from "../config.js";
 import { listAlerts } from "../alerts.js";
-import { isHealthy } from "../health.js";
 import { logger } from "../logger.js";
+import { health } from "../ops/health.js";
 import { InvalidSettingError, openLimitUsd, type Settings, type SettingsStore } from "../settings.js";
 import { ProtectionError, type Protection } from "../protection/engine.js";
 import { formatCountdown, getMarketState } from "../market/clock.js";
@@ -15,6 +15,7 @@ import { reconcile, type Reconciliation } from "../market/reconcile.js";
 import { hedgePnlAt } from "../market/reconcileMath.js";
 import {
   addHolding,
+  getDb,
   getRollingHedgeUsd,
   listHedgeFillsBetween,
   listHedgedTickers,
@@ -101,6 +102,15 @@ function isRefusal(err: unknown): boolean {
 function header(req: IncomingMessage, name: string): string | undefined {
   const value = req.headers[name];
   return typeof value === "string" ? value : undefined;
+}
+
+function databaseAnswers(): boolean {
+  try {
+    getDb().prepare("SELECT 1 FROM users LIMIT 1").get();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function walletView(): Promise<{ address: string; sol: number; usdc: number } | null> {
@@ -441,9 +451,10 @@ export function startWebServer(settingsStore: SettingsStore, protection: () => P
     const url = new URL(req.url ?? "/", appUrl);
     const route = `${req.method} ${url.pathname}`;
 
-    // Before the other checks: hosts ask from inside their own network, by address. It says nothing but yes or no.
-    if (route === "GET /healthz") {
-      const ok = isHealthy();
+    // For the host, to know when a restart would help. Before the other checks, because hosts ask from inside
+    // their own network, by address. It says nothing but yes or no.
+    if (route === "GET /livez") {
+      const ok = databaseAnswers() && !health.stalled();
       return json(res, ok ? 200 : 503, { ok });
     }
 
@@ -461,6 +472,12 @@ export function startWebServer(settingsStore: SettingsStore, protection: () => P
       return json(res, guard.status, { error: guard.error });
     }
 
+    // For a monitoring tool: also says when an outside service is down, which a restart wouldn't fix.
+    if (route === "GET /healthz") {
+      const view = health.view();
+      return json(res, view.ok ? 200 : 503, view);
+    }
+
     handle(req, res, url).catch((err: unknown) => {
       if (res.headersSent) return void res.destroy();
       if (err instanceof RequestError) return json(res, err.status, { error: err.message, ...err.extra });
@@ -470,6 +487,11 @@ export function startWebServer(settingsStore: SettingsStore, protection: () => P
       // An unexpected error can name internal addresses, which only the person running this should see.
       json(res, status, { error: status === 500 && config.HOSTED ? "Something went wrong. Try again in a minute." : errMessage(err) });
     });
+  });
+
+  server.on("error", (err) => {
+    logger.fatal({ err, port: config.WEB_PORT }, "the dashboard can't start. Is another copy of Gap Guard using this port?");
+    process.exit(1);
   });
 
   server.listen(config.WEB_PORT, config.HOSTED ? undefined : "127.0.0.1", () => {

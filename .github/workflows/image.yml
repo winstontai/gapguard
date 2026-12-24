@@ -1,0 +1,29 @@
+name: Server image
+
+# Builds the image and runs it the way a host does. Publishes nothing.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: bash
+        run: |
+          docker build --progress=plain -t gapguard . 2>&1 | tee build.log ||
+            { echo "::error::$(grep -iE 'error|not found|cannot' build.log | tail -12 | tr '\n' '~')"; exit 1; }
+      - run: bash scripts/check-image.sh gapguard

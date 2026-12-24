@@ -4,8 +4,8 @@ import { brokerageStatus } from "../brokerage/sync.js";
 import { recordHedge, type HedgeOutcome } from "../hedge/executor.js";
 import { simulatedOpenUsd } from "../hedge/openShorts.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
-import { beat } from "../health.js";
 import { logger } from "../logger.js";
+import { health } from "../ops/health.js";
 import { getMarketState, type MarketState } from "../market/clock.js";
 import { getGapReading, type GapReading } from "../market/gap.js";
 import { getRollingHedgeUsd, listHedgedTickers, listHedgeFillsBetween, listHoldings } from "../portfolio/db.js";
@@ -398,8 +398,11 @@ export function startProtection(protection: () => Protection): () => void {
     if (running) return;
     running = true;
     forEachUser("protection check", () => protection().tick())
-      .then(() => beat("protection"))
-      .catch((err) => logger.error({ err }, "protection check failed"))
+      .then(() => health.ok("protection"))
+      .catch((err) => {
+        health.failed("protection", err);
+        logger.error({ err }, "protection check failed");
+      })
       .finally(() => {
         running = false;
       });

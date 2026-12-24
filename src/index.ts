@@ -5,7 +5,7 @@ import { holdInstanceLock } from "./instanceLock.js";
 import { logger } from "./logger.js";
 import { SettingsStore } from "./settings.js";
 import { getDb } from "./portfolio/db.js";
-import { getBot, telegramEnabled } from "./telegram/bot.js";
+import { getBot, listenForCommands, telegramEnabled } from "./telegram/bot.js";
 import { registerCommands } from "./telegram/commands.js";
 import { startGapMonitor } from "./market/monitor.js";
 import { startHedgeSafety } from "./hedge/safety.js";
@@ -14,6 +14,7 @@ import { protectionPerUser, startProtection } from "./protection/engine.js";
 import { OWNER_ID, runAsUser } from "./users/context.js";
 import { assertSecretsReadable } from "./users/secrets.js";
 import { startBrokerageSync } from "./brokerage/sync.js";
+import { startHealthAlerts } from "./ops/health.js";
 import { getMarketState, formatCountdown } from "./market/clock.js";
 
 async function main() {
@@ -30,6 +31,8 @@ async function main() {
   const stopMonitor = startGapMonitor(settingsStore);
   const stopBrokerageSync = startBrokerageSync();
   const stopBackups = startBackups();
+  // The title stays the same while a message is retried, which its reason may not.
+  const stopHealthAlerts = startHealthAlerts((text) => runAsUser(OWNER_ID, () => notifyUser(text, text.split("\n")[0])));
   const protection = protectionPerUser(settingsStore);
   // Recovery signs transactions, so it waits until this process holds the dashboard port. A second copy
   // started by accident fails on the port instead of acting on the first copy's running hedge. The same
@@ -48,6 +51,7 @@ async function main() {
   function shutdown() {
     logger.info("shutting down");
     stopMonitor();
+    stopHealthAlerts();
     stopBrokerageSync();
     stopBackups();
     stopProtection();
@@ -78,10 +82,7 @@ async function main() {
       ].join("\n")
     )
   );
-  // Telegram being down must not take the dashboard and the monitor with it.
-  await getBot()
-    .start()
-    .catch((err) => logger.error({ err }, "telegram stopped - commands won't work until a restart"));
+  await listenForCommands();
 }
 
 main().catch((err) => {

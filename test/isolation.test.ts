@@ -125,7 +125,8 @@ describe("without signing in", () => {
       expect([reply.status, reply.headers.get("location")], path).toEqual([302, "/login"]);
     }
     expect((await visitor.get("/login")).status).toBe(200);
-    expect((await visitor.get("/healthz")).body).toEqual({ ok: true });
+    expect((await visitor.get("/livez")).body).toEqual({ ok: true });
+    expect(Object.keys((await visitor.get("/healthz")).body)).toEqual(["ok", "parts"]);
   });
 
   it("a made-up or altered session is refused", async () => {
@@ -267,7 +268,7 @@ describe("background work", () => {
       market: () => ({ isOpen, nextTransition: new Date(), msUntilNextTransition: HOUR }),
       gap,
       report: async () => { throw new Error("not yet"); },
-      notify: async (text) => void sent.push([currentUserId(), text.split("\n")[0]!]),
+      notify: async (text) => sent.push([currentUserId(), text.split("\n")[0]!]) > 0,
     });
     await tick();
     await tick();

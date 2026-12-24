@@ -49,7 +49,7 @@ Caddy gets the https certificate by itself. Ports 80 and 443 have to be open. In
 1. Create a web service from this repository. It finds the `Dockerfile`.
 2. Choose a paid instance, since free ones have no disk and go to sleep. Add a disk mounted at `/data`.
 3. Add the settings above. Leave `WEB_PORT` out: the host picks the port.
-4. Set the health check path to `/healthz`.
+4. Set the health check path to `/livez`.
 5. Run the commands below in the service's Shell page.
 
 With a disk attached, an update stops the old version before starting the new one, so expect a few seconds offline.
@@ -110,9 +110,12 @@ older version, restore that copy: an older version can't read a newer database.
 
 ## Health
 
-`GET /healthz` answers 200 when the database works and the background checks are running, and 503 when one of them has
-been stuck for 10 minutes, so the host can restart it. It shows nothing else. Logs are JSON lines on standard output,
-without passwords, keys or tokens.
+- `GET /livez` is for the host. It answers 503 when the database doesn't work or a background check has been stuck for
+  10 minutes, so the host can restart the app.
+- `GET /healthz` is for a monitoring tool. It also answers 503 when an outside service, such as the price feed, has been
+  down for 10 minutes. The owner's account gets an alert then too.
+
+[operations.md](operations.md) explains each part, the logs, and what to do when something breaks.
 
 ## Changing the encryption key
 

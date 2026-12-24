@@ -28,7 +28,6 @@ const keys = vi.hoisted(() => {
 import { listAlerts, notifyUser, plainText } from "../src/alerts.js";
 import { createConnectLink, forgetConnections } from "../src/brokerage/sync.js";
 import { signRequest } from "../src/brokerage/snaptrade.js";
-import { beat, isHealthy } from "../src/health.js";
 import { getDb } from "../src/portfolio/db.js";
 import { runAsUser } from "../src/users/context.js";
 import { seal, unseal } from "../src/users/crypto.js";
@@ -257,13 +256,6 @@ describe("the hosted server's edges", () => {
     expect([limit.allow("a"), limit.allow("a"), limit.allow("a"), limit.allow("b")]).toEqual([true, true, false, true]);
     now = 1001;
     expect(limit.allow("a")).toBe(true);
-  });
-
-  it("reports unhealthy when a background loop stalls", () => {
-    const now = Date.now();
-    beat("test", now);
-    expect(isHealthy(now + 60_000)).toBe(true);
-    expect(isHealthy(now + 60 * 60_000)).toBe(false);
   });
 
   it.each([
