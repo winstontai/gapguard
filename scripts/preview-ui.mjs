@@ -50,6 +50,18 @@ function makeState(scene) {
   };
 }
 
+const trade = (ticker, usdAmount, openPrice, price, openedH, closedH, gap, by, status = "closed") => ({
+  ticker, xstockTicker: `${ticker}X`, simulated: true, status, failedSide: null, openedTs: Date.now() - openedH * HOUR, closedTs: closedH === null ? null : Date.now() - closedH * HOUR,
+  usdAmount, openPrice, price, pnlUsd: (usdAmount / openPrice) * (openPrice - price), movePct: ((price - openPrice) / openPrice) * 100, gapPctAtOpen: gap,
+  openedBy: by, closedBy: closedH === null ? null : "auto:reopen", notes: null, openTx: null, closeTx: null,
+});
+function makeTrades(scene) {
+  if (scene === "empty") return [];
+  const past = [trade("NVDA", 100, 186.2, 181.9, 112, 98, -2.6, "approved"), trade("TSLA", 100, 352.4, 361.1, 160, 146, -2.2, "auto"), trade("SPY", 80, 671.5, 664.2, 280, 218, -2.1, "approved")];
+  return scene === "auto" || scene === "real" ? [{ ...trade("TSLA", 100, 341.9, 335.04, 9, null, -2.7, "auto", "open"), simulated: scene !== "real" }, ...past] : past;
+}
+const sum = (trades, simulated) => { const c = trades.filter((t) => t.status === "closed" && t.simulated === simulated); return { closed: c.length, pnlUsd: c.reduce((n, t) => n + t.pnlUsd, 0) }; };
+
 const report = [{
   xstockTicker: "TSLAX", underlyingTicker: "TSLA", closeDate: "2026-12-18", reopenDate: "2026-12-21", priorClose: 360.1, realOpen: 352.9,
   actualGapPct: -2, shares: 12, exposureChangeUsd: -86.4, predictedGapPct: -2.4, hedgeCount: 1, hedgePnlUsd: 2, netChangeUsd: -84.4, simulated: true,
@@ -72,12 +84,14 @@ function apply(s, path, body) {
     h.protection.status = "protected";
     s.limits.hedged24h += usdAmount;
     s.shorts.positions.push({ ticker: h.xstockTicker, qty: usdAmount / h.livePrice, usd: usdAmount, pnlUsd: 0 });
+    (s.trades ??= []).unshift(trade(h.ticker, usdAmount, h.livePrice, h.livePrice, 0, null, h.gapPct, body.ticker ? "manual:web" : "approved", "open"));
     s.hedges.unshift({ ts: Date.now(), xstockTicker: h.xstockTicker, side: "open", usdAmount, priceUsd: h.livePrice, status: "dry-run", txSignature: null, triggeredBy: body.ticker ? "manual:web" : "approved" });
     return { side: "open", ticker: h.xstockTicker, live: s.live, usdAmount, priceUsd: h.livePrice, gapPct: h.gapPct, signatures: [] };
   }
   if (path === "/api/unwind") {
     const p = s.shorts.positions.find((x) => x.ticker === body.ticker);
     s.shorts.positions = s.shorts.positions.filter((x) => x !== p);
+    for (const t of s.trades ?? []) if (t.status === "open" && t.xstockTicker === p.ticker) Object.assign(t, { status: "closed", closedTs: Date.now(), closedBy: "manual:web" });
     return { side: "unwind", ticker: p.ticker, live: s.live, usdAmount: p.usd, priceUsd: p.usd / p.qty, signatures: [] };
   }
   return null;
@@ -90,6 +104,7 @@ createServer(async (req, res) => {
   if (path === "/") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return res.end(readFileSync(page)); }
   if (path === "/api/state") return send(200, s);
   if (path === "/api/report") return send(200, s.holdings.length ? report : []);
+  if (path === "/api/trades") { s.trades ??= makeTrades(sceneOf(req)); return send(200, { trades: s.trades, practice: sum(s.trades, true), real: sum(s.trades, false) }); }
   if (path === "/api/session") {
     const total = s.holdings.reduce((n, h) => n + (h.exposure * h.gapPct) / 100, 0);
     const n = 82;

@@ -39,6 +39,7 @@ import { readLiquidationRisk, trackedXStocks } from "../hedge/safety.js";
 import type { LiquidationRisk } from "../hedge/liquidation.js";
 import { checkRequest } from "./guard.js";
 import { buildSession } from "./session.js";
+import { tradesView } from "./trades.js";
 import { USDC_MINT } from "../hedge/jupiter.js";
 import { resolveTicker } from "../xstocks/resolver.js";
 import { listSupportedUnderlyingTickers, resolveXStockFor } from "../xstocks/underlying.js";
@@ -278,6 +279,7 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
           return;
         }
         if (route === "GET /api/report") return json(res, 200, await buildReport());
+        if (route === "GET /api/trades") return json(res, 200, await tradesView());
         if (route === "GET /api/session") return json(res, 200, await buildSession());
 
         if (req.method === "POST") {
