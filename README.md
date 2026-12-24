@@ -255,6 +255,9 @@ Gap Guard can hedge part of your holdings through the hours your broker is close
 
 - **Which nights.** Before each close it forecasts the size of the coming gap from the stock's recent moves. It acts when
   that is in the top fifth of the past year, or every night if you choose so.
+- **Company results** make a night risky however calm the prices were. NVIDIA's dates come from its investor calendar. Tesla's can't
+  be read by a program, so they are estimated from last year's SEC filing and marked as not confirmed. When a date is
+  missing or a source is down, the stock says so instead of showing a usual night.
 - **When.** It asks up to 5 hours before the close, so you don't have to be awake for it. The hedge opens from 10 minutes
   before the close. After a close it can still open for 2 hours, then never: it doesn't chase a fall.
 - **How much.** `hedgePct` of the holding's value (default 50%), then cut to the per-hedge, daily and open-hedge limits.
@@ -276,8 +279,8 @@ there is something to approve. It doesn't touch your data.
 ### Does it help?
 
 As insurance, yes, at a price. Tested on token prices since July 2025, hedging whole holdings on risky nights removed 22% of
-the average loss in the worst 5% of openings (95% interval 9% to 34%). It isn't proven that it picks nights better than
-chance, and it costs money on most of them. Hedging $1,000 on risky nights costs roughly $58 (TSLA) to $307 (QQQ) a year.
+the average loss in the worst 5% of openings (95% interval 9% to 34%). In a later test, adding company results nights raised that to 27% (14% to 39%).
+It isn't proven that it picks nights better than chance, and it costs money on most of them. Hedging $1,000 on risky nights costs roughly $71 (TSLA) to $307 (QQQ) a year.
 Holding less of a stock lowers the same risk without those costs.
 
 The first version waited for a 2% drop. That made bad openings worse in one half of the data and better in the other, so it

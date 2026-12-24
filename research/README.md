@@ -10,7 +10,9 @@ which rule to use. [METHOD.md](METHOD.md) was written and committed before any r
 - **It is expensive.** Doing that every night costs far more than most people should pay: see the table below. No rule
   here is a way to make money.
 - **Hedging only risky nights** removed 22% (interval 9% to 34%) while hedging one night in five. That is what
-  Gapguard does now.
+  Gapguard does.
+- **Adding company results nights helped,** in a test made after those results were known: 27% (interval 14% to 39%). Gapguard
+  does that too now. See [Results nights](#results-nights-a-later-test).
 - **It isn't proven that the forecast picks nights better than chance.** It beat hedging the same amount spread over every
   night by 4.5 points, but the interval runs from -7 to +14. In 2010 to 2025 the edge was 8.6 points.
 - **Waiting for a 2% drop, Gapguard's first rule, isn't reliable.** It made the worst sessions 21% worse from July
@@ -26,12 +28,12 @@ Expected cost per $1,000 hedged, from the base case below, before anything the h
 
 | | One night | One weekend | A year of risky nights | A year of every night |
 | --- | --- | --- | --- | --- |
-| TSLA | $1.01 | $1.41 | $58 | $276 |
+| TSLA | $1.01 | $1.41 | $71 | $276 |
 | SPY | $1.27 | $1.67 | $72 | $342 |
-| NVDA | $2.87 | $3.27 | $156 | $745 |
+| NVDA | $2.87 | $3.27 | $168 | $745 |
 | QQQ | $5.71 | $6.11 | $307 | $1,460 |
 
-On top of that, these stocks rose overnight on average in both periods, and a hedge gives that up.
+A year of risky nights includes the results nights described below. On top of these costs, these stocks rose overnight on average in both periods, and a hedge gives that up.
 
 ## Before-close rules, on token prices since July 2025
 
@@ -74,6 +76,38 @@ A negative number means the worst sessions got worse. The plan was to choose a t
 qualified. The good second period doesn't change that: a rule whose sign flips between two halves can't be relied on.
 By the time a drop triggers it, part of the loss is already taken, and a bounce then adds a second one.
 
+## Results nights, a later test
+
+**This is not part of the plan.** It was made on 25 December 2026, after everything above was known, on the same token prices. So
+it is weaker evidence, although the older data says the same.
+
+Company results are the biggest overnight risk a single stock has. The usual gap after them was 6.1% for NVDA and 6.2% for TSLA
+from 2015 to June 2025, against 1.1% and 1.3% on other nights. The forecast only sees past prices, so it had called 10 of those
+84 nights risky. SPY and QQQ have no results of their own.
+
+The rule used, with results nights added, compared on the same nights:
+
+| | Removed before | Removed with results nights | Change | 95% interval |
+| --- | --- | --- | --- | --- |
+| Token prices, all four | 22.0% | 27.3% | +5.3 | 0.7 to 10.1 |
+| Token prices, NVDA and TSLA | 28.5% | 39.0% | +10.5 | 1.5 to 19.5 |
+| 2010 to June 2025, all four | 27.2% | 29.7% | +2.5 | 1.4 to 3.7 |
+| Solana pools, June to December 2026 | 34.1% | 39.2% | +5.2 | 0.0 to 12.4 |
+
+This uses only what the app would have known that day. With it, 22.8% of nights are hedged instead of 21.3%. Its timing on token
+prices is 8.3 points better than chance, but the interval still includes zero (-3 to 18), so timing stays unproven. The gain
+rests on 12 results nights.
+
+**Where the dates come from,** both free and without an account:
+
+- **NVDA:** NVIDIA's own investor calendar. It held all 36 results dates since 2018 on the day they were filed with the SEC. The test
+  assumes each was listed 28 days ahead, because old versions of the calendar aren't kept.
+- **TSLA:** no source we trust. Tesla announces its dates on pages that refuse programs, as does Nasdaq's calendar. So the app
+  takes the same weekday a year earlier, from SEC filings, and treats the nights within a day or so of it as risky. That caught all 6 results
+  since July 2025 but only 24 of 42 from 2015 to June 2025, and it marks about 8 nights a year for nothing.
+- Around that date, when results are due but the night isn't known, the app says so instead of calling the night usual. Filings
+  alone gave that warning, or a stronger one, for 82 of 84 results nights from 2015 to June 2025. When a source can't be read, it says that too.
+
 ## Where this departs from the plan
 
 The plan said that without proven timing, the simplest working rule should be offered at its stated cost. That is "always".
@@ -99,8 +133,9 @@ fail on pool prices.
   months.
 - **Collateral isn't in the cost.** A real hedge would lock up about 4 to 6 times its size in USDC.
 - **Borrowing may not be available** when everyone wants it. Kamino's limits weren't modelled.
-- **Earnings aren't known in advance here.** The forecast only sees past prices, so a quiet stock reporting tonight looks
-  calm. Earnings nights look promising, but there were only about 6 per stock, and the app has no source of dates yet.
+- **Tesla's results date is a guess** from last year's, so a change of habit can still make a results night look only "due".
+- **The forecast is a range, not a limit.** On ordinary nights 69% to 81% of gaps were inside it, and up to 3% were over three times as
+  large. After results only 13% were inside it, so the app shows the usual gap after results on those nights instead.
 - **Tax** on hedges and any effect of the user trading during the day are left out.
 
 ## Run it again

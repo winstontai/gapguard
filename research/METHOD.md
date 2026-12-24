@@ -94,3 +94,5 @@ Every forecast uses only sessions that had ended before the close it is made at.
 - After the results: the yes-or-no form of the forecast was judged as well, prices from the Solana pools were added as a
   second source, and a run with the app's price check was added. [README.md](README.md) says why.
 - The dividend a borrower owes was missing from the first run on token prices. Adding it changed no result by more than one point.
+- After all of that: company results nights were added to the rule and tested separately (`results.ts`). Two Tesla delivery reports from
+  2024 that had been counted as results were removed at the same time. They only touch the "earnings nights" row in step 1.

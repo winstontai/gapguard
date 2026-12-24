@@ -59,8 +59,8 @@ export function average(scores: Score[]): Score {
   return { reduction: of("reduction"), skill: of("skill"), givenUpBps: of("givenUpBps"), hedged: of("hedged"), worst: Math.min(...scores.map((s) => s.worst)) };
 }
 
-/** Resamples whole weeks, all tickers together, and returns the middle 95% of each score. */
-export function intervals(byTicker: Row[][], times = 2000): Record<"reduction" | "skill" | "givenUpBps", [number, number]> {
+/** Resamples whole weeks, all tickers together. Rules scored on the same sessions get the same draws, so they can be compared one by one. */
+export function resample(byTicker: Row[][], times = 2000): Score[] {
   const WEEK = 7 * 24 * 3_600_000;
   // Weeks are cut on Sundays (day 0 of the epoch was a Thursday), so no session is split from its neighbours oddly.
   const weekOf = (at: number) => Math.floor((at + 4 * 24 * 3_600_000) / WEEK);
@@ -73,6 +73,12 @@ export function intervals(byTicker: Row[][], times = 2000): Record<"reduction" |
     const sample = grouped.map((g) => picked.flatMap((w) => g.get(w) ?? [])).filter((rows) => rows.length > 0);
     draws.push(average(sample.map(score)));
   }
+  return draws;
+}
+
+/** The middle 95% of each score. */
+export function intervals(byTicker: Row[][], times = 2000): Record<"reduction" | "skill" | "givenUpBps", [number, number]> {
+  const draws = resample(byTicker, times);
   const range = (k: keyof Score): [number, number] => [percentile(draws.map((d) => d[k]), 0.025), percentile(draws.map((d) => d[k]), 0.975)];
   return { reduction: range("reduction"), skill: range("skill"), givenUpBps: range("givenUpBps") };
 }

@@ -10,6 +10,7 @@
  *
  * Only what is missing is fetched, so it can be stopped and run again. No account or key is needed.
  */
+import { resultsFilings } from "../src/market/earnings.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 export const CACHE = new URL("./cache/", import.meta.url).pathname;
@@ -125,15 +126,7 @@ export async function earnings(ticker: string, cik: string): Promise<void> {
   const main = await getJson(`${base}CIK${cik}.json`, "research-script");
   const parts = [main.filings.recent];
   for (const f of main.filings.files) parts.push(await getJson(base + f.name, "research-script"));
-  const times: number[] = [];
-  for (const p of parts) {
-    p.form.forEach((form: string, i: number) => {
-      const at = Date.parse(p.acceptanceDateTime[i]);
-      // Tesla files its delivery counts under the same item in the morning. Its results come after the close.
-      const evening = new Date(at).getUTCHours() >= 19 || new Date(at).getUTCHours() < 4;
-      if (form === "8-K" && p.items[i].includes("2.02") && evening) times.push(at);
-    });
-  }
+  const times = parts.flatMap(resultsFilings);
   save(`earnings-${ticker}.json`, times.sort((a, b) => a - b));
   console.log(`${ticker}: ${times.length} earnings filings`);
 }
