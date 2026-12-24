@@ -485,11 +485,14 @@ documented rather than silently "fixed".
 ## Tests
 
 ```bash
-npm test           # unit tests, no network or wallet needed
+npm test           # unit tests and the whole app against stand-in services, no network or wallet needed
 npm run backtest   # score the tape against real gaps (see above); accepts tickers, e.g. -- QQQ SPY
 npm run fork:e2e   # full hedge cycle against a local mainnet fork
 npm run fork:safety # kill a hedge midway, recover it, and trigger a liquidation alert, on the same fork
 ```
+
+Different npm versions disagree about `package-lock.json`. If `npm install` changed it and you didn't change a package, don't
+commit that: `git checkout package-lock.json`. The tests on GitHub install with npm 10 and 11.
 
 Unit tests cover:
 - the dashboard request guard (CSRF, DNS rebinding, cross-origin, loopback)
