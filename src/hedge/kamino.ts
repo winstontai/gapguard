@@ -176,7 +176,7 @@ export async function getShortContext(owner: string, xstockMint: string, decimal
 /** Kamino legs of a short. Amounts are integer base units; "all" repays or withdraws the full outstanding amount. */
 export type KaminoOp =
   | { kind: "borrow"; xstockMint: string; qtyBase: bigint; depositUsdcBase: bigint }
-  | { kind: "deposit"; usdcBase: bigint }
+  | { kind: "repayAndWithdraw"; xstockMint: string }
   | { kind: "repay"; xstockMint: string; qtyBase: bigint | "all" }
   | { kind: "withdrawCollateral"; usdcBase: bigint | "all" };
 
@@ -211,8 +211,15 @@ export async function buildAction(market: KaminoMarket, owner: TransactionSigner
             borrowReserveAddress: xReserve,
           });
     }
-    case "deposit":
-      return KaminoAction.buildDepositTxns({ ...common, amount: op.usdcBase.toString(), reserveAddress: usdcReserve });
+    case "repayAndWithdraw":
+      return KaminoAction.buildRepayAndWithdrawTxns({
+        ...common,
+        payer: owner,
+        repayAmount: U64_MAX,
+        repayReserveAddress: reserveFor(market, op.xstockMint).address,
+        withdrawAmount: U64_MAX,
+        withdrawReserveAddress: usdcReserve,
+      });
     case "repay":
       return KaminoAction.buildRepayTxns({
         ...common,
