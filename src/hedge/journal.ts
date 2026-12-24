@@ -24,13 +24,16 @@ export async function runStep(
   hedgeId: number,
   step: HedgeStepName,
   data: HedgeStepData,
-  send: (onSigned: OnSigned) => Promise<string>
+  send: (onSigned: OnSigned) => Promise<string>,
+  /** Last check before broadcast. If it throws, the transaction is never sent. */
+  beforeSend?: () => void
 ): Promise<string> {
   const stepId = insertHedgeStep(hedgeId, step, data);
   let sent: { signature: string; lastValidBlockHeight: number } | null = null;
 
   try {
     const signature = await send((sig, lastValidBlockHeight) => {
+      beforeSend?.();
       markHedgeStepSent(stepId, sig, lastValidBlockHeight);
       sent = { signature: sig, lastValidBlockHeight };
     });

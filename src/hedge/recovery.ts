@@ -182,7 +182,9 @@ async function recoverOpen(hedge: PendingHedge, settings: Settings, now: number)
   }
   if (settings.paused) return { hedge, outcome: "waiting", message: PAUSED };
 
-  const { priceUsd } = await sellBorrowed(hedge.id, xstock, qtyBase);
+  const live = await getLivePrice(xstock.mint);
+  if (!live) throw new Error(`no live price for ${xstock.ticker} to check the sale against`);
+  const { priceUsd } = await sellBorrowed(hedge.id, xstock, qtyBase, live.usdPrice);
   return complete(hedge, fill(priceUsd), `sold the borrowed ${qty.toFixed(6)} ${xstock.ticker}, so the short is open`);
 }
 

@@ -67,6 +67,7 @@ vi.mock("../src/market/priceFeed.js", () => ({
 }));
 vi.mock("../src/hedge/jupiter.js", () => ({
   USDC_MINT: USDC,
+  precheckSwap: async () => {},
   getQuote: async (input: string, _: string, amount: bigint) => {
     const out = input === USDC ? (amount * 100n) / BigInt(PRICE) : (amount * BigInt(PRICE)) / 100n;
     return { inputMint: input, inAmount: `${amount}`, outAmount: `${out}`, otherAmountThreshold: `${out}` };
@@ -90,6 +91,7 @@ vi.mock("../src/hedge/kamino.js", () => ({
     borrowable: true,
     availableQty: 1e6,
     borrowFactor: 1.66,
+    oraclePriceUsd: PRICE,
     account: {
       collateralUsd: chain.collateral,
       debtUsdBorrowFactorAdjusted: (Number(chain.debt) / 1e8) * PRICE * 1.66,

@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from "./http.js";
 import { logger } from "../logger.js";
 import type { PricePoint } from "./reconcileMath.js";
 
@@ -20,7 +21,7 @@ async function requestJson(url: string): Promise<Record<string, unknown>> {
     if (wait > 0) await sleep(wait);
     lastRequestAt = Date.now();
 
-    const res = await fetch(url, { headers: HEADERS });
+    const res = await fetchWithTimeout(url, { headers: HEADERS });
     if (res.ok) return (await res.json()) as Record<string, unknown>;
 
     if (res.status === 429 && attempt < MAX_RETRIES) {
