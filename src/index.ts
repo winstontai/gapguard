@@ -1,4 +1,4 @@
-import { appUrl, config } from "./config.js";
+import { appUrl, config, isLiveMode, signInRequired } from "./config.js";
 import { notifyUser } from "./alerts.js";
 import { startBackups } from "./backup.js";
 import { holdInstanceLock } from "./instanceLock.js";
@@ -13,6 +13,7 @@ import { startWebServer } from "./web/server.js";
 import { protectionPerUser, startProtection } from "./protection/engine.js";
 import { OWNER_ID, runAsUser } from "./users/context.js";
 import { assertSecretsReadable } from "./users/secrets.js";
+import { hasPassword } from "./users/users.js";
 import { startBrokerageSync } from "./brokerage/sync.js";
 import { startHealthAlerts } from "./ops/health.js";
 import { getMarketState, formatCountdown } from "./market/clock.js";
@@ -20,12 +21,21 @@ import { getMarketState, formatCountdown } from "./market/clock.js";
 async function main() {
   logger.info({ mode: config.RUN_MODE, telegram: telegramEnabled }, "starting gapguard");
 
+  // Checked here and not with the other settings, so the scripts that test live hedges on a local copy of
+  // Solana, which never open a dashboard, need no exception that could be misused.
+  if (isLiveMode && !signInRequired) {
+    throw new Error("mainnet-live moves real money, so the dashboard has to ask for a password. Set REQUIRE_SIGN_IN=true: see docs/operations.md.");
+  }
+
   // Everything this app writes is private to the account running it.
   process.umask(0o077);
   holdInstanceLock();
   // Creates or upgrades the tables.
   getDb();
-  if (config.HOSTED) assertSecretsReadable();
+  if (signInRequired) {
+    assertSecretsReadable();
+    if (!hasPassword(OWNER_ID)) logger.warn("nobody can sign in yet - run `npm run admin -- owner <your email>` to set the owner's password");
+  }
 
   const settingsStore = new SettingsStore();
   const stopMonitor = startGapMonitor(settingsStore);

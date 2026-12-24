@@ -100,6 +100,22 @@ npm ci && npm run build
 A new version upgrades the database by itself and first saves the old one as `gapguard.sqlite.before-upgrade-<time>`.
 To go back, check out the previous commit, build, and restore that copy.
 
+## Asking for a password
+
+A one-person copy opens without one. To ask for one, which `mainnet-live` needs before it will start:
+
+1. Set `REQUIRE_SIGN_IN=true` in `.env`, and restart. The dashboard now shows a sign-in page.
+2. Run `npm run admin -- owner <your email>` (from a build: `node dist/admin.js owner <your email>`). The email is only
+   the name you sign in with. Nothing is sent to it.
+3. Open the link it prints, within a day, and choose a password of at least 12 characters.
+4. Sign in, and turn on two-factor sign-in under **Account**.
+
+Forgot it? Run step 2 again. Lost the phone too? `npm run admin -- reset-2fa <your email>`. Whoever can run commands as
+you on this computer can do the same, so the password protects the dashboard, not the computer.
+
+The dashboard still answers only this computer. In `mainnet-live`, Telegram can pause, lower limits and close hedges, but
+not open them, resume or raise limits.
+
 ## Turning on Telegram
 
 1. Message [@BotFather](https://t.me/BotFather), send `/newbot`, and copy the token.

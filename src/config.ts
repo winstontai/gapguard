@@ -28,6 +28,8 @@ const envSchema = z
     // false: one person on their own computer, no sign-in, reachable from that computer only.
     // true: many people, each with an account, behind an https address. See docs/hosting.md.
     HOSTED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+    // Asks for a password on a one-person copy too. mainnet-live won't start without it. HOSTED always asks.
+    REQUIRE_SIGN_IN: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
     /** The address people open, e.g. https://gapguard.example.com. */
     PUBLIC_URL: secureUrl.optional(),
     /** How many proxies of yours stand in front of the app. Each adds one address to X-Forwarded-For. */
@@ -122,6 +124,9 @@ export const config = loadConfig();
 export const isLiveMode = config.RUN_MODE === "mainnet-live";
 export const isDryRunMode = config.RUN_MODE === "mainnet-dry-run";
 export const isDevnetMode = config.RUN_MODE === "devnet";
+
+/** Whether the dashboard needs a sign-in. A one-person copy has a single account then: the owner's. */
+export const signInRequired = config.HOSTED || config.REQUIRE_SIGN_IN;
 
 /** Where people open the dashboard, without a trailing slash. */
 export const appUrl = config.HOSTED && config.PUBLIC_URL ? new URL(config.PUBLIC_URL).origin : `http://127.0.0.1:${config.WEB_PORT}`;
