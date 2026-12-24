@@ -116,7 +116,7 @@ CREATE INDEX idx_hedge_ledger_user_ticker_ts ON hedge_ledger (user_id, xstock_ti
 CREATE TABLE new_hedge_steps (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   hedge_id INTEGER NOT NULL REFERENCES hedge_ledger (id) ON DELETE CASCADE,
-  step TEXT NOT NULL CHECK (step IN ('deposit', 'borrow', 'sell', 'buyback', 'repay', 'withdraw')),
+  step TEXT NOT NULL CHECK (step IN ('borrow', 'sell', 'buyback', 'repay', 'withdraw')),
   status TEXT NOT NULL CHECK (status IN ('started', 'sent', 'confirmed', 'failed')),
   signature TEXT,
   last_valid_block_height INTEGER,
