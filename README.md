@@ -111,14 +111,17 @@ reject a frozen fork.
 npm run dev          # then open http://127.0.0.1:8788
 ```
 
-The top band follows the market: night while it is closed, daylight while it is open. It refreshes
-every 20 seconds.
-- **Overview** has what your stocks have done since the close, any hedge waiting for your answer, each
-  holding, open hedges, and what Gap Guard may do on its own with the limits it stays inside.
-- **Accounts** has connected brokers, holdings Gap Guard can't watch, and stocks added by hand.
-- **History** compares the last close with the next open, and lists every hedge with Solscan links for
-  real transactions.
-- **Stop hedging** is on every page. The strip at the very top says whether hedges are practice or real money.
+Everything is on one page, and it refreshes every 20 seconds.
+- **The ring** shows what your stocks have done since the close. Each segment is a holding, and the marks around
+  it count down to the open.
+- **Your stocks** lists each holding with its move and whether it is hedged.
+- **What Gap Guard is doing** shows the current step, any hedge waiting for your answer, open hedges and the
+  latest actions with the reason for each.
+- **Hedge history** has every hedge with its profit or loss before fees, next to how far the stock itself moved.
+  Practice and real results are never added together.
+- **The side panel** has the wallet and broker connections, what Gap Guard may do on its own, and your limits.
+  "Manage stocks and accounts" opens the details.
+- **Stop hedging** is always in the header. The strip at the very top says whether hedges are practice or real money.
 
 To see every state with sample data, run `npm run preview:ui` and open
 http://127.0.0.1:8790/?scene=ask (also `auto`, `open`, `empty`, `paused`, `failed` and `real`).

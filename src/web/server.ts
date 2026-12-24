@@ -7,7 +7,7 @@ import { logger } from "../logger.js";
 import { InvalidSettingError, openLimitUsd, type Settings, type SettingsStore } from "../settings.js";
 import { ProtectionError, type Protection } from "../protection/engine.js";
 import { formatCountdown, getMarketState } from "../market/clock.js";
-import { getGapReading } from "../market/gap.js";
+import { getGapReading, getTrackedPrice } from "../market/gap.js";
 import { getLivePrice } from "../market/priceFeed.js";
 import { reconcile, type Reconciliation } from "../market/reconcile.js";
 import { hedgePnlAt } from "../market/reconcileMath.js";
@@ -145,11 +145,11 @@ async function shortsView(): Promise<{
     const positions: ShortPositionView[] = [];
     for (const ticker of listHedgedTickers()) {
       const xstock = resolveTicker(ticker);
-      const price = xstock ? (await getLivePrice(xstock.mint))?.usdPrice : undefined;
-      if (!price) continue;
-      const { netShares, pnlUsd } = hedgePnlAt(listHedgeFillsBetween(ticker, 0, Date.now() + 1), price);
+      // An open hedge is always listed, even while its price can't be read.
+      const price = xstock ? (await getTrackedPrice(xstock.mint).catch(() => undefined))?.usdPrice : undefined;
+      const { netShares, pnlUsd } = hedgePnlAt(listHedgeFillsBetween(ticker, 0, Date.now() + 1), price ?? 0);
       if (netShares < -1e-9) {
-        positions.push({ ticker, qty: -netShares, usd: -netShares * price, pnlUsd });
+        positions.push(price ? { ticker, qty: -netShares, usd: -netShares * price, pnlUsd } : { ticker, qty: -netShares, usd: null });
       }
     }
     return { kind: "simulated", positions };

@@ -303,6 +303,8 @@ function renderGuard(s, stocks) {
   if (s.limits.paused) now = "Stopped. It won't open or close anything.";
   else if (proposals.length) {
     now = `Waiting for your answer on ${names(proposals.map((p) => p.ticker))}`; stage = 1;
+  } else if (s.shorts.error) {
+    now = "Can't read your open hedges right now"; why = "It tries again every 20 seconds.";
   } else if (holding.length) {
     const byHand = ledger?.trades.some((t) => t.status === "open" && t.openedBy?.startsWith("manual"));
     now = `Holding ${holding.length === 1 ? "a hedge" : "hedges"} on ${names(holding.map((p) => stockName(p.ticker)))}`; stage = 2;
@@ -312,6 +314,7 @@ function renderGuard(s, stocks) {
   } else {
     now = `Watching ${stocks.length} ${stocks.length === 1 ? "stock" : "stocks"}`; stage = 0;
     why = mode === "off" ? "You chose Only watch, so it won't suggest a hedge."
+      : lowest && lowest.gapPct <= -trigger ? `${lowest.ticker} is down ${Math.abs(lowest.gapPct).toFixed(1)}%, past your ${trigger}% trigger. It checks twice before acting, and acts once per stock until the market has reopened.`
       : lowest ? `${lowest.ticker} is closest to a hedge: down ${Math.abs(lowest.gapPct).toFixed(1)}%. It steps in at ${trigger}%.`
       : canHedge.length ? `None of the stocks it can hedge are down. It steps in at ${trigger}%.` : "None of these stocks can be hedged, so it only shows you how they move.";
   }
@@ -531,6 +534,8 @@ async function loadReport() {
 const drawer = $("drawer");
 function openDrawer(part) {
   if (!drawer.open) drawer.showModal();
+  // Keeps a message that is already showing above the drawer.
+  if ($("toast").matches(":popover-open")) { $("toast").hidePopover(); $("toast").showPopover(); }
   if (part === "manual") $("addTicker").focus();
 }
 $("drawerClose").onclick = () => drawer.close();

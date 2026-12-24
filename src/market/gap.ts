@@ -15,7 +15,8 @@ export interface GapReading {
   marketOpen: boolean;
 }
 
-const getTrackedPrice = createTrackedPriceFeed(() =>
+/** For display and alerts only: a price up to a few seconds old. Hedges price themselves. */
+export const getTrackedPrice = createTrackedPriceFeed(() =>
   listMappedXStockTickers().flatMap((ticker) => resolveTicker(ticker)?.mint ?? [])
 );
 

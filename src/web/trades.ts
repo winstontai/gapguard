@@ -1,4 +1,4 @@
-import { getLivePrice } from "../market/priceFeed.js";
+import { getTrackedPrice } from "../market/gap.js";
 import { listLedger, type LedgerRow } from "../portfolio/db.js";
 import { logger } from "../logger.js";
 import { resolveTicker } from "../xstocks/resolver.js";
@@ -124,7 +124,7 @@ export async function tradesView(limit = 50): Promise<{ trades: Trade[]; practic
     [...new Set(rows.map((r) => r.xstockTicker))].map(async (ticker) => {
       try {
         const mint = resolveTicker(ticker)?.mint;
-        const price = mint ? (await getLivePrice(mint))?.usdPrice : undefined;
+        const price = mint ? (await getTrackedPrice(mint))?.usdPrice : undefined;
         if (price) prices.set(ticker, price);
       } catch (err) {
         logger.warn({ err, ticker }, "no price for the trade history");
