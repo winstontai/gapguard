@@ -1,9 +1,10 @@
-import { fork, type ChildProcess } from "node:child_process";
+import { execFile, fork, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { OWNER_CHAT, StandIn } from "./standIn.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -39,35 +40,50 @@ export class App {
     private readonly env: Record<string, string> = {}
   ) {}
 
+  private readonly imports = ["--import", import.meta.resolve("tsx"), "--import", new URL("./preload.mjs", import.meta.url).href];
+
+  private environment(now: number): Record<string, string | undefined> {
+    return {
+      PATH: process.env.PATH,
+      HOME: this.dir,
+      NODE_ENV: "production",
+      GG_NOW: String(now),
+      GG_STAND_IN: this.world.url,
+      RUN_MODE: "mainnet-dry-run",
+      SOLANA_RPC_URL: this.world.url,
+      SOLANA_WS_URL: this.world.url.replace("http", "ws"),
+      DATABASE_PATH: join(this.dir, "app.sqlite"),
+      WEB_PORT: String(this.port),
+      JUPITER_PRICE_BASE_URL: `${this.world.url}/price/v3`,
+      JUPITER_SWAP_BASE_URL: `${this.world.url}/swap/v1`,
+      SNAPTRADE_BASE_URL: this.world.url,
+      MOOMOO_BASE_URL: this.world.url,
+      MAX_USD_PER_HEDGE: "1000",
+      MAX_DAILY_USD: "2000",
+      MIN_SECONDS_BETWEEN_HEDGES: "0",
+      GAP_POLL_INTERVAL_SECONDS: "0.2",
+      ...this.env,
+    };
+  }
+
+  /** The admin command, on this app's database. */
+  async admin(...args: string[]): Promise<string> {
+    const { stdout } = await promisify(execFile)(process.execPath, [...this.imports, join(root, "src/admin.ts"), ...args], {
+      cwd: this.dir,
+      env: { ...this.environment(Date.now() + this.world.clockOffsetMs), LOG_LEVEL: "silent" },
+    });
+    return stdout;
+  }
+
   async start(now: number): Promise<void> {
     this.port ||= await freePort();
     this.exitCode = null;
     this.world.clockOffsetMs = now - Date.now();
     const child = fork(join(root, "src/index.ts"), {
       cwd: this.dir,
-      execArgv: ["--import", import.meta.resolve("tsx"), "--import", new URL("./preload.mjs", import.meta.url).href],
+      execArgv: this.imports,
       stdio: ["ignore", "pipe", "pipe", "ipc"],
-      env: {
-        PATH: process.env.PATH,
-        HOME: this.dir,
-        NODE_ENV: "production",
-        GG_NOW: String(now),
-        GG_STAND_IN: this.world.url,
-        RUN_MODE: "mainnet-dry-run",
-        SOLANA_RPC_URL: this.world.url,
-        SOLANA_WS_URL: this.world.url.replace("http", "ws"),
-        DATABASE_PATH: join(this.dir, "app.sqlite"),
-        WEB_PORT: String(this.port),
-        JUPITER_PRICE_BASE_URL: `${this.world.url}/price/v3`,
-        JUPITER_SWAP_BASE_URL: `${this.world.url}/swap/v1`,
-        SNAPTRADE_BASE_URL: this.world.url,
-        MOOMOO_BASE_URL: this.world.url,
-        MAX_USD_PER_HEDGE: "1000",
-        MAX_DAILY_USD: "2000",
-        MIN_SECONDS_BETWEEN_HEDGES: "0",
-        GAP_POLL_INTERVAL_SECONDS: "0.2",
-        ...this.env,
-      },
+      env: this.environment(now),
     });
     this.child = child;
     const keep = (chunk: Buffer) => (this.logs += chunk.toString());
@@ -76,7 +92,7 @@ export class App {
     child.once("exit", (code) => (this.exitCode = code ?? -1));
     await this.until("the dashboard to answer", async () => {
       if (this.exitCode !== null) throw new Error(`the app stopped with code ${this.exitCode}:\n${this.logs.slice(-3000)}`);
-      return this.get("/api/state").then(() => true, () => false);
+      return this.raw("/api/state").then((res) => res.ok || res.status === 401, () => false);
     });
   }
 

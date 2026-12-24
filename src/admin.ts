@@ -3,7 +3,7 @@
  *
  *   npm run admin -- help          (in the container: node dist/admin.js help)
  */
-import { appUrl, config } from "./config.js";
+import { appUrl, config, signInRequired } from "./config.js";
 import { backUp, restore } from "./backup.js";
 import { getDb } from "./portfolio/db.js";
 import { OWNER_ID } from "./users/context.js";
@@ -49,9 +49,10 @@ async function run(command: string | undefined, argument: string | undefined): P
     const replaced = restore(argument);
     return `Restored ${argument}.${replaced ? ` The database it replaced is at ${replaced}.` : ""} Start Gap Guard again.`;
   }
-  if (["owner", "invite", "reset-link"].includes(command ?? "") && !config.HOSTED) {
-    throw new Error("Accounts are off on this copy: it has one user, who doesn't sign in. Set HOSTED=true to use them.");
+  if (["owner", "reset-link"].includes(command ?? "") && !signInRequired) {
+    throw new Error("This copy has one user, who doesn't sign in. Set REQUIRE_SIGN_IN=true to ask for a password, or HOSTED=true for several people.");
   }
+  if (command === "invite" && !config.HOSTED) throw new Error("This copy is for one person. Set HOSTED=true for several people.");
   getDb();
 
   switch (command) {

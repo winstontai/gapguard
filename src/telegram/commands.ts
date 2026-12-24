@@ -214,7 +214,14 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
    */
   async function refused(ctx: Context, changes: Partial<Settings>): Promise<boolean> {
     if (!(config.HOSTED || isLiveMode) || !loosens(settingsStore.get(), changes)) return false;
-    await ctx.reply(`Not changed. That gives me more room to act, so do it on the dashboard, ${config.HOSTED ? "where it asks for your password" : "on the computer it runs on"}: ${appUrl}`);
+    await ctx.reply(`Not changed. That gives me more room to act, so do it on the dashboard, where it asks for your password: ${appUrl}`);
+    return true;
+  }
+
+  /** Whoever holds the phone could spend real money, so in live mode hedges are only opened on the dashboard. True if it answered with a refusal. */
+  async function refusedLive(ctx: Context): Promise<boolean> {
+    if (!isLiveMode) return false;
+    await ctx.reply(`Real hedges can only be opened on the dashboard: ${appUrl}`);
     return true;
   }
 
@@ -253,10 +260,14 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
       await ctx.reply(errMessage(err));
     }
   }
-  bot.command("approve", (ctx) => decide(ctx, true));
+  bot.command("approve", async (ctx) => {
+    if (!(await refusedLive(ctx))) await decide(ctx, true);
+  });
   bot.command("decline", (ctx) => decide(ctx, false));
 
-  bot.command("hedge", (ctx) => handleHedge(ctx, "open"));
+  bot.command("hedge", async (ctx) => {
+    if (!(await refusedLive(ctx))) await handleHedge(ctx, "open");
+  });
   bot.command("unwind", (ctx) => handleHedge(ctx, "unwind"));
 
   bot.command("report", async (ctx) => {
