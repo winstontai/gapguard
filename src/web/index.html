@@ -425,8 +425,8 @@ function renderBand(s, stocks, total) {
 function outcomes(ticker, amount) {
   const swing = amount * 0.05;
   return `<dl class="outcomes">
-    <div><dt>${esc(ticker)} falls another 5%</dt><dd class="gain">hedge makes about ${usd(swing)}</dd></div>
-    <div><dt>${esc(ticker)} climbs 5%</dt><dd class="loss">hedge loses about ${usd(swing)}</dd></div>
+    <div><dt>${esc(ticker)} falls 5% more</dt><dd class="gain">hedge gains ${usd(swing)}</dd></div>
+    <div><dt>${esc(ticker)} climbs 5%</dt><dd class="loss">hedge loses ${usd(swing)}</dd></div>
   </dl>`;
 }
 
@@ -479,6 +479,9 @@ function renderOpenHedges(s) {
     <div class="right act"><button data-unwind="${esc(p.ticker)}"${s.limits.paused ? " disabled" : ""}>Close hedge</button></div>
   </li>`).join("")}</ul>`;
   if (sh.kind === "live" && sh.positions.length && sh.liquidationLtv) {
+    if (sh.risk && sh.risk.level !== "ok") {
+      html += `<p class="loss" style="margin-top:16px"><b>${sh.risk.level === "urgent" ? "Act now: your" : "Your"} collateral is close to being sold.</b> ${sh.risk.bufferPct > 0 ? `A further ${sh.risk.bufferPct.toFixed(1)}% rise in the stock would do it.` : "The loan is past the lender's limit."} Closing the hedge repays the loan.</p>`;
+    }
     const used = Math.min(100, (sh.ltv / sh.liquidationLtv) * 100);
     html += `<p class="small" style="margin-top:16px">The borrowed stock is backed by ${usd(sh.collateralUsd)} of your collateral. The loan is at ${(sh.ltv * 100).toFixed(1)}%, and the lender sells your collateral at ${(sh.liquidationLtv * 100).toFixed(1)}%.</p>
       <div class="meter" aria-hidden="true"><i style="width:${used.toFixed(1)}%"></i></div>`;
@@ -510,23 +513,30 @@ function renderPermission(s) {
 function renderAccounts(s) {
   const b = s.brokerage ?? { enabled: false, accounts: [] };
   const byHand = s.holdings.filter((h) => !h.account);
-  if (!b.enabled) {
-    put($("brokerage"), `<p class="prose">Gap Guard can load your holdings from your brokerage account through SnapTrade. It can only read your account, never trade in it.</p>
-      <p class="prose soft">This copy isn't set up for it yet. Create a free Personal API key at <a href="https://dashboard.snaptrade.com/api-key" target="_blank" rel="noreferrer">SnapTrade</a>, add it to the <code>.env</code> file as <code>SNAPTRADE_CLIENT_ID</code> and <code>SNAPTRADE_CONSUMER_KEY</code>, then restart Gap Guard.</p>`);
-  } else {
-    const typed = new Set(byHand.map((h) => h.ticker));
-    const twice = [...new Set(s.holdings.filter((h) => h.account && typed.has(h.ticker)).map((h) => h.ticker))];
-    put($("brokerage"),
-      (b.error ? `<p class="loss prose" style="margin-bottom:12px">The last update failed: ${esc(b.error)} These are the last known holdings.</p>` : "") +
-      (twice.length ? `<p class="loss prose" style="margin-bottom:12px">${esc(twice.join(", "))} ${twice.length === 1 ? "is" : "are"} in your broker account and also added by hand, so the shares count twice. If it's the same holding, remove the one added by hand.</p>` : "") +
-      (b.accounts.length === 0 ? `<p class="prose">No accounts connected yet. Gap Guard can only read your account, never trade in it.</p>`
-        : `<ul class="list">${b.accounts.map((a) => `<li class="plain">
-            <div><b>${esc(a.label)}</b><div class="small ${a.status === "ok" || a.status === "pending" ? "soft" : "loss"}">${a.message ? esc(a.message) : a.asOf ? `Updated ${esc(when(a.asOf))}` : "Connected"}</div></div>
-            <div></div><div class="right act">${a.status === "reconnect" ? `<button data-connect="${esc(a.connectionId)}">Reconnect</button>` : ""}</div>
-          </li>`).join("")}</ul>`) +
-      `<div class="actions"><button class="main" data-connect="">Connect a broker</button><button class="quiet" data-sync>Update now</button>
-        ${b.accounts.length ? `<a class="small" href="https://dashboard.snaptrade.com/home" target="_blank" rel="noreferrer">Disconnect at SnapTrade</a>` : ""}</div>`);
-  }
+  const typed = new Set(byHand.map((h) => h.ticker));
+  const twice = [...new Set(s.holdings.filter((h) => h.account && typed.has(h.ticker)).map((h) => h.ticker))];
+  const link = (href, text) => `<a href="${href}" target="_blank" rel="noreferrer">${text}</a>`;
+  put($("brokerage"),
+    (b.error ? `<p class="loss prose" style="margin-bottom:12px">The last update failed: ${esc(b.error)}${b.accounts.length ? " These are the last known holdings." : ""}</p>` : "") +
+    (twice.length ? `<p class="loss prose" style="margin-bottom:12px">${esc(twice.join(", "))} ${twice.length === 1 ? "is" : "are"} in your broker account and also added by hand, so the shares count twice. If it's the same holding, remove the one added by hand.</p>` : "") +
+    (b.accounts.length === 0 ? `<p class="prose">Connect an account to load your holdings. Gap Guard can only read it. It can't trade there and never sees your broker password.</p>`
+      : `<ul class="list">${b.accounts.map((a) => `<li class="plain">
+          <div><b>${esc(a.label)}</b><div class="small ${a.status === "ok" || a.status === "pending" ? "soft" : "loss"}">${a.message ? esc(a.message) : a.asOf ? `Updated ${esc(when(a.asOf))}` : "Connected"}</div></div>
+          <div></div><div class="right act">${a.status === "reconnect" ? (a.source === "moomoo" ? `<button data-connect="MOOMOO">Reconnect</button>` : `<button data-connect="" data-connection="${esc(a.connectionId)}">Reconnect</button>`) : ""}</div>
+        </li>`).join("")}</ul>`) +
+    `<div class="actions">
+      ${b.moomooConnected ? "" : `<button class="main" data-connect="MOOMOO">Connect Moomoo</button>`}
+      <button class="main" data-connect="INTERACTIVE-BROKERS-FLEX"${b.enabled ? "" : " disabled"}>Connect Interactive Brokers</button>
+      <button data-connect=""${b.enabled ? "" : " disabled"}>Connect another broker</button>
+      ${b.enabled || b.moomooConnected ? `<button class="quiet" data-sync>Update now</button>` : ""}
+    </div>
+    <div class="small soft" style="margin-top:18px">
+      ${b.moomooConnected ? `<p class="prose"><button class="quiet" data-moomoo-off>Disconnect Moomoo</button></p>` : `<p class="prose"><b>Moomoo:</b> on its sign-in page, allow reading only. Gap Guard refuses a sign-in that could place orders.</p>`}
+      ${b.enabled
+        ? `<p class="prose"><b>Interactive Brokers:</b> first turn on SnapTrade on its website, under Performance &amp; Reports, Third-Party Reports. Its holdings can be up to a business day old.</p>
+           <p class="prose">See ${link("https://support.snaptrade.com/brokerages", "all supported brokers")}, or ${link("https://dashboard.snaptrade.com/home", "disconnect a broker at SnapTrade")}.</p>`
+        : `<p class="prose"><b>Interactive Brokers and others</b> connect through SnapTrade, which isn't set up on this copy yet. Create a free Personal key at ${link("https://dashboard.snaptrade.com/api-key", "SnapTrade")}, add it to the <code>.env</code> file as <code>SNAPTRADE_CLIENT_ID</code> and <code>SNAPTRADE_CONSUMER_KEY</code>, then restart Gap Guard.</p>`}
+    </div>`);
 
   const uncovered = (b.accounts ?? []).flatMap((a) => a.uncovered.map((u) => ({ ...u, account: a.label })));
   $("uncoveredSection").hidden = uncovered.length === 0;
@@ -552,7 +562,7 @@ function renderLog(s) {
     return `<li class="plain">
       <div><b>${h.side === "open" ? "Opened" : "Closed"} ${esc(stockName(h.xstockTicker))} hedge</b><div class="soft small">${esc(when(h.ts))}${by ? `. ${by}.` : ""}</div></div>
       <div class="right">${usd(h.usdAmount)}<div class="soft small">at ${usd(h.priceUsd)}</div></div>
-      <div class="right act small ${h.status === "failed" ? "loss" : "soft"}">${h.txSignature ? `<a href="https://solscan.io/tx/${encodeURIComponent(h.txSignature)}" target="_blank" rel="noreferrer">${result}, see transaction</a>` : result}</div>
+      <div class="right act small ${h.status === "failed" ? "loss" : "soft"}"${h.notes ? ` title="${esc(h.notes)}"` : ""}>${h.txSignature ? `<a href="https://solscan.io/tx/${encodeURIComponent(h.txSignature)}" target="_blank" rel="noreferrer">${result}, see transaction</a>` : result}</div>
     </li>`;
   }).join(""));
 }
@@ -727,18 +737,25 @@ document.addEventListener("click", (e) => {
     });
   }
   if ((v = hit("remove")) !== undefined) return act(async () => { await api("/api/holdings/remove", { id: Number(v) }); await refresh(); void loadReport(); });
-  if ((v = hit("connect")) !== undefined) return connectBroker(v);
+  if ((v = hit("connect")) !== undefined) return connectBroker(v, hit("connection"));
+  if (e.target.closest("[data-moomoo-off]")) {
+    return ask(`<h2 id="dialogTitle">Disconnect Moomoo?</h2><p>Its holdings are removed from Gap Guard and are no longer watched.</p>${buttons("Disconnect Moomoo", "Keep it connected")}`, async () => {
+      await api("/api/brokerage/moomoo/disconnect", {});
+      say("Moomoo is disconnected.");
+      await refresh(); void loadReport();
+    });
+  }
   if (hit("sync") !== undefined) return act(syncBrokerage);
   if (e.target.id === "limitsEdit") return editLimits(true);
 });
 
-function connectBroker(connectionId) {
+function connectBroker(broker, connectionId) {
   // Opened before the request, because browsers block pop-ups that aren't a direct result of a click.
   const tab = window.open("about:blank", "_blank");
   return act(async () => {
     try {
-      const { url } = await api("/api/brokerage/connect", { connectionId: connectionId || undefined });
-      if (!tab) throw new Error("Your browser blocked the SnapTrade tab. Allow pop-ups for this page and try again.");
+      const { url } = await api("/api/brokerage/connect", { broker: broker || undefined, connectionId: connectionId || undefined });
+      if (!tab) throw new Error("Your browser blocked the sign-in tab. Allow pop-ups for this page and try again.");
       tab.opener = null;
       tab.location.href = url;
       syncOnReturn = true;
@@ -762,7 +779,7 @@ window.addEventListener("focus", () => {
   act(syncBrokerage);
 });
 
-$("startConnect").onclick = () => state?.brokerage?.enabled ? connectBroker("") : (location.hash = "#accounts");
+$("startConnect").onclick = () => { location.hash = "#accounts"; };
 $("startManual").onclick = () => { location.hash = "#accounts"; setTimeout(() => { $("addTicker").focus(); }, 0); };
 
 $("addForm").onsubmit = (e) => { e.preventDefault(); act(async () => {

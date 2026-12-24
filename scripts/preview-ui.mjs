@@ -18,9 +18,9 @@ const stock = (id, ticker, xstockTicker, shares, refClose, gapPct, account, stat
 
 function makeState(scene) {
   const holdings = scene === "empty" ? [] : [
-    stock(1, "TSLA", "TSLAX", 12, 351.2, -4.6, "Fidelity ****4821", { auto: "protected", real: "protected", open: "watching" }[scene] ?? "proposed", "$100.00 hedged"),
-    stock(2, "NVDA", "NVDAX", 20, 182.4, -1.4, "Fidelity ****4821", "watching"),
-    stock(3, "SPY", "SPYX", 6, 668.1, -0.5, "Schwab ****0937", "watching"),
+    stock(1, "TSLA", "TSLAX", 12, 351.2, -4.6, "Moomoo ****4821", { auto: "protected", real: "protected", open: "watching" }[scene] ?? "proposed", "$100.00 hedged"),
+    stock(2, "NVDA", "NVDAX", 20, 182.4, -1.4, "Moomoo ****4821", "watching"),
+    stock(3, "SPY", "SPYX", 6, 668.1, -0.5, "Interactive Brokers ****0937", "watching"),
     stock(4, "AAPL", "APPLX", 15, 246.3, 0.7, null, "unavailable", "AAPL can't be hedged, only watched"),
   ];
   const proposal = {
@@ -33,15 +33,15 @@ function makeState(scene) {
     mode: live ? "mainnet-live" : "mainnet-dry-run", live, telegram: false,
     market: { isOpen: scene === "open", countdown: scene === "open" ? "3h 10m" : "1d 0h 30m", nextTransition: new Date(scene === "open" ? Date.now() + 3.17 * HOUR : openTs).toISOString() },
     holdings, totalExposure: holdings.reduce((n, h) => n + h.exposure, 0),
-    brokerage: { enabled: true, error: null, accounts: scene === "empty" ? [] : [
-      { id: "a", connectionId: "c1", label: "Fidelity ****4821", status: "ok", message: null, asOf: new Date(Date.now() - HOUR).toISOString(),
+    brokerage: { enabled: true, moomooConnected: scene !== "empty", error: null, accounts: scene === "empty" ? [] : [
+      { id: "a", connectionId: "c1", source: "moomoo", label: "Moomoo ****4821", status: "ok", message: null, asOf: new Date(Date.now() - HOUR).toISOString(),
         uncovered: [{ symbol: "FXAIX", description: "Fidelity 500 Index Fund", units: 41.2, reason: "Mutual funds don't trade around the clock." }] },
-      { id: "b", connectionId: "c2", label: "Schwab ****0937", status: "reconnect", message: "The broker sign-in expired, so these holdings may be out of date.", asOf: null, uncovered: [] },
+      { id: "b", connectionId: "c2", source: "snaptrade", label: "Interactive Brokers ****0937", status: "reconnect", message: "The broker sign-in expired, so these holdings may be out of date.", asOf: null, uncovered: [] },
     ] },
     permission: { mode: scene === "auto" ? "auto" : "approve", hedgePct: 50, available: !live, unavailableReason: live ? "Suggested hedges only run in practice mode for now." : null, note: null },
     proposals: scene === "ask" || scene === "paused" ? [proposal] : [],
     shorts: scene === "auto" ? { kind: "simulated", positions: [{ ticker: "TSLAX", qty: 0.2925, usd: 98, pnlUsd: 2 }] }
-      : live ? { kind: "live", collateralUsd: 415, debtUsd: 166, ltv: 0.4, liquidationLtv: 0.75, positions: [{ ticker: "TSLAX", qty: 0.2925, usd: 98 }] }
+      : live ? { kind: "live", collateralUsd: 415, debtUsd: 166, ltv: 0.66, liquidationLtv: 0.75, risk: { level: "warn", bufferPct: 13.6 }, positions: [{ ticker: "TSLAX", qty: 0.2925, usd: 98 }] }
       : { kind: "simulated", positions: [] },
     wallet: live ? { address: "SampLeWa11etForPreview1111111111", sol: 0.42, usdc: 512.4 } : null,
     limits: { maxUsdPerHedge: 100, maxDailyUsd: 500, hedged24h: scene === "auto" ? 100 : 0, gapAlertThresholdPct: 2, paused: scene === "paused" },
