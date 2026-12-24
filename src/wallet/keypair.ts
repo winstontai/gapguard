@@ -8,13 +8,13 @@ import { currentUserId, OWNER_ID } from "../users/context.js";
 let cachedKeypair: Keypair | null = null;
 
 /**
- * Loads the operating hot wallet. Never logs the secret material - only the
- * resulting public key. Prefer WALLET_KEYPAIR_PATH (a JSON file kept outside
- * the repo) over WALLET_PRIVATE_KEY in .env where possible.
+ * The key tests sign with. Users pay for hedges from their own wallets, so this exists only for a local
+ * copy of Solana with TEST_WALLET on. Never logs the secret, only the address.
  */
 export function loadKeypair(): Keypair {
   // There is one key, and it belongs to whoever installed Gap Guard. It never signs for anyone else.
   if (currentUserId() !== OWNER_ID) throw new Error("No wallet configured for this account");
+  if (!config.TEST_WALLET) throw new Error("No wallet configured: keys in .env are only for testing");
   if (cachedKeypair) return cachedKeypair;
 
   if (config.WALLET_KEYPAIR_PATH) {

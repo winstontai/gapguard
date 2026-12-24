@@ -94,16 +94,26 @@ export interface HedgeEntry {
   status: "pending" | "confirmed" | "failed" | "dry-run";
   triggeredBy: string | null;
   notes: string | null;
+  /** The wallet a live hedge is paid from. */
+  walletAddress?: string;
 }
 
 export function insertHedge(entry: HedgeEntry): number {
   const db = getDb();
   const stmt = db.prepare(
-    `INSERT INTO hedge_ledger (user_id, ts, xstock_ticker, mint, side, usd_amount, price_usd, gap_pct_at_hedge, tx_signature, status, triggered_by, notes)
-     VALUES (@userId, @ts, @xstockTicker, @mint, @side, @usdAmount, @priceUsd, @gapPctAtHedge, @txSignature, @status, @triggeredBy, @notes)`
+    `INSERT INTO hedge_ledger (user_id, ts, xstock_ticker, mint, side, usd_amount, price_usd, gap_pct_at_hedge, tx_signature, status, triggered_by, notes, wallet_address)
+     VALUES (@userId, @ts, @xstockTicker, @mint, @side, @usdAmount, @priceUsd, @gapPctAtHedge, @txSignature, @status, @triggeredBy, @notes, @walletAddress)`
   );
-  const result = stmt.run({ ...entry, userId: currentUserId() });
+  const result = stmt.run({ walletAddress: null, ...entry, userId: currentUserId() });
   return Number(result.lastInsertRowid);
+}
+
+/** Every wallet a live hedge was paid from, most recent first. */
+export function listHedgeWallets(): string[] {
+  return getDb()
+    .prepare(`SELECT wallet_address FROM hedge_ledger WHERE user_id = ? AND wallet_address IS NOT NULL GROUP BY wallet_address ORDER BY MAX(id) DESC`)
+    .pluck()
+    .all(currentUserId()) as string[];
 }
 
 /** Settles a hedge that was recorded as pending when it started. */

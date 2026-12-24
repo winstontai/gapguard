@@ -4,17 +4,19 @@ import { resolveTicker, type XStockEntry } from "../xstocks/resolver.js";
 import { getGapReading } from "../market/gap.js";
 import { hedgePnlAt } from "../market/reconcileMath.js";
 import { assertNothingHalfFinished, simulatedOpenUsd } from "./openShorts.js";
+import { assertCanSign, currentHedgeWallet, readHedgeAccounts, walletToClose } from "./wallets.js";
 import { assertHedgeAllowed, assertLtvAllowed, assertOpenTotalAllowed, assertUnwindAllowed, RiskLimitError } from "./riskLimits.js";
 import type { Settings } from "../settings.js";
 import { finishHedge, insertHedge, listHedgeFillsBetween, listPendingHedges } from "../portfolio/db.js";
-import { executeSwap, getQuote, precheckSwap, USDC_MINT, type JupiterQuote } from "./jupiter.js";
+import { executeSwap, getQuote, precheckSwap, prepareSwap, USDC_MINT, type JupiterQuote } from "./jupiter.js";
 import { assertBuybackPrice, assertSalePrice, closingPrice, openingPrice } from "./priceCheck.js";
 import { OutcomeUnknownError, runStep, withHedgeLock } from "./journal.js";
-import { executeKaminoOp, getShortContext, type KaminoAccount } from "./kamino.js";
+import { executeKaminoOp, getShortContext, prepareKaminoOp, sendKaminoOp, type KaminoAccount, type KaminoOp } from "./kamino.js";
 import { buybackRaw, collateralTopUpUsd, projectedLtv, toRaw, toRawCeil } from "./shortMath.js";
 import { getRawTokenBalance } from "../wallet/balances.js";
 import { getConnection } from "../wallet/connection.js";
-import { loadKeypair } from "../wallet/keypair.js";
+import { sendBuilt, type BuiltTx, type HedgeWallet } from "../wallet/hedgeWallet.js";
+import { simulateRaw, TxRejectedError, type OnSigned } from "../wallet/send.js";
 
 export type HedgeSide = "open" | "unwind";
 
@@ -56,23 +58,74 @@ async function saleQuote(xstock: XStockEntry, qtyBase: bigint, referencePrice: n
   return quote;
 }
 
+const tokens = (raw: bigint, xstock: XStockEntry) => `${(Number(raw) / 10 ** xstock.decimals).toFixed(6)} ${xstock.ticker}`;
+const salePrice = (quote: JupiterQuote, xstock: XStockEntry) =>
+  Number(quote.outAmount) / 10 ** USDC_DECIMALS / (Number(quote.inAmount) / 10 ** xstock.decimals);
+
+const sellText = (quote: JupiterQuote, xstock: XStockEntry) =>
+  `Sell the borrowed ${tokens(BigInt(quote.inAmount), xstock)} for at least ${usdcFromRaw(BigInt(quote.otherAmountThreshold))} USDC. This is the hedge.`;
+
+/** A swap the user approved together with the transaction before it. */
+interface SignedSwap {
+  built: BuiltTx;
+  priceUsd: number;
+}
+
+/**
+ * Asks for several transactions at once, so the user approves a hedge in one go and can't leave between
+ * its halves. The first is tried without signing before they are bothered with it.
+ */
+async function signTogether(wallet: HedgeWallet, txs: BuiltTx[], beforeSend?: () => void): Promise<BuiltTx[]> {
+  const first = txs[0];
+  if (first) {
+    const trial = await simulateRaw(getConnection(), first.tx.serialize());
+    if (trial.err) throw new TxRejectedError(`it failed a test run, so nothing was sent: ${JSON.stringify(trial.err)} ${trial.logs.slice(-4).join(" ")}`);
+  }
+  beforeSend?.();
+  return wallet.sign(txs);
+}
+
+/** True if a step that failed with this certainly had no effect, so it can be asked for again. */
+function hadNoEffect(err: unknown): boolean {
+  return err instanceof TxRejectedError || err instanceof RiskLimitError;
+}
+
 /** Second half of opening a short: sells the borrowed xStock for USDC through Jupiter. Also used by recovery. */
 export async function sellBorrowed(
   hedgeId: number,
+  wallet: HedgeWallet,
   xstock: XStockEntry,
   qtyBase: bigint,
-  referencePrice: number
+  referencePrice: number,
+  approved?: SignedSwap
 ): Promise<{ signature: string; priceUsd: number }> {
-  const keypair = loadKeypair();
+  const step = (priceUsd: number, send: Parameters<typeof runStep>[3]) =>
+    runStep(hedgeId, "sell", { owner: wallet.owner.toBase58(), qtyBase: qtyBase.toString(), priceUsd }, send);
+  if (approved) {
+    try {
+      const signature = await step(approved.priceUsd, (onSigned) => sendBuilt(approved.built, onSigned));
+      return { signature, priceUsd: approved.priceUsd };
+    } catch (err) {
+      if (!hadNoEffect(err)) throw err;
+      logger.warn({ err, hedgeId }, "the approved sale couldn't be used any more, asking again");
+    }
+  }
   const quote = await saleQuote(xstock, qtyBase, referencePrice);
-  const priceUsd = Number(quote.outAmount) / 10 ** USDC_DECIMALS / (Number(quote.inAmount) / 10 ** xstock.decimals);
-  const signature = await runStep(
-    hedgeId,
-    "sell",
-    { owner: keypair.publicKey.toBase58(), qtyBase: qtyBase.toString(), priceUsd },
-    async (onSigned) => (await executeSwap(getConnection(), keypair, quote, onSigned)).signature
-  );
+  const priceUsd = salePrice(quote, xstock);
+  const signature = await step(priceUsd, (onSigned) => executeSwap(wallet, quote, sellText(quote, xstock), onSigned));
   return { signature, priceUsd };
+}
+
+/** A limited wallet that runs out halfway leaves a loan with no hedge, so it has to have room for all of it. */
+async function assertRoomFor(wallet: HedgeWallet, needs: { mint: string; amount: bigint }[]): Promise<void> {
+  for (const { mint, amount } of needs) {
+    const left = await wallet.spendable?.(mint);
+    if (left === undefined || left >= amount) continue;
+    throw new RiskLimitError(
+      "the separate wallet's daily limit doesn't leave enough room for this. It frees up within a day. " +
+        "To close a hedge sooner, cancel the separate wallet and approve the closing yourself"
+    );
+  }
 }
 
 /**
@@ -81,20 +134,22 @@ export async function sellBorrowed(
  */
 async function openShort(
   hedgeId: number,
+  wallet: HedgeWallet,
   xstock: XStockEntry,
   usdAmount: number,
   livePrice: number,
   settings: () => Settings,
   beforeSend: () => void
 ): Promise<LiveResult> {
-  const owner = loadKeypair().publicKey;
+  const { owner } = wallet;
   const ctx = await getShortContext(owner.toBase58(), xstock.mint, xstock.decimals);
   if (!ctx.borrowable) {
     throw new RiskLimitError(`${ctx.notBorrowableReason} - hedge that exposure through SPY or QQQ instead`);
   }
 
   // Kamino's own total, so interest, price rises and loans taken outside this app count too.
-  assertOpenTotalAllowed(ctx.account.debtUsd, usdAmount, settings());
+  const elsewhere = (await readHedgeAccounts([xstock.mint])).filter((a) => a.address !== owner.toBase58());
+  assertOpenTotalAllowed(elsewhere.reduce((sum, a) => sum + a.account.debtUsd, ctx.account.debtUsd), usdAmount, settings());
 
   const qty = usdAmount / openingPrice(livePrice, ctx.oraclePriceUsd);
   if (qty > ctx.availableQty) {
@@ -122,19 +177,39 @@ async function openShort(
   }
 
   const qtyBase = toRaw(qty, xstock.decimals);
+  // Room to close it again today as well, even if the price has gone up.
+  await assertRoomFor(wallet, [
+    { mint: USDC_MINT, amount: depositUsdcBase + toRawCeil(usdAmount * 1.05, USDC_DECIMALS) },
+    { mint: xstock.mint, amount: (qtyBase * 202n) / 100n },
+  ]);
   // Tried before borrowing, so a sale that would be refused is found while there is still no loan.
-  await precheckSwap(getConnection(), owner, await saleQuote(xstock, qtyBase, livePrice));
+  const quote = await saleQuote(xstock, qtyBase, livePrice);
+  if (!wallet.interactive) await precheckSwap(getConnection(), owner, quote);
+
+  const borrow: KaminoOp = { kind: "borrow", xstockMint: xstock.mint, qtyBase, depositUsdcBase };
+  const borrowText =
+    (depositUsdcBase > 0n ? `Put ${usdcFromRaw(depositUsdcBase)} USDC into Kamino as security, and borrow ` : "Borrow ") +
+    `${tokens(qtyBase, xstock)} (about $${usdAmount.toFixed(2)}) against it.`;
+  let sendBorrow = (onSigned: OnSigned) => executeKaminoOp(wallet, borrow, borrowText, onSigned);
+  let approved: SignedSwap | undefined;
+  if (wallet.interactive) {
+    const lending = await prepareKaminoOp(wallet, borrow, borrowText);
+    const sale = await prepareSwap(wallet, quote, sellText(quote, xstock), true);
+    const signed = await signTogether(wallet, [...lending, sale], beforeSend);
+    approved = { built: signed.at(-1)!, priceUsd: salePrice(quote, xstock) };
+    sendBorrow = (onSigned) => sendKaminoOp(signed.slice(0, -1), onSigned);
+  }
 
   const borrowSig = await runStep(
     hedgeId,
     "borrow",
     { owner: owner.toBase58(), qtyBase: qtyBase.toString(), debtBefore: ctx.account.debts.get(xstock.mint) ?? 0 },
-    (onSigned) => executeKaminoOp({ kind: "borrow", xstockMint: xstock.mint, qtyBase, depositUsdcBase }, onSigned),
+    sendBorrow,
     beforeSend
   );
 
   try {
-    const { signature: sellSig, priceUsd } = await sellBorrowed(hedgeId, xstock, qtyBase, livePrice);
+    const { signature: sellSig, priceUsd } = await sellBorrowed(hedgeId, wallet, xstock, qtyBase, livePrice, approved);
     return {
       usdAmount,
       priceUsd,
@@ -178,14 +253,14 @@ async function buybackQuote(xstock: XStockEntry, needRaw: bigint, refPrice: numb
  */
 export async function closeShort(
   hedgeId: number,
+  wallet: HedgeWallet,
   xstock: XStockEntry,
   amount: number | "all",
   livePrice: number,
   buybackBufferBps = BUYBACK_BUFFER_BPS,
   beforeSend?: () => void
 ): Promise<LiveResult> {
-  const keypair = loadKeypair();
-  const owner = keypair.publicKey;
+  const { owner } = wallet;
   const closeAll = amount === "all";
   const ctx = await getShortContext(owner.toBase58(), xstock.mint, xstock.decimals);
   const debtQty = ctx.account.debts.get(xstock.mint) ?? 0;
@@ -201,6 +276,10 @@ export async function closeShort(
   if (!onlyCollateralLeft) {
     const repayRaw = toRaw(repayQty, xstock.decimals);
     const needRaw = buybackRaw(repayRaw, await getRawTokenBalance(owner, xstock.mint), buybackBufferBps);
+    // Taking the security back in the same transaction only works while nothing else is owed.
+    const onlyLoan = ctx.account.debtUsd <= debtQty * ctx.oraclePriceUsd * 1.001 + 0.01;
+    const repay: RepayPlan = { amount: closeAll ? "all" : repayRaw, qtyBase: repayRaw, withdraw: closeAll && onlyLoan };
+    let approvedRepay: BuiltTx[] | undefined;
     if (needRaw > 0n) {
       const needQty = Number(needRaw) / 10 ** xstock.decimals;
       const quote = await buybackQuote(xstock, needRaw, refPrice);
@@ -211,20 +290,24 @@ export async function closeShort(
           `buying back ${needQty.toFixed(6)} ${xstock.ticker} needs ${usdcFromRaw(usdcBase)}; the wallet holds ${usdcFromRaw(usdcHeld)}`
         );
       }
+      await assertRoomFor(wallet, [
+        { mint: USDC_MINT, amount: usdcBase },
+        { mint: xstock.mint, amount: (repayRaw * 1005n) / 1000n },
+      ]);
       priceUsd = Number(quote.inAmount) / 10 ** USDC_DECIMALS / (Number(quote.outAmount) / 10 ** xstock.decimals);
-      signatures.push(
-        await runStep(
-          hedgeId,
-          "buyback",
-          { owner: owner.toBase58(), qtyBase: repayRaw.toString(), priceUsd, closeAll },
-          async (onSigned) => (await executeSwap(getConnection(), keypair, quote, onSigned)).signature,
-          beforeSend
-        )
-      );
+      const buyText = `Buy at least ${tokens(BigInt(quote.otherAmountThreshold), xstock)} for ${usdcFromRaw(usdcBase)} USDC, to return what was borrowed.`;
+      let send = (onSigned: OnSigned) => executeSwap(wallet, quote, buyText, onSigned);
+      if (wallet.interactive) {
+        const purchase = await prepareSwap(wallet, quote, buyText);
+        const [signedPurchase, ...rest] = await signTogether(wallet, [purchase, ...(await prepareKaminoOp(wallet, repayOp(xstock, repay), repayText(xstock, repay)))], beforeSend);
+        approvedRepay = rest;
+        send = (onSigned) => sendBuilt(signedPurchase!, onSigned);
+      }
+      signatures.push(await runStep(hedgeId, "buyback", { owner: owner.toBase58(), qtyBase: repayRaw.toString(), priceUsd, closeAll }, send, beforeSend));
     }
 
     try {
-      signatures.push(await repayLoan(hedgeId, xstock, closeAll ? "all" : repayRaw, repayRaw, priceUsd, signatures.length === 0 ? beforeSend : undefined));
+      signatures.push(await repayLoan(hedgeId, wallet, xstock, repay, priceUsd, signatures.length === 0 ? beforeSend : undefined, approvedRepay));
     } catch (err) {
       if (err instanceof OutcomeUnknownError || signatures.length === 0) throw err;
       throw new Error(
@@ -241,7 +324,7 @@ export async function closeShort(
       try {
         signatures.push(
           await runStep(hedgeId, "withdraw", { owner: owner.toBase58(), closeAll }, (onSigned) =>
-            executeKaminoOp({ kind: "withdrawCollateral", usdcBase: "all" }, onSigned),
+            executeKaminoOp(wallet, { kind: "withdrawCollateral", usdcBase: "all" }, "Take all your USDC security back from Kamino.", onSigned),
             onlyCollateralLeft ? beforeSend : undefined
           )
         );
@@ -251,6 +334,8 @@ export async function closeShort(
         if (err instanceof OutcomeUnknownError || onlyCollateralLeft) throw err;
         detail += `, but the USDC collateral is still on Kamino - /unwind ${xstock.ticker} all withdraws it. Cause: ${errMessage(err)}`;
       }
+    } else if (!onlyCollateralLeft && account.collateralUsd <= 0.01) {
+      detail += " and withdrew all USDC collateral";
     }
   }
 
@@ -261,20 +346,42 @@ function canWithdrawAll(account: KaminoAccount): boolean {
   return account.debtUsdBorrowFactorAdjusted < 0.01 && account.collateralUsd > 0.01;
 }
 
-/** Repays `amount` of a Kamino loan from xStock already in the wallet. Also used by recovery. */
-export function repayLoan(
+export interface RepayPlan {
+  amount: bigint | "all";
+  /** The same in base units, for the record. */
+  qtyBase: bigint;
+  /** Take all the security back in the same transaction. */
+  withdraw: boolean;
+}
+
+function repayOp(xstock: XStockEntry, plan: RepayPlan): KaminoOp {
+  return plan.withdraw ? { kind: "repayAndWithdraw", xstockMint: xstock.mint } : { kind: "repay", xstockMint: xstock.mint, qtyBase: plan.amount };
+}
+
+const repayText = (xstock: XStockEntry, plan: RepayPlan) =>
+  `Return the borrowed ${tokens(plan.qtyBase, xstock)} to Kamino${plan.withdraw ? " and take all your USDC security back" : ""}.`;
+
+/** Repays a Kamino loan from xStock already in the wallet. Also used by recovery. */
+export async function repayLoan(
   hedgeId: number,
+  wallet: HedgeWallet,
   xstock: XStockEntry,
-  amount: bigint | "all",
-  qtyBase: bigint,
+  plan: RepayPlan,
   priceUsd: number,
-  beforeSend?: () => void
+  beforeSend?: () => void,
+  approved?: BuiltTx[]
 ): Promise<string> {
-  const data = { owner: loadKeypair().publicKey.toBase58(), qtyBase: qtyBase.toString(), priceUsd, closeAll: amount === "all" };
-  return runStep(hedgeId, "repay", data, (onSigned) =>
-    executeKaminoOp({ kind: "repay", xstockMint: xstock.mint, qtyBase: amount }, onSigned),
-    beforeSend
-  );
+  const step = (send: Parameters<typeof runStep>[3]) =>
+    runStep(hedgeId, "repay", { owner: wallet.owner.toBase58(), qtyBase: plan.qtyBase.toString(), priceUsd, closeAll: plan.amount === "all" }, send, beforeSend);
+  const ask = (p: RepayPlan) => step((onSigned) => executeKaminoOp(wallet, repayOp(xstock, p), repayText(xstock, p), onSigned));
+  try {
+    return await (approved ? step((onSigned) => sendKaminoOp(approved, onSigned)) : ask(plan));
+  } catch (err) {
+    // Repaying is what matters. If the lender can't pay the security out right now, that must not hold it up.
+    if (!(err instanceof TxRejectedError) || !(approved || plan.withdraw)) throw err;
+    logger.warn({ err, hedgeId }, "couldn't repay as planned, repaying on its own");
+    return ask({ ...plan, withdraw: false });
+  }
 }
 
 /** USD value of the simulated short still open on a ticker, from the dry-run ledger. */
@@ -334,6 +441,8 @@ export async function recordHedge(
       throw new RiskLimitError("an earlier hedge was interrupted and is still being recovered - try again once that is settled");
     }
     if (side === "open") await assertNothingHalfFinished();
+    const wallet = side === "open" ? currentHedgeWallet() : await walletToClose(xstock.mint);
+    assertCanSign(wallet);
 
     assertAllowed();
 
@@ -346,14 +455,15 @@ export async function recordHedge(
       txSignature: null,
       status: "pending",
       notes: null,
+      walletAddress: wallet.owner.toBase58(),
     });
     // Pause still counts up to the first broadcast. After that, stopping halfway would leave a loan with no hedge.
     const notPaused = () => assertUnwindAllowed(current());
     try {
       const r =
         side === "open" && amount !== "all"
-          ? await openShort(hedgeId, xstock, amount, gap.livePrice, current, notPaused)
-          : await closeShort(hedgeId, xstock, amount, gap.livePrice, undefined, notPaused);
+          ? await openShort(hedgeId, wallet, xstock, amount, gap.livePrice, current, notPaused)
+          : await closeShort(hedgeId, wallet, xstock, amount, gap.livePrice, undefined, notPaused);
       finishHedge(hedgeId, {
         usdAmount: r.usdAmount,
         priceUsd: r.priceUsd,

@@ -5,12 +5,12 @@ import { listPendingHedges } from "../portfolio/db.js";
 import type { SettingsStore } from "../settings.js";
 import { notifyUser } from "../alerts.js";
 import { escapeMd } from "../telegram/format.js";
-import { loadKeypair } from "../wallet/keypair.js";
 import { resolveTicker, type XStockEntry } from "../xstocks/resolver.js";
 import { listMappedXStockTickers } from "../xstocks/underlying.js";
-import { getKaminoAccount, type KaminoAccount } from "./kamino.js";
+import type { KaminoAccount } from "./kamino.js";
 import { assessLiquidation, LiquidationAlerter, type LiquidationRisk } from "./liquidation.js";
 import { recoverInterruptedHedges, type RecoveryResult } from "./recovery.js";
+import { readHedgeAccounts } from "./wallets.js";
 
 const URGENT_REPEAT_MS = 30 * 60 * 1000;
 // Being unable to see the loan is itself a risk, so the owner hears about it after this many misses.
@@ -59,7 +59,13 @@ export interface SafetyChecker {
 
 /** One pass of the live-hedge safety checks: recover interrupted hedges, then look at liquidation risk. */
 export function createSafetyChecker(settingsStore: SettingsStore, notify: (text: string) => Promise<boolean> = notifyUser): SafetyChecker {
-  const alerter = new LiquidationAlerter(config.LIQUIDATION_WARN_BUFFER_PCT, URGENT_REPEAT_MS);
+  // One per wallet, because each has its own loan.
+  const alerters = new Map<string, LiquidationAlerter>();
+  const alerterFor = (address: string) => {
+    let alerter = alerters.get(address);
+    if (!alerter) alerters.set(address, (alerter = new LiquidationAlerter(config.LIQUIDATION_WARN_BUFFER_PCT, URGENT_REPEAT_MS)));
+    return alerter;
+  };
   const announcedWaiting = new Set<number>();
   let failures = 0;
 
@@ -75,17 +81,15 @@ export function createSafetyChecker(settingsStore: SettingsStore, notify: (text:
 
   async function checkLiquidation(): Promise<void> {
     const xstocks = trackedXStocks();
-    const account = await getKaminoAccount(
-      loadKeypair().publicKey.toBase58(),
-      xstocks.map((x) => x.mint)
-    );
-    const risk = await readLiquidationRisk(account);
-    const now = Date.now();
-    if (!alerter.shouldAlert(risk, now) || !risk) return;
+    for (const { address, account } of await readHedgeAccounts(xstocks.map((x) => x.mint))) {
+      const risk = await readLiquidationRisk(account);
+      const now = Date.now();
+      if (!alerterFor(address).shouldAlert(risk, now) || !risk) continue;
 
-    const tickers = xstocks.filter((x) => account.debts.has(x.mint)).map((x) => x.ticker);
-    logger.warn({ risk, tickers }, "short is near liquidation");
-    if (await notify(describeLiquidationRisk(risk, tickers))) alerter.markSent(risk, now);
+      const tickers = xstocks.filter((x) => account.debts.has(x.mint)).map((x) => x.ticker);
+      logger.warn({ risk, tickers }, "short is near liquidation");
+      if (await notify(describeLiquidationRisk(risk, tickers))) alerterFor(address).markSent(risk, now);
+    }
   }
 
   return {

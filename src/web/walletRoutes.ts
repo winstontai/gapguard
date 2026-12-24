@@ -1,0 +1,137 @@
+import { config, isLiveMode } from "../config.js";
+import { getShortContext } from "../hedge/kamino.js";
+import { toRawCeil } from "../hedge/shortMath.js";
+import { hasOpenLoan, hedgeWalletMode } from "../hedge/wallets.js";
+import { RiskLimitError } from "../hedge/riskLimits.js";
+import { USDC_MINT } from "../hedge/jupiter.js";
+import { logger } from "../logger.js";
+import { SHORTABLE } from "../protection/plan.js";
+import { answerApproval, declineApproval, pendingApproval } from "../wallet/approvals.js";
+import { getRawTokenBalance } from "../wallet/balances.js";
+import {
+  addToLimitedWallet,
+  cancelLimitedWallet,
+  createLimitedWallet,
+  currentLimitedWallet,
+  FEE_LAMPORTS,
+  listLimitedWallets,
+  planLimits,
+  RENT_LAMPORTS,
+  takeFromLimitedWallet,
+  type LimitPlan,
+} from "../wallet/limitedWallet.js";
+import { finishOwnershipProof, forgetVerifiedWallet, startOwnershipProof, verifiedWallet } from "../wallet/ownership.js";
+import { readUserWalletBalance } from "../wallet/userWallet.js";
+import { PublicKey } from "@solana/web3.js";
+import { resolveTicker } from "../xstocks/resolver.js";
+import { resolveXStockFor } from "../xstocks/underlying.js";
+
+const DEFAULT_HEDGE_USD = 50;
+const MAX_HEDGE_USD = 1_000;
+
+type Body = Record<string, unknown>;
+
+function amountIn(value: unknown, min: number, max: number, what: string): number {
+  if (typeof value !== "number" || !(value >= min && value <= max)) throw new RiskLimitError(`${what} must be a number from ${min} to ${max}`);
+  return value;
+}
+
+/** What a thief holding Gap Guard's key could take in one day, in dollars, if the wallet held enough. */
+function worstDayUsd(limits: LimitPlan["limits"], prices: Map<string, number>): number {
+  return Object.entries(limits).reduce((sum, [mint, raw]) => {
+    if (mint === USDC_MINT) return sum + Number(raw) / 1e6;
+    const decimals = shortableXStocks().find((x) => x.mint === mint)?.decimals ?? 8;
+    return sum + (Number(raw) / 10 ** decimals) * (prices.get(mint) ?? 0);
+  }, 0);
+}
+
+const shortableXStocks = () => [...SHORTABLE].map((ticker) => resolveTicker(resolveXStockFor(ticker) ?? "")).filter((x) => x !== undefined);
+
+async function makePlan(hedgeUsd: number): Promise<LimitPlan & { worstDayUsd: number; suggestedUsdc: number }> {
+  const nobody = PublicKey.default.toBase58();
+  const xstocks = await Promise.all(
+    shortableXStocks().map(async (x) => {
+      const ctx = await getShortContext(nobody, x.mint, x.decimals);
+      return { mint: x.mint, decimals: x.decimals, priceUsd: ctx.oraclePriceUsd, borrowFactor: ctx.borrowFactor };
+    })
+  );
+  const plan = planLimits(hedgeUsd, config.HEDGE_TARGET_LTV, xstocks);
+  return {
+    ...plan,
+    worstDayUsd: worstDayUsd(plan.limits, new Map(xstocks.map((x) => [x.mint, x.priceUsd]))),
+    // The security for one hedge, and a little to buy it back with if the price goes up.
+    suggestedUsdc: Math.ceil(Number(plan.limits[USDC_MINT]) / 1e6),
+  };
+}
+
+async function overview(): Promise<unknown> {
+  const mode = hedgeWalletMode();
+  if (!isLiveMode) return { mode };
+  const wallets = await Promise.all(
+    listLimitedWallets().map(async (w) => ({
+      id: w.id,
+      address: w.address,
+      status: w.status,
+      hedgeUsd: w.hedgeUsd,
+      usdc: Number(await getRawTokenBalance(new PublicKey(w.address), USDC_MINT)) / 1e6,
+    }))
+  );
+  return {
+    mode,
+    verified: verifiedWallet(),
+    // Cancelled ones only matter while there is something to take out.
+    limited: wallets.filter((w) => w.status !== "cancelled" || w.usdc >= 0.01),
+  };
+}
+
+/** Everything under /api/wallet/. Runs as the signed-in user. Undefined if there is no such route. */
+export async function handleWalletRoute(route: string, body: Body): Promise<unknown> {
+  // Reads, but POSTs: addresses stay out of URLs, and other sites can't trigger lookups.
+  if (route === "POST /api/wallet/balance") return readUserWalletBalance(body.address);
+  if (route === "POST /api/wallet/hedging") return overview();
+  if (!route.startsWith("POST /api/wallet/")) return undefined;
+  if (!isLiveMode) throw new RiskLimitError("hedges are simulated, so your wallet isn't asked to sign anything");
+
+  switch (route) {
+    case "POST /api/wallet/prove/start":
+      if (verifiedWallet() && verifiedWallet()?.address !== body.address && (await hasOpenLoan())) {
+        throw new RiskLimitError("close your open hedges before changing the wallet that pays for them");
+      }
+      return startOwnershipProof(body.address);
+    case "POST /api/wallet/prove/finish":
+      return finishOwnershipProof(body.signature, body.wallet);
+    case "POST /api/wallet/forget":
+      if (currentLimitedWallet() || (await hasOpenLoan())) throw new RiskLimitError("close your open hedges and cancel the separate wallet first");
+      forgetVerifiedWallet();
+      return { forgotten: true };
+
+    case "POST /api/wallet/approval":
+      return { pending: pendingApproval() };
+    case "POST /api/wallet/approval/answer":
+      answerApproval(body.id, body.signed);
+      return { received: true };
+    case "POST /api/wallet/approval/decline":
+      declineApproval(body.id);
+      return { declined: true };
+
+    case "POST /api/wallet/limited/plan": {
+      const { worstDayUsd: worst, suggestedUsdc, limits } = await makePlan(amountIn(body.hedgeUsd ?? DEFAULT_HEDGE_USD, 10, MAX_HEDGE_USD, "The hedge size"));
+      return { worstDayUsd: worst, suggestedUsdc, usdcPerDay: Number(limits[USDC_MINT]) / 1e6, sol: (RENT_LAMPORTS + FEE_LAMPORTS) / 1e9 };
+    }
+    case "POST /api/wallet/limited/create": {
+      const plan = await makePlan(amountIn(body.hedgeUsd, 10, MAX_HEDGE_USD, "The hedge size"));
+      const usdc = amountIn(body.usdc, 1, 100_000, "The amount to move");
+      const { address } = await createLimitedWallet({ hedgeUsd: plan.hedgeUsd, limits: plan.limits }, toRawCeil(usdc, 6));
+      return { address };
+    }
+    case "POST /api/wallet/limited/add":
+      return { signature: await addToLimitedWallet(toRawCeil(amountIn(body.usdc, 1, 100_000, "The amount to move"), 6)) };
+    case "POST /api/wallet/limited/take":
+      return { signature: await takeFromLimitedWallet(Number(body.id), body.usdc === "all" ? "all" : toRawCeil(amountIn(body.usdc, 0.01, 1_000_000, "The amount to move"), 6)) };
+    case "POST /api/wallet/limited/cancel":
+      await cancelLimitedWallet();
+      logger.warn("limited wallet cancelled from dashboard");
+      return { cancelled: true };
+  }
+  return undefined;
+}
