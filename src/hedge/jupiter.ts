@@ -1,7 +1,10 @@
-import { VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
+import { VersionedTransaction, type Connection, type Keypair, type PublicKey } from "@solana/web3.js";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
+import { fetchWithTimeout } from "../market/http.js";
 import { sendAndConfirmRaw, type OnSigned } from "../wallet/send.js";
+import { RiskLimitError } from "./riskLimits.js";
+import { checkSwapContents, checkSwapEffects } from "./swapCheck.js";
 
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
@@ -12,6 +15,7 @@ export interface JupiterQuote {
   outAmount: string;
   otherAmountThreshold: string;
   priceImpactPct: string;
+  slippageBps: number;
   /** Full quote response, passed back into /swap verbatim - Jupiter requires the exact object. */
   raw: unknown;
 }
@@ -20,6 +24,25 @@ function jupiterHeaders(): Record<string, string> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (config.JUPITER_API_KEY) headers["x-api-key"] = config.JUPITER_API_KEY;
   return headers;
+}
+
+/** The answer has to be about the swap that was asked for, and its worst case within the slippage asked for. */
+function assertQuoteMatches(
+  quote: Pick<JupiterQuote, "inputMint" | "inAmount" | "outputMint" | "outAmount" | "otherAmountThreshold">,
+  inputMint: string,
+  outputMint: string,
+  amountAtomic: bigint,
+  slippageBps: number
+): void {
+  const amounts = [quote.inAmount, quote.outAmount, quote.otherAmountThreshold];
+  const matches =
+    quote.inputMint === inputMint &&
+    quote.outputMint === outputMint &&
+    amounts.every((a) => /^\d{1,20}$/.test(a)) &&
+    BigInt(quote.inAmount) === amountAtomic &&
+    BigInt(quote.otherAmountThreshold) <= BigInt(quote.outAmount) &&
+    BigInt(quote.otherAmountThreshold) >= (BigInt(quote.outAmount) * BigInt(10_000 - slippageBps)) / 10_000n;
+  if (!matches) throw new RiskLimitError("Jupiter's quote doesn't match the swap that was asked for, so it wasn't used");
 }
 
 export async function getQuote(
@@ -34,7 +57,7 @@ export async function getQuote(
   url.searchParams.set("amount", amountAtomic.toString());
   url.searchParams.set("slippageBps", String(slippageBps));
 
-  const res = await fetch(url, { headers: jupiterHeaders() });
+  const res = await fetchWithTimeout(url, { headers: jupiterHeaders() });
   if (!res.ok) {
     throw new Error(`Jupiter quote failed (${res.status}): ${await res.text()}`);
   }
@@ -49,6 +72,8 @@ export async function getQuote(
     throw new Error(`unexpected Jupiter quote shape: ${JSON.stringify(raw)}`);
   }
 
+  assertQuoteMatches({ inputMint: inputMintOut, inAmount, outputMint: outputMintOut, outAmount, otherAmountThreshold }, inputMint, outputMint, amountAtomic, slippageBps);
+
   return {
     inputMint: inputMintOut,
     inAmount,
@@ -56,6 +81,7 @@ export async function getQuote(
     outAmount,
     otherAmountThreshold,
     priceImpactPct: priceImpactPct ?? "0",
+    slippageBps,
     raw,
   };
 }
@@ -64,20 +90,16 @@ export interface SwapResult {
   signature: string;
 }
 
-/** Builds, signs, sends, and confirms a swap for the given quote. Caller must have already checked RiskLimits. */
-export async function executeSwap(
-  connection: Connection,
-  keypair: Keypair,
-  quote: JupiterQuote,
-  onSigned?: OnSigned
-): Promise<SwapResult> {
-  const res = await fetch(`${config.JUPITER_SWAP_BASE_URL}/swap`, {
+/** Has Jupiter build the swap, and refuses it unless it contains that swap and nothing else. */
+async function buildSwap(connection: Connection, owner: PublicKey, quote: JupiterQuote) {
+  const res = await fetchWithTimeout(`${config.JUPITER_SWAP_BASE_URL}/swap`, {
     method: "POST",
     headers: jupiterHeaders(),
     body: JSON.stringify({
       quoteResponse: quote.raw,
-      userPublicKey: keypair.publicKey.toBase58(),
-      wrapAndUnwrapSol: true,
+      userPublicKey: owner.toBase58(),
+      // Nothing here trades SOL, so the transaction never needs to touch it.
+      wrapAndUnwrapSol: false,
       dynamicComputeUnitLimit: true,
       prioritizationFeeLamports: "auto",
     }),
@@ -91,6 +113,26 @@ export async function executeSwap(
   }
 
   const tx = VersionedTransaction.deserialize(Buffer.from(body.swapTransaction, "base64"));
+  return { tx, keys: await checkSwapContents(connection, tx, owner, quote) };
+}
+
+/** Finds out whether a swap would be refused, before a loan is taken out for it. Signs nothing. */
+export async function precheckSwap(connection: Connection, owner: PublicKey, quote: JupiterQuote): Promise<void> {
+  await buildSwap(connection, owner, quote);
+}
+
+/**
+ * Builds, checks, signs, sends, and confirms a swap for the given quote. Caller must have already
+ * checked RiskLimits. A RiskLimitError means the transaction was refused and never signed.
+ */
+export async function executeSwap(
+  connection: Connection,
+  keypair: Keypair,
+  quote: JupiterQuote,
+  onSigned?: OnSigned
+): Promise<SwapResult> {
+  const { tx, keys } = await buildSwap(connection, keypair.publicKey, quote);
+  await checkSwapEffects(connection, tx, keys, keypair.publicKey, quote);
   // Jupiter stamps the transaction with a mainnet blockhash. Re-stamp it with one from the RPC we
   // actually send to: fresher on mainnet, and required when pointed at a local fork.
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");

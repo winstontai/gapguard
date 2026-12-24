@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from "./http.js";
 import { logger } from "../logger.js";
 import { isMarketOpen } from "./clock.js";
 
@@ -54,7 +55,7 @@ async function fetchDailyChart(ticker: string, range: string): Promise<YahooChar
   url.searchParams.set("interval", "1d");
   url.searchParams.set("range", range);
 
-  const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; GapGuard/0.1)" } });
+  const res = await fetchWithTimeout(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; GapGuard/0.1)" } });
   if (!res.ok) {
     throw new Error(`Yahoo Finance chart API returned ${res.status} for ${ticker}`);
   }
