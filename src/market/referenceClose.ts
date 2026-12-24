@@ -1,5 +1,6 @@
-import { fetchWithTimeout } from "./http.js";
+import { fetchPatiently } from "./http.js";
 import { logger } from "../logger.js";
+import { health } from "../ops/health.js";
 import { isMarketOpen } from "./clock.js";
 
 export interface ReferenceClose {
@@ -51,11 +52,22 @@ interface YahooChartResponse {
 }
 
 async function fetchDailyChart(ticker: string, range: string): Promise<YahooChartResult> {
+  try {
+    const chart = await requestDailyChart(ticker, range);
+    health.ok("closes");
+    return chart;
+  } catch (err) {
+    health.failed("closes", err);
+    throw err;
+  }
+}
+
+async function requestDailyChart(ticker: string, range: string): Promise<YahooChartResult> {
   const url = new URL(`${CHART_BASE_URL}/${encodeURIComponent(ticker)}`);
   url.searchParams.set("interval", "1d");
   url.searchParams.set("range", range);
 
-  const res = await fetchWithTimeout(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; GapGuard/0.1)" } });
+  const res = await fetchPatiently(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; GapGuard/0.1)" } });
   if (!res.ok) {
     throw new Error(`Yahoo Finance chart API returned ${res.status} for ${ticker}`);
   }

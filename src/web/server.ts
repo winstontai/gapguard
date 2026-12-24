@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, isLiveMode } from "../config.js";
 import { logger } from "../logger.js";
+import { health } from "../ops/health.js";
 import { InvalidSettingError, openLimitUsd, type Settings, type SettingsStore } from "../settings.js";
 import { ProtectionError, type Protection } from "../protection/engine.js";
 import { formatCountdown, getMarketState } from "../market/clock.js";
@@ -271,6 +272,10 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
           res.end(readFileSync(script, "utf-8"));
           return;
         }
+        if (route === "GET /healthz") {
+          const view = health.view();
+          return json(res, view.ok ? 200 : 503, view);
+        }
         if (route === "GET /api/state") return json(res, 200, await buildState(settingsStore, protection));
         if (route === `GET ${MOOMOO_CALLBACK_PATH}`) {
           // moomoo sends the browser back here. The one-time state inside is checked before anything is saved.
@@ -381,6 +386,11 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
         json(res, status, { error: errMessage(err) });
       }
     })();
+  });
+
+  server.on("error", (err) => {
+    logger.fatal({ err, port: config.WEB_PORT }, "the dashboard can't start. Is another copy of Gap Guard using this port?");
+    process.exit(1);
   });
 
   server.listen(config.WEB_PORT, "127.0.0.1", () => {
