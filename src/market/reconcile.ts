@@ -2,11 +2,10 @@ import { insertBackfilledSnapshots, listHedgeFillsBetween, listHoldings, listLiv
 import { logger } from "../logger.js";
 import { resolveTicker } from "../xstocks/resolver.js";
 import { resolveUnderlying } from "../xstocks/underlying.js";
+import { sessionCloseTs } from "./clock.js";
 import { getDailyBars } from "./referenceClose.js";
 import { getHourlyPrices } from "./priceHistory.js";
 import { hedgePnlAt, pickReopenWindow, priceAt, type PricePoint } from "./reconcileMath.js";
-
-const REGULAR_SESSION_MS = 6.5 * 60 * 60 * 1000;
 
 function pctChange(from: number, to: number): number {
   return ((to - from) / from) * 100;
@@ -62,7 +61,7 @@ export async function reconcile(xstockTicker: string, now = Date.now()): Promise
   const window = pickReopenWindow(await getDailyBars(underlyingTicker), now);
   if (!window) throw new Error(`${underlyingTicker}: the latest session's official open hasn't printed yet`);
   const { closed, reopened } = window;
-  const closeTs = closed.sessionStartTs + REGULAR_SESSION_MS;
+  const closeTs = sessionCloseTs(closed.sessionStartTs);
   const reopenTs = reopened.sessionStartTs;
 
   let tape: PricePoint[] = listLivePricesBetween(xstockTicker, closeTs, reopenTs).map((row) => ({

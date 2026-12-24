@@ -11,13 +11,13 @@
  *   npm run backtest                 # default tickers, 3 months
  *   npm run backtest -- QQQ SPY      # specific tickers
  */
+import { sessionCloseTs } from "../src/market/clock.js";
 import { getDailyBars } from "../src/market/referenceClose.js";
 import { getHourlyPrices } from "../src/market/priceHistory.js";
 import { priceAt } from "../src/market/reconcileMath.js";
 import { resolveTicker } from "../src/xstocks/resolver.js";
 import { resolveXStockFor } from "../src/xstocks/underlying.js";
 
-const REGULAR_SESSION_MS = 6.5 * 60 * 60 * 1000;
 const RANGE = process.env.BACKTEST_RANGE ?? "3mo";
 const tickers = process.argv.slice(2).length > 0 ? process.argv.slice(2).map((t) => t.toUpperCase()) : ["QQQ", "SPY", "NVDA", "TSLA"];
 
@@ -53,7 +53,7 @@ async function backtest(underlying: string): Promise<WindowResult[]> {
     const reopened = bars[i];
     if (!closed?.close || !reopened?.open) continue;
 
-    const closeTs = closed.sessionStartTs + REGULAR_SESSION_MS;
+    const closeTs = sessionCloseTs(closed.sessionStartTs);
     const reopenTs = reopened.sessionStartTs;
     const tape = await getHourlyPrices(xstock.mint, closeTs, reopenTs);
     const atClose = priceAt(tape, closeTs) ?? tape[0]?.price;

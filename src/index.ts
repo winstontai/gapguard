@@ -2,13 +2,14 @@ import { config } from "./config.js";
 import { logger } from "./logger.js";
 import { SettingsStore } from "./settings.js";
 import { getDb } from "./portfolio/db.js";
-import { getBot, notifyOwner, telegramEnabled } from "./telegram/bot.js";
+import { getBot, listenForCommands, notifyOwner, telegramEnabled } from "./telegram/bot.js";
 import { registerCommands } from "./telegram/commands.js";
 import { startGapMonitor } from "./market/monitor.js";
 import { startHedgeSafety } from "./hedge/safety.js";
 import { startWebServer } from "./web/server.js";
 import { Protection, startProtection } from "./protection/engine.js";
 import { startBrokerageSync } from "./brokerage/sync.js";
+import { startHealthAlerts } from "./ops/health.js";
 import { getMarketState, formatCountdown } from "./market/clock.js";
 
 async function main() {
@@ -20,6 +21,7 @@ async function main() {
   const settingsStore = new SettingsStore();
   const stopMonitor = startGapMonitor(settingsStore);
   const stopBrokerageSync = startBrokerageSync();
+  const stopHealthAlerts = startHealthAlerts(notifyOwner);
   const protection = new Protection(settingsStore);
   // Recovery signs transactions, so it waits until this process holds the dashboard port. A second copy
   // started by accident fails on the port instead of acting on the first copy's running hedge. The same
@@ -37,6 +39,7 @@ async function main() {
   function shutdown() {
     logger.info("shutting down");
     stopMonitor();
+    stopHealthAlerts();
     stopBrokerageSync();
     stopProtection();
     stopSafety();
@@ -64,7 +67,7 @@ async function main() {
       "Add holdings with /holdings add <TICKER> <SHARES>.",
     ].join("\n")
   );
-  await getBot().start();
+  await listenForCommands();
 }
 
 main().catch((err) => {

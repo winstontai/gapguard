@@ -33,9 +33,12 @@ and simulates hedges. From there:
 
 ```bash
 npm run backtest           # score the core claim against real historical gaps
-npm test                   # unit tests, no network needed
+npm test                   # unit tests and the whole app against stand-in services, no network needed
 npm run fork:e2e           # the real hedge path on a local mainnet fork, with fake funds
 ```
+
+Running it for real, health checks, logs, backups and what to do when something breaks:
+[docs/operations.md](docs/operations.md).
 
 ## Does the tape actually predict the open?
 
@@ -299,7 +302,7 @@ Only xStocks with a **confidently verified** mapping to a real, publicly listed 
 (see the `_comment` in `data/underlying-map.json`).
 
 **Supported now:** AAPL, TSLA, NVDA, GOOGL, AMZN, META, MSFT, SPY, QQQ, GLD, COIN, HOOD, PLTR, MSTR,
-GME, MCD, KO, INTC. Shorting additionally depends on Kamino lending the xStock (see "How a hedge works").
+GME, MCD, KO, INTC, CRCL. Shorting additionally depends on Kamino lending the xStock (see "How a hedge works").
 
 **Deliberately excluded:**
 - BRKX, SPCXX, STRCX: the mapping isn't verified.
@@ -360,6 +363,8 @@ against any non-local RPC, since it signs and sends real transactions.
 - **Spending caps are enforced in code.** Editing `.env` only changes the cap values; the
   enforcement lives in `src/hedge/riskLimits.ts`. Unwinds skip the caps because closing a short only
   reduces risk.
+- **Breakdowns are reported.** If prices, the broker, Telegram or the checks themselves stop working for 10 minutes,
+  you're told, and told again when they're back. `/healthz` gives the same to a monitoring tool.
 - **Interrupted hedges are recovered** and **shorts near liquidation raise an alert** (see "How a hedge
   works"). Without Telegram, alerts appear only in the log and on the dashboard.
 - **LTV ceiling:** a short can't open above 60% LTV, regardless of config.

@@ -10,6 +10,9 @@ const secureUrl = z
     return protocol === "https:" || (protocol === "http:" && ["127.0.0.1", "localhost"].includes(hostname));
   }, "must be an https:// address");
 
+/** Jupiter is retiring lite-api.jup.ag. An .env written before that keeps working. */
+const jupiterUrl = secureUrl.transform((value) => value.replace("//lite-api.jup.ag/", "//api.jup.ag/"));
+
 const runModeSchema = z.enum(["devnet", "mainnet-dry-run", "mainnet-live"]);
 
 const envSchema = z
@@ -24,10 +27,12 @@ const envSchema = z
     // Optional: leave both blank to run the dashboard and monitor without a Telegram bot.
     TELEGRAM_BOT_TOKEN: z.string().default(""),
     TELEGRAM_OWNER_CHAT_ID: z.string().default(""),
+    // Only for a self-hosted Bot API server, or a stand-in when testing.
+    TELEGRAM_API_ROOT: secureUrl.default("https://api.telegram.org"),
     DATABASE_PATH: z.string().default("./data/gapguard.sqlite"),
     WEB_PORT: z.coerce.number().int().positive().default(8788),
-    JUPITER_PRICE_BASE_URL: secureUrl.default("https://lite-api.jup.ag/price/v3"),
-    JUPITER_SWAP_BASE_URL: secureUrl.default("https://lite-api.jup.ag/swap/v1"),
+    JUPITER_PRICE_BASE_URL: jupiterUrl.default("https://api.jup.ag/price/v3"),
+    JUPITER_SWAP_BASE_URL: jupiterUrl.default("https://api.jup.ag/swap/v1"),
     JUPITER_API_KEY: z.string().optional().default(""),
     KAMINO_XSTOCKS_MARKET: z.string().default("5wJeMrUYECGq41fxRESKALVcHnNX26TAWy4W98yULsua"),
     // LTV a short is opened at. The hard 0.6 ceiling is deliberate: a weekend gap can't be hedged

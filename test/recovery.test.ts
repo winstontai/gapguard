@@ -12,7 +12,7 @@ import type { OnSigned } from "../src/wallet/send.js";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const PRICE = 100;
-const settings = { maxUsdPerHedge: 100, maxDailyUsd: 500, minSecondsBetweenHedges: 0, gapAlertThresholdPct: 2, paused: false };
+const settings = { maxUsdPerHedge: 100, maxDailyUsd: 500, minSecondsBetweenHedges: 0, gapAlertThresholdPct: 2, paused: false, protectionMode: "approve" as const, hedgePct: 50 };
 
 type Op = "borrow" | "sell" | "buyback" | "repay" | "withdraw";
 type Fault = "crash-before-send" | "crash-in-flight" | "crash-after-landing" | "reject" | "timeout-after-landing";

@@ -245,7 +245,7 @@ describe("quotes", () => {
     await expect(ask({})).resolves.toMatchObject({ outAmount: sell.quote.outAmount, slippageBps: 50 });
   });
 
-  it.each([
+  it.each<Record<string, string>>([
     { inputMint: sell.quote.outputMint },
     { outputMint: sell.quote.inputMint },
     { inAmount: "10000001" },

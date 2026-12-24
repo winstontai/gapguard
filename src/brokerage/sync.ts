@@ -1,6 +1,7 @@
 import { dirname, join } from "node:path";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
+import { health } from "../ops/health.js";
 import { resolveXStockFor } from "../xstocks/underlying.js";
 import { classifyPositions } from "./classify.js";
 import { createMoomooClient, fileAuthStore, MoomooError, type MoomooClient } from "./moomoo.js";
@@ -126,6 +127,8 @@ export function syncNow(): Promise<SyncResult> {
 
       const errors = results.flatMap((r) => (r.status === "rejected" ? [message(r.reason)] : []));
       lastError = errors.length ? errors.join(" ") : null;
+      if (errors.length) health.failed("broker", lastError);
+      else if (jobs.length) health.ok("broker");
       if (errors.length) logger.warn({ errors }, "brokerage sync failed; keeping the last known holdings");
       if (jobs.length > 0 && errors.length === jobs.length) throw (results[0] as PromiseRejectedResult).reason;
       return results.reduce(
