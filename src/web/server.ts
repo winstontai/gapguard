@@ -290,7 +290,7 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
             if (!ticker || (amount !== "all" && (!Number.isFinite(amount) || amount <= 0))) {
               return json(res, 400, { error: "ticker and a positive amount (or 'all' to unwind) are required" });
             }
-            const outcome = await recordHedge(side, resolveXStockFor(ticker) ?? ticker, amount, settingsStore.get(), "manual:web");
+            const outcome = await recordHedge(side, resolveXStockFor(ticker) ?? ticker, amount, () => settingsStore.get(), "manual:web");
             return json(res, 200, outcome);
           }
 

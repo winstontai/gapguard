@@ -6,7 +6,8 @@ import { hedgePnlAt } from "../market/reconcileMath.js";
 import { assertHedgeAllowed, assertLtvAllowed, assertUnwindAllowed, RiskLimitError } from "./riskLimits.js";
 import type { Settings } from "../settings.js";
 import { finishHedge, insertHedge, listHedgeFillsBetween, listPendingHedges } from "../portfolio/db.js";
-import { executeSwap, getQuote, USDC_MINT } from "./jupiter.js";
+import { executeSwap, getQuote, precheckSwap, USDC_MINT, type JupiterQuote } from "./jupiter.js";
+import { assertBuybackPrice, assertSalePrice, closingPrice, openingPrice } from "./priceCheck.js";
 import { OutcomeUnknownError, runStep, withHedgeLock } from "./journal.js";
 import { executeKaminoOp, getShortContext, type KaminoAccount } from "./kamino.js";
 import { buybackRaw, collateralTopUpUsd, projectedLtv, toRaw, toRawCeil } from "./shortMath.js";
@@ -47,14 +48,22 @@ function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Quote for selling an xStock, refused if even its worst case is far below `referencePrice`. */
+async function saleQuote(xstock: XStockEntry, qtyBase: bigint, referencePrice: number): Promise<JupiterQuote> {
+  const quote = await getQuote(xstock.mint, USDC_MINT, qtyBase, SLIPPAGE_BPS);
+  assertSalePrice(Number(quote.otherAmountThreshold) / 10 ** USDC_DECIMALS / (Number(quote.inAmount) / 10 ** xstock.decimals), referencePrice);
+  return quote;
+}
+
 /** Second half of opening a short: sells the borrowed xStock for USDC through Jupiter. Also used by recovery. */
 export async function sellBorrowed(
   hedgeId: number,
   xstock: XStockEntry,
-  qtyBase: bigint
+  qtyBase: bigint,
+  referencePrice: number
 ): Promise<{ signature: string; priceUsd: number }> {
   const keypair = loadKeypair();
-  const quote = await getQuote(xstock.mint, USDC_MINT, qtyBase, SLIPPAGE_BPS);
+  const quote = await saleQuote(xstock, qtyBase, referencePrice);
   const priceUsd = Number(quote.outAmount) / 10 ** USDC_DECIMALS / (Number(quote.inAmount) / 10 ** xstock.decimals);
   const signature = await runStep(
     hedgeId,
@@ -69,14 +78,20 @@ export async function sellBorrowed(
  * Opens a real short: tops USDC collateral up to HEDGE_TARGET_LTV, borrows the
  * xStock from Kamino's xStocks Market, then sells it for USDC through Jupiter.
  */
-async function openShort(hedgeId: number, xstock: XStockEntry, usdAmount: number, livePrice: number): Promise<LiveResult> {
+async function openShort(
+  hedgeId: number,
+  xstock: XStockEntry,
+  usdAmount: number,
+  livePrice: number,
+  beforeSend: () => void
+): Promise<LiveResult> {
   const owner = loadKeypair().publicKey;
   const ctx = await getShortContext(owner.toBase58(), xstock.mint, xstock.decimals);
   if (!ctx.borrowable) {
     throw new RiskLimitError(`${ctx.notBorrowableReason} - hedge that exposure through SPY or QQQ instead`);
   }
 
-  const qty = usdAmount / livePrice;
+  const qty = usdAmount / openingPrice(livePrice, ctx.oraclePriceUsd);
   if (qty > ctx.availableQty) {
     throw new RiskLimitError(`Kamino only has ${ctx.availableQty.toFixed(4)} ${xstock.ticker} available to borrow`);
   }
@@ -102,15 +117,19 @@ async function openShort(hedgeId: number, xstock: XStockEntry, usdAmount: number
   }
 
   const qtyBase = toRaw(qty, xstock.decimals);
+  // Tried before borrowing, so a sale that would be refused is found while there is still no loan.
+  await precheckSwap(getConnection(), owner, await saleQuote(xstock, qtyBase, livePrice));
+
   const borrowSig = await runStep(
     hedgeId,
     "borrow",
     { owner: owner.toBase58(), qtyBase: qtyBase.toString(), debtBefore: ctx.account.debts.get(xstock.mint) ?? 0 },
-    (onSigned) => executeKaminoOp({ kind: "borrow", xstockMint: xstock.mint, qtyBase, depositUsdcBase }, onSigned)
+    (onSigned) => executeKaminoOp({ kind: "borrow", xstockMint: xstock.mint, qtyBase, depositUsdcBase }, onSigned),
+    beforeSend
   );
 
   try {
-    const { signature: sellSig, priceUsd } = await sellBorrowed(hedgeId, xstock, qtyBase);
+    const { signature: sellSig, priceUsd } = await sellBorrowed(hedgeId, xstock, qtyBase, livePrice);
     return {
       usdAmount,
       priceUsd,
@@ -127,6 +146,27 @@ async function openShort(hedgeId: number, xstock: XStockEntry, usdAmount: number
 }
 
 /**
+ * Quote for buying at least `needRaw`. The first guess comes from the reference price and the next ones
+ * from what Jupiter actually offers, so a wrong price can't make this spend more than the buyback needs.
+ */
+async function buybackQuote(xstock: XStockEntry, needRaw: bigint, refPrice: number): Promise<JupiterQuote> {
+  const needQty = Number(needRaw) / 10 ** xstock.decimals;
+  let usdcBase = toRawCeil(needQty * refPrice * (1 + SLIPPAGE_BPS / 10_000), USDC_DECIMALS);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const quote = await getQuote(USDC_MINT, xstock.mint, usdcBase, SLIPPAGE_BPS);
+    // otherAmountThreshold is the worst-case output after slippage - it has to cover the repay on its own.
+    const worst = BigInt(quote.otherAmountThreshold);
+    if (worst >= needRaw && worst * 100n <= needRaw * 103n) {
+      assertBuybackPrice(Number(usdcBase) / 10 ** USDC_DECIMALS / (Number(worst) / 10 ** xstock.decimals), refPrice);
+      return quote;
+    }
+    if (worst <= 0n) break;
+    usdcBase = (usdcBase * needRaw * 1005n) / (worst * 1000n) + 1n;
+  }
+  throw new RiskLimitError(`couldn't get a steady price for buying back ${needQty.toFixed(6)} ${xstock.ticker}, so nothing was bought`);
+}
+
+/**
  * Closes a short: buys the xStock back through Jupiter, repays Kamino, and withdraws collateral once
  * nothing is owed. It works from what is owed and held right now, so running it again after an
  * interruption does only what is left.
@@ -136,7 +176,8 @@ export async function closeShort(
   xstock: XStockEntry,
   amount: number | "all",
   livePrice: number,
-  buybackBufferBps = BUYBACK_BUFFER_BPS
+  buybackBufferBps = BUYBACK_BUFFER_BPS,
+  beforeSend?: () => void
 ): Promise<LiveResult> {
   const keypair = loadKeypair();
   const owner = keypair.publicKey;
@@ -148,7 +189,8 @@ export async function closeShort(
 
   const signatures: string[] = [];
   let priceUsd = livePrice;
-  const repayQty = closeAll ? debtQty : Math.min(debtQty, amount / livePrice);
+  const refPrice = closingPrice(livePrice, ctx.oraclePriceUsd);
+  const repayQty = closeAll ? debtQty : Math.min(debtQty, amount / refPrice);
   let detail = "nothing was owed";
 
   if (!onlyCollateralLeft) {
@@ -156,16 +198,8 @@ export async function closeShort(
     const needRaw = buybackRaw(repayRaw, await getRawTokenBalance(owner, xstock.mint), buybackBufferBps);
     if (needRaw > 0n) {
       const needQty = Number(needRaw) / 10 ** xstock.decimals;
-      let usdcBase = toRawCeil(needQty * livePrice * (1 + SLIPPAGE_BPS / 10_000), USDC_DECIMALS);
-      let quote = await getQuote(USDC_MINT, xstock.mint, usdcBase, SLIPPAGE_BPS);
-      // otherAmountThreshold is the worst-case output after slippage - it has to cover the repay on its own.
-      if (BigInt(quote.otherAmountThreshold) < needRaw) {
-        usdcBase = (usdcBase * 102n) / 100n;
-        quote = await getQuote(USDC_MINT, xstock.mint, usdcBase, SLIPPAGE_BPS);
-        if (BigInt(quote.otherAmountThreshold) < needRaw) {
-          throw new Error(`couldn't source ${needQty.toFixed(6)} ${xstock.ticker} within ${SLIPPAGE_BPS / 100}% slippage`);
-        }
-      }
+      const quote = await buybackQuote(xstock, needRaw, refPrice);
+      const usdcBase = BigInt(quote.inAmount);
       const usdcHeld = await getRawTokenBalance(owner, USDC_MINT);
       if (usdcBase > usdcHeld) {
         throw new RiskLimitError(
@@ -173,19 +207,19 @@ export async function closeShort(
         );
       }
       priceUsd = Number(quote.inAmount) / 10 ** USDC_DECIMALS / (Number(quote.outAmount) / 10 ** xstock.decimals);
-      const finalQuote = quote;
       signatures.push(
         await runStep(
           hedgeId,
           "buyback",
           { owner: owner.toBase58(), qtyBase: repayRaw.toString(), priceUsd, closeAll },
-          async (onSigned) => (await executeSwap(getConnection(), keypair, finalQuote, onSigned)).signature
+          async (onSigned) => (await executeSwap(getConnection(), keypair, quote, onSigned)).signature,
+          beforeSend
         )
       );
     }
 
     try {
-      signatures.push(await repayLoan(hedgeId, xstock, closeAll ? "all" : repayRaw, repayRaw, priceUsd));
+      signatures.push(await repayLoan(hedgeId, xstock, closeAll ? "all" : repayRaw, repayRaw, priceUsd, signatures.length === 0 ? beforeSend : undefined));
     } catch (err) {
       if (err instanceof OutcomeUnknownError || signatures.length === 0) throw err;
       throw new Error(
@@ -202,7 +236,8 @@ export async function closeShort(
       try {
         signatures.push(
           await runStep(hedgeId, "withdraw", { owner: owner.toBase58(), closeAll }, (onSigned) =>
-            executeKaminoOp({ kind: "withdrawCollateral", usdcBase: "all" }, onSigned)
+            executeKaminoOp({ kind: "withdrawCollateral", usdcBase: "all" }, onSigned),
+            onlyCollateralLeft ? beforeSend : undefined
           )
         );
         detail += " and withdrew all USDC collateral";
@@ -227,11 +262,13 @@ export function repayLoan(
   xstock: XStockEntry,
   amount: bigint | "all",
   qtyBase: bigint,
-  priceUsd: number
+  priceUsd: number,
+  beforeSend?: () => void
 ): Promise<string> {
   const data = { owner: loadKeypair().publicKey.toBase58(), qtyBase: qtyBase.toString(), priceUsd, closeAll: amount === "all" };
   return runStep(hedgeId, "repay", data, (onSigned) =>
-    executeKaminoOp({ kind: "repay", xstockMint: xstock.mint, qtyBase: amount }, onSigned)
+    executeKaminoOp({ kind: "repay", xstockMint: xstock.mint, qtyBase: amount }, onSigned),
+    beforeSend
   );
 }
 
@@ -246,31 +283,41 @@ function simulatedShortUsd(xstockTicker: string, livePrice: number): number {
  * Opens ("open") or closes ("unwind") a short hedge on an xStock. mainnet-live
  * executes it through Kamino + Jupiter; every other mode records the same
  * trade at the live xStock price without signing anything.
+ *
+ * Pass `settings` as a function where possible: Pause and the limits are read again after the price
+ * arrives and once more before the first transaction is sent, so a change made meanwhile counts.
+ * A RiskLimitError always means nothing was sent.
  */
 export async function recordHedge(
   side: HedgeSide,
   ticker: string,
   amount: number | "all",
-  settings: Settings,
+  settings: Settings | (() => Settings),
   triggeredBy: string
 ): Promise<HedgeOutcome> {
   const upperTicker = ticker.toUpperCase();
   const xstock = resolveTicker(upperTicker);
   if (!xstock) throw new Error(`unknown xStock ticker: ${upperTicker}`);
 
-  if (side === "open") {
-    if (amount === "all") throw new Error("a hedge needs a USD amount");
-    assertHedgeAllowed({ usdAmount: amount, ticker: upperTicker, triggeredBy }, settings);
-  } else {
-    assertUnwindAllowed(settings);
-  }
+  const current = typeof settings === "function" ? settings : () => settings;
+  const assertAllowed = () => {
+    if (side === "open") {
+      if (amount === "all") throw new Error("a hedge needs a USD amount");
+      assertHedgeAllowed({ usdAmount: amount, ticker: upperTicker, triggeredBy }, current());
+    } else {
+      assertUnwindAllowed(current());
+    }
+  };
+  // Asked now so a refusal is quick. What counts is asking again below, in the same step as recording the hedge.
+  assertAllowed();
 
   const gap = await getGapReading(upperTicker);
-  const entry = { ts: Date.now(), xstockTicker: upperTicker, mint: xstock.mint, side, gapPctAtHedge: gap.gapPct, triggeredBy };
+  const entry = { xstockTicker: upperTicker, mint: xstock.mint, side, gapPctAtHedge: gap.gapPct, triggeredBy };
 
   if (!isLiveMode) {
+    assertAllowed();
     const usdAmount = amount === "all" ? simulatedShortUsd(upperTicker, gap.livePrice) : amount;
-    insertHedge({ ...entry, usdAmount, priceUsd: gap.livePrice, txSignature: null, status: "dry-run", notes: null });
+    insertHedge({ ...entry, ts: Date.now(), usdAmount, priceUsd: gap.livePrice, txSignature: null, status: "dry-run", notes: null });
     logger.info({ side, ticker: upperTicker, usdAmount }, "dry-run hedge recorded, nothing signed");
     return { side, ticker: upperTicker, live: false, usdAmount, priceUsd: gap.livePrice, gapPct: gap.gapPct, signatures: [] };
   }
@@ -280,20 +327,25 @@ export async function recordHedge(
       throw new RiskLimitError("an earlier hedge was interrupted and is still being recovered - try again once that is settled");
     }
 
+    assertAllowed();
+
     // Recorded before anything is signed, so a crash at any point leaves a trace to recover from.
     const hedgeId = insertHedge({
       ...entry,
+      ts: Date.now(),
       usdAmount: amount === "all" ? 0 : amount,
       priceUsd: gap.livePrice,
       txSignature: null,
       status: "pending",
       notes: null,
     });
+    // Pause still counts up to the first broadcast. After that, stopping halfway would leave a loan with no hedge.
+    const notPaused = () => assertUnwindAllowed(current());
     try {
       const r =
         side === "open" && amount !== "all"
-          ? await openShort(hedgeId, xstock, amount, gap.livePrice)
-          : await closeShort(hedgeId, xstock, amount, gap.livePrice);
+          ? await openShort(hedgeId, xstock, amount, gap.livePrice, notPaused)
+          : await closeShort(hedgeId, xstock, amount, gap.livePrice, undefined, notPaused);
       finishHedge(hedgeId, {
         usdAmount: r.usdAmount,
         priceUsd: r.priceUsd,

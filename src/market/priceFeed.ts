@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from "./http.js";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
 
@@ -25,7 +26,7 @@ export async function getLivePrices(mints: string[]): Promise<Map<string, LivePr
   const headers: Record<string, string> = {};
   if (config.JUPITER_API_KEY) headers["x-api-key"] = config.JUPITER_API_KEY;
 
-  const res = await fetch(url, { headers });
+  const res = await fetchWithTimeout(url, { headers });
   if (!res.ok) {
     throw new Error(`Jupiter price API returned ${res.status}: ${await res.text()}`);
   }
@@ -34,7 +35,7 @@ export async function getLivePrices(mints: string[]): Promise<Map<string, LivePr
   const out = new Map<string, LivePrice>();
   for (const mint of mints) {
     const entry = body[mint];
-    if (!entry) {
+    if (!entry || !Number.isFinite(entry.usdPrice) || entry.usdPrice <= 0) {
       logger.warn({ mint }, "no price returned for mint (no liquidity, or not yet indexed)");
       continue;
     }

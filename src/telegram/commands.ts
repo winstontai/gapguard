@@ -194,7 +194,7 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
     if (isLiveMode) await ctx.reply(`Executing ${side === "open" ? "short" : "unwind"} on ${ticker}…`);
 
     try {
-      const outcome = await recordHedge(side, resolveXStockFor(ticker) ?? ticker, amount, settingsStore.get(), "manual:telegram");
+      const outcome = await recordHedge(side, resolveXStockFor(ticker) ?? ticker, amount, () => settingsStore.get(), "manual:telegram");
       await ctx.reply(describeHedge(outcome));
     } catch (err) {
       logger.warn({ err, ticker, amount, side }, "hedge command refused");

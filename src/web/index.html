@@ -893,7 +893,8 @@ async function setPaused(paused) {
   say(paused ? "Hedging is stopped." : "Hedging is on again.");
   await refresh();
 }
-$("pauseBtn").onclick = () => act(() => setPaused(true));
+// Not through act(), which ignores clicks while something is running: that is when stopping matters most.
+$("pauseBtn").onclick = () => setPaused(true).catch((err) => say(err.message, false));
 $("resumeBtn").onclick = () => act(() => setPaused(false));
 
 $("modes").onchange = (e) => {
