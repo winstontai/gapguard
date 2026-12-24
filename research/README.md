@@ -51,7 +51,8 @@ session, in hundredths of a percent.
 - **Nights it picks are bigger:** the usual gap was 0.6% against 0.4% for SPY, 0.9% against 0.6% for QQQ, 2.4% against 1.1% for
   NVDA and 1.5% against 1.1% for TSLA. It still misses most of the worst nights for some stocks: it caught 58% of
   NVDA's, 41% of QQQ's, 35% of SPY's and 11% of TSLA's.
-- **Weekends aren't special.** Their gaps are only a little larger than a night's, so hedging them alone is poor value.
+- **Weekends alone miss most of it.** Their usual gap was 28% to 48% bigger than a single night's, but four in five closed
+  sessions are single nights.
 
 How it holds up when something changes, for the rule used:
 
