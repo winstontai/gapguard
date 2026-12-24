@@ -1,11 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-vi.hoisted(() => {
+const { port } = await vi.hoisted(async () => {
+  // A port nothing else on this computer is using, such as another run of these tests.
+  const probe = (await import("node:net")).createServer();
+  await new Promise<void>((done) => probe.listen(0, "127.0.0.1", done));
+  const { port } = probe.address() as import("node:net").AddressInfo;
+  await new Promise((done) => probe.close(done));
   Object.assign(process.env, {
     RUN_MODE: "mainnet-dry-run",
     HOSTED: "true",
-    PUBLIC_URL: "http://localhost:18931",
-    WEB_PORT: "18931",
+    PUBLIC_URL: `http://localhost:${port}`,
+    WEB_PORT: String(port),
     TRUSTED_PROXIES: "1",
     SIGNUP: "invite",
     ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
@@ -24,6 +29,7 @@ vi.hoisted(() => {
     DATABASE_PATH: ":memory:",
     LOG_LEVEL: "silent",
   });
+  return { port };
 });
 
 import { notifyUser } from "../src/alerts.js";
@@ -38,7 +44,7 @@ import { codeAt } from "../src/users/totp.js";
 import { forEachUser, issueCode, setDisabled, setEmail } from "../src/users/users.js";
 import { startWebServer } from "../src/web/server.js";
 
-const ORIGIN = "http://localhost:18931";
+const ORIGIN = `http://localhost:${port}`;
 const HOUR = 3_600_000;
 const realFetch = globalThis.fetch;
 
@@ -273,9 +279,10 @@ describe("background work", () => {
     const sent: [number, string][] = [];
     const gap = vi.fn(async (x: string) => ({ xstockTicker: x, underlyingTicker: x.slice(0, -1), livePrice: 95, referenceClose: 100, referenceCloseDate: "2026-12-24", gapPct: -5, marketOpen: false }));
     await runAsUser(benId, async () => void (await ben.post("/api/holdings", { ticker: "TSLA", shares: 2 })));
-    let isOpen = false;
+    const isOpen = false;
+    const reopening = new Date(Date.now() + HOUR);
     const tick = createGapMonitor(store, {
-      market: () => ({ isOpen, nextTransition: new Date(), msUntilNextTransition: HOUR }),
+      market: () => ({ isOpen, nextTransition: reopening, msUntilNextTransition: HOUR }),
       gap,
       report: async () => { throw new Error("not yet"); },
       notify: async (text) => sent.push([currentUserId(), text.split("\n")[0]!]) > 0,
@@ -443,7 +450,7 @@ describe("accounts over the web", () => {
   it("deleting an account removes everything of theirs and nothing of anyone else's", async () => {
     expect((await owner.post("/api/auth/confirm", { password: OWNER.password })).status).toBe(200);
     expect((await owner.post("/api/account/delete")).status).toBe(400);
-    const tables = ["sessions", "secrets", "alerts", "settings_overrides", "holdings", "brokerage_accounts", "hedge_ledger", "hedge_proposals", "one_time_codes"];
+    const tables = ["sessions", "secrets", "alerts", "settings_overrides", "holdings", "brokerage_accounts", "hedge_ledger", "hedge_proposals", "one_time_codes", "sent_notices"];
     const rows = (id: number) => tables.map((t) => getDb().prepare(`SELECT COUNT(*) FROM ${t} WHERE user_id = ?`).pluck().get(id) as number);
     const before = rows(anaId);
     expect((await ben.post("/api/account/delete")).status).toBe(200);
