@@ -79,7 +79,7 @@ function render() {
     ? `<b>Real money.</b> Hedges use the funds in ${s.wallet ? `wallet ${esc(s.wallet.address.slice(0, 4))}…${esc(s.wallet.address.slice(-4))}` : "your hedging wallet"}.`
     : `<b>Practice mode.</b> Prices are real, hedges are simulated, and no money moves.`);
 
-  $("pauseBtn").hidden = s.limits.paused;
+  $("pauseBtn").hidden = $("drawerStop").hidden = s.limits.paused;
   $("paused").hidden = !s.limits.paused;
   $("pausedText").textContent = `Hedging is stopped. Nothing new will open${s.shorts.positions.length ? ", and open hedges stay open until you resume" : ""}.`;
 
@@ -306,9 +306,11 @@ function renderGuard(s, stocks) {
   } else if (s.shorts.error) {
     now = "Can't read your open hedges right now"; why = "It tries again every 20 seconds.";
   } else if (holding.length) {
-    const byHand = ledger?.trades.some((t) => t.status === "open" && t.openedBy?.startsWith("manual"));
+    const openTrades = holding.map((p) => ledger?.trades.filter((t) => t.status === "open" && t.xstockTicker.toUpperCase() === p.ticker.toUpperCase()) ?? []);
+    const unknown = openTrades.some((list) => list.length === 0), byHand = openTrades.flat().some((t) => t.openedBy !== "auto" && t.openedBy !== "approved");
     now = `Holding ${holding.length === 1 ? "a hedge" : "hedges"} on ${names(holding.map((p) => stockName(p.ticker)))}`; stage = 2;
-    why = byHand ? "Hedges you opened yourself stay open until you close them. Ones it opened close when the market reopens." : `${holding.length === 1 ? "The hedge closes by itself" : "The hedges close by themselves"} when the market reopens, ${next}.`;
+    why = unknown ? "Couldn't check who opened " + (holding.length === 1 ? "it" : "them") + ". A hedge you opened yourself stays open until you close it."
+      : byHand ? "Hedges you opened yourself stay open until you close them. Ones it opened close when the market reopens." : `${holding.length === 1 ? "The hedge closes by itself" : "The hedges close by themselves"} when the market reopens, ${next}.`;
   } else if (s.market.isOpen) {
     now = "Resting while the market is open"; why = `It starts watching again at the close, ${next}.`;
   } else {
@@ -512,14 +514,19 @@ function drawChart(total) {
 
 /* ---------- loading ---------- */
 
+let refreshes = 0;
 async function refresh() {
+  // An answer that was asked for before a newer one could show hedging as on just after it was stopped.
+  const mine = ++refreshes;
   try {
     const [s, sess, trades] = await Promise.all([api("/api/state"), api("/api/session").catch(() => session), api("/api/trades").catch(() => ledger)]);
+    if (mine !== refreshes) return;
     state = s; session = sess; ledger = trades; updatedAt = new Date();
     $("offline").hidden = true;
     render();
     window.dispatchEvent(new CustomEvent("gapguard:state", { detail: s }));
   } catch (err) {
+    if (mine !== refreshes) return;
     $("offline").hidden = false;
     $("offlineText").textContent = updatedAt
       ? `Can't reach Gap Guard, so these numbers are from ${updatedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Check that it's still running.`
@@ -668,7 +675,7 @@ async function setPaused(paused) {
   await refresh();
 }
 // Not through act(), which ignores clicks while something is running: that is when stopping matters most.
-$("pauseBtn").onclick = () => setPaused(true).catch((err) => say(err.message, false));
+$("pauseBtn").onclick = $("drawerStop").onclick = () => setPaused(true).catch((err) => say(err.message, false));
 $("resumeBtn").onclick = () => act(() => setPaused(false));
 
 $("modes").onchange = (e) => {
