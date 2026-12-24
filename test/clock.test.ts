@@ -34,6 +34,16 @@ describe("isMarketOpen", () => {
     // 2026-11-26 is the 4th Thursday of November 2026
     expect(isMarketOpen(new Date("2026-11-26T15:00:00Z"))).toBe(false);
   });
+
+  it("closes at 13:00 ET on half days, and at 16:00 the day before", () => {
+    for (const day of ["2026-12-24", "2026-11-27", "2025-11-28"]) {
+      expect(isMarketOpen(new Date(`${day}T17:59:00Z`))).toBe(true);
+      expect(isMarketOpen(new Date(`${day}T18:00:00Z`))).toBe(false);
+    }
+    expect(isMarketOpen(new Date("2025-07-03T16:59:00Z"))).toBe(true); // EDT
+    expect(isMarketOpen(new Date("2025-07-03T17:00:00Z"))).toBe(false);
+    expect(isMarketOpen(new Date("2026-12-23T20:59:00Z"))).toBe(true);
+  });
 });
 
 describe("formatCountdown", () => {

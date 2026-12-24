@@ -46,6 +46,28 @@ CREATE TABLE IF NOT EXISTS hedge_ledger (
 CREATE INDEX IF NOT EXISTS idx_hedge_ledger_ts ON hedge_ledger (ts);
 CREATE INDEX IF NOT EXISTS idx_hedge_ledger_ticker_ts ON hedge_ledger (xstock_ticker, ts);
 
+-- Hedges that automatic protection wanted to open, and what was decided. At most one per holding per
+-- closed session, so a declined hedge isn't asked again and a per-hedge cap can't be passed by repeating.
+CREATE TABLE IF NOT EXISTS hedge_proposals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_end INTEGER NOT NULL,  -- when the market reopens: identifies the closed session, and when this expires
+  ticker TEXT NOT NULL,
+  xstock_ticker TEXT NOT NULL,
+  usd_amount REAL NOT NULL,
+  shares REAL NOT NULL,
+  live_price REAL NOT NULL,
+  ref_close REAL NOT NULL,
+  gap_pct REAL NOT NULL,
+  reason TEXT NOT NULL,
+  -- withdrawn = the price recovered or the holding was sold before anyone decided
+  status TEXT NOT NULL CHECK (status IN ('pending', 'executing', 'executed', 'declined', 'expired', 'withdrawn')),
+  blocked_reason TEXT,           -- why it couldn't run yet
+  decided_by TEXT CHECK (decided_by IN ('user', 'auto')),
+  created_ts INTEGER NOT NULL,
+  decided_ts INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_hedge_proposals_session ON hedge_proposals (session_end, xstock_ticker);
+
 -- Periodic gap readings, kept so /status and the Monday reconciliation can show
 -- "here's what happened while the market was closed" instead of just the instant value.
 CREATE TABLE IF NOT EXISTS gap_snapshots (

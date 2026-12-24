@@ -185,6 +185,50 @@ others with one key.
 - **One person only.** A Personal key reaches its owner's accounts. Offering this to other people needs a
   SnapTrade Commercial key, user logins and hosting.
 
+## Automatic protection
+
+While the market is closed, Gap Guard can hedge a falling holding for you. You choose how much to trust it:
+
+| Permission | What happens |
+| --- | --- |
+| Approve (default) | It proposes a hedge and waits for your yes. |
+| Auto | It opens the hedge by itself, within your limits. |
+| Off | Alerts only. |
+
+**It only works in simulation.** In `mainnet-live` it does nothing, whatever the setting says.
+
+- **When it acts.** A holding is down by the alert threshold (default 2%) against the last close, on two checks
+  in a row. It never acts on a rise, or in the last 15 minutes before the open.
+- **How much.** `hedgePct` of the holding's value (default 50%), then cut to the per-hedge and daily limits.
+- **Once per holding per closed session.** A no is final until the market has opened and closed again, and small
+  hedges can't add up past the per-hedge limit.
+- **One yes covers the round trip.** The hedge closes by itself when the market reopens, or at the next start if
+  the app was off. Hedges you opened by hand are left alone.
+- **A yes is checked again when you give it.** If the price has recovered or the holding is gone, nothing
+  happens. The amount can be lower than the one shown, never higher.
+- **Even on Auto, it asks** when a drop is over 20% (possibly a stock split or a wrong price), or when a brokerage
+  account couldn't be read, so the share count may be old.
+- **Pause stops everything**, including the automatic close, so open hedges stay open until you resume.
+- **Only SPY, QQQ, NVDA and TSLA** can be hedged, because those are what Kamino lends. Others are watched only.
+
+`npm run demo` starts a separate copy on http://127.0.0.1:8795 with sample holdings, a pretend Saturday and a
+pretend 3.5% drop, so there is something to approve. It doesn't touch your data.
+
+### Would it have helped?
+
+`npm run backtest:protection` replays the rule on past prices. For SPY, QQQ, NVDA and TSLA over the 3 months to
+24 Dec 2026 (256 closed sessions), per $100 hedged and before fees:
+
+| Drop that triggers it | Hedges | Made money | Average | Best | Worst |
+| --- | --- | --- | --- | --- | --- |
+| 1% | 76 | 38 | +$0.29 | +$11.04 | -$7.01 |
+| 1.5% | 48 | 23 | +$0.44 | +$11.04 | -$5.90 |
+| 2% | 34 | 18 | +$0.40 | +$7.73 | -$5.17 |
+| 3% | 18 | 9 | -$0.07 | +$4.18 | -$5.17 |
+
+That is about a coin flip, and too few hedges to call the average a profit. Read it as insurance: it limits a
+fall that continues, and costs money when the price bounces back. It can't recover the drop that triggered it.
+
 ## Telegram commands
 
 Optional — leave the token blank to run dashboard-only.
@@ -196,6 +240,8 @@ Optional — leave the token blank to run dashboard-only.
 | `/status` | Market state, live gap and exposure per holding, and open shorts |
 | `/hedge <TICKER> <USD>` | Open a short: real in `mainnet-live`, simulated otherwise |
 | `/unwind <TICKER> <USD\|all>` | Close some or all of a short |
+| `/protect ask\|auto\|off` | How much automatic protection may do by itself |
+| `/approve <ID>`, `/decline <ID>` | Answer a proposed hedge |
 | `/report` | Reconciliation for the most recent close → open |
 | `/wallet` | Hot wallet address, SOL and USDC balances |
 | `/pause`, `/resume` | Kill switch |
@@ -333,7 +379,6 @@ documented rather than silently "fixed".
   Jupiter USD price can be off by that multiplier.
 - **`/report` uses current share counts**, not your holdings as they were during the closed session.
   It counts a hedge only in the close → open window where it was placed.
-- **Early-close half days aren't modeled.**
 - **The automatic post-open report lives in memory** — after a restart, run `/report` manually.
 
 ## Tests
@@ -346,7 +391,8 @@ npm run fork:e2e   # full hedge cycle against a local mainnet fork
 
 Unit tests cover:
 - the dashboard request guard (CSRF, DNS rebinding, cross-origin, loopback)
-- the market clock (session boundaries, holiday observance)
+- the market clock (session boundaries, holidays, half days)
+- automatic protection: permissions, limits, double approval, price recovery, closing after the reopening
 - hedge P&L accounting
 - close → open window selection and tape lookups
 - brokerage import: request signing, which positions are covered, and syncs that fail, shrink or disconnect
@@ -369,6 +415,12 @@ Unit tests cover:
 - `src/brokerage/snaptrade.ts`: read-only SnapTrade client and request signing.
 - `src/brokerage/classify.ts`: splits positions into the ones Gap Guard can watch and the ones it can't.
 - `src/brokerage/sync.ts`, `src/brokerage/store.ts`: the periodic sync, and applying it to the database.
+
+**Automatic protection**
+- `src/protection/plan.ts`: whether a holding needs a hedge right now, and how big.
+- `src/protection/engine.ts`: the periodic check, approvals, and closing after the reopening.
+- `src/protection/proposals.ts`: stored proposals and what was decided.
+- `scripts/demo.ts`, `scripts/backtest-protection.ts`: the pretend weekend, and the replay on past prices.
 
 **Hedging**
 - `src/hedge/executor.ts`: opens and closes shorts (live) or records them (dry-run).

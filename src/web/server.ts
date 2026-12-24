@@ -4,7 +4,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, isLiveMode } from "../config.js";
 import { logger } from "../logger.js";
-import type { SettingsStore } from "../settings.js";
+import { InvalidSettingError, type Settings, type SettingsStore } from "../settings.js";
+import { ProtectionError, type Protection } from "../protection/engine.js";
 import { formatCountdown, getMarketState } from "../market/clock.js";
 import { getGapReading } from "../market/gap.js";
 import { getLivePrice } from "../market/priceFeed.js";
@@ -65,6 +66,15 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   }
   if (chunks.length === 0) return {};
   return JSON.parse(Buffer.concat(chunks).toString("utf-8")) as Record<string, unknown>;
+}
+
+function numberIn(value: unknown, min: number, max: number, what: string): number {
+  if (typeof value !== "number" || !(value >= min && value <= max)) throw new InvalidSettingError(`${what} must be a number from ${min} to ${max}.`);
+  return value;
+}
+
+function isRefusal(err: unknown): boolean {
+  return [RiskLimitError, ProtectionError, InvalidSettingError, SyntaxError].some((type) => err instanceof type);
 }
 
 function header(req: IncomingMessage, name: string): string | undefined {
@@ -135,7 +145,7 @@ async function shortsView(): Promise<{
   }
 }
 
-async function buildState(settingsStore: SettingsStore): Promise<unknown> {
+async function buildState(settingsStore: SettingsStore, protection: Protection): Promise<unknown> {
   const market = getMarketState();
   const settings = settingsStore.get();
 
@@ -167,7 +177,12 @@ async function buildState(settingsStore: SettingsStore): Promise<unknown> {
       countdown: formatCountdown(market.msUntilNextTransition),
       nextTransition: market.nextTransition.toISOString(),
     },
-    holdings,
+    holdings: holdings.map((h) => ({
+      ...h,
+      protection: protection.holdingView(h.ticker, h.xstockTicker, shorts.positions.find((p) => p.ticker === h.xstockTicker)?.usd ?? 0),
+    })),
+    permission: protection.permissionView(),
+    proposals: protection.proposalsView(),
     totalExposure: holdings.reduce((sum, h) => sum + (h.exposure ?? 0), 0),
     brokerage: { enabled: brokerageEnabled, accounts: listBrokerAccounts(), error: lastSyncError() },
     shorts,
@@ -202,7 +217,7 @@ async function buildReport(): Promise<Array<Reconciliation | { xstockTicker: str
  * Binds to 127.0.0.1 only, and mutating routes additionally require a loopback client, because
  * these endpoints can sign transactions in mainnet-live.
  */
-export function startWebServer(settingsStore: SettingsStore): () => void {
+export function startWebServer(settingsStore: SettingsStore, protection: Protection): () => void {
   const page = join(__dirname, "index.html");
 
   const server = createServer((req, res) => {
@@ -229,7 +244,7 @@ export function startWebServer(settingsStore: SettingsStore): () => void {
           res.end(readFileSync(page, "utf-8"));
           return;
         }
-        if (route === "GET /api/state") return json(res, 200, await buildState(settingsStore));
+        if (route === "GET /api/state") return json(res, 200, await buildState(settingsStore, protection));
         if (route === "GET /api/report") return json(res, 200, await buildReport());
         if (route === "GET /api/session") return json(res, 200, await buildSession());
 
@@ -269,6 +284,33 @@ export function startWebServer(settingsStore: SettingsStore): () => void {
 
           if (url.pathname === "/api/brokerage/sync") return json(res, 200, await syncNow());
 
+          if (url.pathname === "/api/permission") {
+            const mode = body.mode ?? settingsStore.get().protectionMode;
+            if (mode !== "off" && mode !== "approve" && mode !== "auto") return json(res, 400, { error: "mode must be off, approve or auto" });
+            const hedgePct = body.hedgePct === undefined ? undefined : numberIn(body.hedgePct, 1, 100, "The share to hedge");
+            protection.setMode(mode, hedgePct);
+            return json(res, 200, protection.permissionView());
+          }
+
+          if (url.pathname === "/api/proposals/approve" || url.pathname === "/api/proposals/decline") {
+            const id = Number(body.id);
+            if (!Number.isInteger(id)) return json(res, 400, { error: "id is required" });
+            if (url.pathname.endsWith("approve")) return json(res, 200, await protection.approve(id));
+            protection.decline(id);
+            return json(res, 200, { declined: true });
+          }
+
+          if (url.pathname === "/api/limits") {
+            const changes: Partial<Settings> = {};
+            if (body.maxUsdPerHedge !== undefined) changes.maxUsdPerHedge = numberIn(body.maxUsdPerHedge, 1, 1_000_000, "The per-hedge limit");
+            if (body.maxDailyUsd !== undefined) changes.maxDailyUsd = numberIn(body.maxDailyUsd, 1, 1_000_000, "The daily limit");
+            if (body.gapAlertThresholdPct !== undefined) changes.gapAlertThresholdPct = numberIn(body.gapAlertThresholdPct, 0.1, 50, "The drop that triggers a hedge");
+            settingsStore.update(changes);
+            logger.warn({ changes }, "limits changed from dashboard");
+            const { maxUsdPerHedge, maxDailyUsd, gapAlertThresholdPct } = settingsStore.get();
+            return json(res, 200, { maxUsdPerHedge, maxDailyUsd, gapAlertThresholdPct });
+          }
+
           if (url.pathname === "/api/pause") {
             const paused = Boolean(body.paused);
             settingsStore.set("paused", paused);
@@ -280,7 +322,7 @@ export function startWebServer(settingsStore: SettingsStore): () => void {
         json(res, 404, { error: "no such route" });
       } catch (err) {
         // Refusals and bad input are the caller's problem; anything else is ours.
-        const status = err instanceof RiskLimitError || err instanceof SyntaxError ? 400 : err instanceof SnapTradeError ? 502 : 500;
+        const status = isRefusal(err) ? 400 : err instanceof SnapTradeError ? 502 : 500;
         logger.warn({ err, route, status }, "dashboard request failed");
         json(res, status, { error: errMessage(err) });
       }
