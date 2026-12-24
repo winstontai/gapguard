@@ -121,8 +121,7 @@ export function planHedge(input: PlanInput): Plan {
     usdAmount,
     costUsd: hedgeCostUsd(position.ticker, usdAmount, (session.reopenAt - session.closeAt) / HOUR_MS),
     reason:
-      `${position.ticker} usually moves about ${risk.sizePct.toFixed(1)}% before the next open on a night like this, ` +
-      `more than on ${Math.round(risk.calmerPct)}% of nights in the past year. ` +
+      `${position.ticker} stays within about ${risk.sizePct.toFixed(1)}% on most nights like this, a wider range than on ${Math.round(risk.calmerPct)}% of nights in the past year. ` +
       `This hedges ${share < 1 ? "less than 1" : share.toFixed(0)}% of your ${position.ticker}${limited}.`,
     needsPerson: doubts.join(" ") || null,
   };

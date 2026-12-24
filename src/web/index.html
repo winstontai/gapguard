@@ -75,8 +75,8 @@
   .link-row button { min-height: 32px; padding: 2px 12px; font-size: 14px; border-radius: 10px; }
   .wide { width: 100%; margin-top: 14px; padding-inline: 8px; font-size: 14.5px; } #walletSlot button { width: 100%; }
   .deck { display: grid; grid-template-columns: minmax(280px, 310px) minmax(0, 1fr) minmax(300px, 340px); gap: 18px; align-items: start; min-width: 0; }
-  #guard { grid-column: 3; grid-row: 1 / span 2; } #chart { grid-column: 1 / 3; } #history { grid-column: 1 / -1; }
-  .deck { grid-template-rows: auto 1fr; }
+  #guard { grid-column: 3; grid-row: 1 / span 3; } #chart, #history { grid-column: 1 / 3; } .deck.fresh #history { grid-column: 1 / -1; }
+  .deck { grid-template-rows: auto auto 1fr; }
   .deck.fresh { grid-template-columns: minmax(0, 1fr) minmax(320px, 440px); } .deck.fresh #guard, .deck.fresh #stocksSection { display: none; } .deck.fresh h1.words { max-width: 8.2em; font-size: clamp(15px, 5cqw, 23px); }
   #middle { display: grid; gap: 14px; }
 
@@ -93,7 +93,7 @@
   .steps li::before { content: counter(step); position: absolute; left: 0; top: -2px; width: 32px; height: 32px; display: grid; place-content: center; background: var(--raised); border-radius: 50%; font-weight: 600; }
   .steps li.done::before { content: "✓"; background: var(--gain); color: #0f2419; } .steps .actions { margin-top: 10px; }
 
-  .trade { grid-template-columns: minmax(0, 1fr) 130px 120px 130px; } .trade b { font-size: 16px; } .trade .result { font-size: 18px; font-weight: 600; }
+  .trade { grid-template-columns: minmax(0, 1fr) 105px 80px 90px; } .trade b { font-size: 16px; } .trade .result { font-size: 18px; font-weight: 600; }
   .tag { display: inline-block; margin-left: 6px; padding: 1px 9px; border-radius: 9px; background: var(--raised); font-size: 13px; color: var(--soft); } .tag.real { background: var(--red); color: #fff; }
   #historyTotal b { font-size: 21px; }
   details { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; } summary { cursor: pointer; font-weight: 600; } details > div { margin-top: 10px; }
@@ -120,6 +120,7 @@
   /* The question */
   #ask { display: grid; gap: 14px; }
   .ask { background: #29261f; border-radius: 16px; padding: 18px; }
+  .ask.agreed { background: var(--raised); } .ask.agreed .quiet { background: #323c4d; }
   .ask h2 { font-size: 20px; } .ask p { margin-top: 8px; }
   .outcomes { margin: 14px 0 0; border-top: 1px solid #413a2c; }
   .outcomes div { font-size: 14.5px; display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px solid #413a2c; }
@@ -173,7 +174,7 @@
   section, #guard { scroll-margin-top: 82px; }
   @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
   @media (max-width: 1420px) {
-    .deck { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); } #middle { grid-column: 1; } #guard { grid-column: 2; grid-row: 1 / span 2; } #chart { grid-column: 1 / -1; } .deck:not(.fresh) #core { width: min(100%, 320px); } #core text { font-size: 20px; } .deck.fresh #middle { grid-column: 1; }
+    .deck { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); } #middle { grid-column: 1; } .deck { grid-template-rows: auto 1fr; } #guard { grid-column: 2; grid-row: 1 / span 2; } #chart, #history { grid-column: 1 / -1; } .deck:not(.fresh) #core { width: min(100%, 320px); } #core text { font-size: 20px; } .deck.fresh #middle { grid-column: 1; }
     #stocksSection { grid-column: 1; grid-row: 2; } #middle { grid-row: 1; }
   }
   @media (max-width: 980px) {
@@ -226,7 +227,7 @@
     <section class="panel" aria-label="Permission">
         <fieldset id="modes" hidden>
           <legend><h2>What Gap Guard may do</h2></legend>
-          <label class="mode"><input type="radio" name="mode" value="approve" />Ask me first<span>It suggests a hedge before a risky night and waits for your yes.</span></label>
+          <label class="mode"><input type="radio" name="mode" value="approve" />Ask me first<span>It suggests a hedge before the close and waits for your yes.</span></label>
           <label class="mode"><input type="radio" name="mode" value="auto" />Act on its own<span>It opens and closes hedges within your limits, without asking.</span></label>
           <label class="mode"><input type="radio" name="mode" value="off" />Only watch<span>It shows you the moves and never suggests a hedge.</span></label>
         </fieldset>
