@@ -26,7 +26,9 @@ const chain = vi.hoisted(() => ({
   ops: [] as string[],
   outcomes: new Map<string, string>(),
   fault: null as { op: string; fault: string } | null,
-  owner: "owner-1",
+  owner: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+  /** The lender can't pay the security out together with the repayment. */
+  securityStuck: false,
 }));
 
 // One class identity across restarts, so instanceof keeps working in the reloaded modules.
@@ -60,9 +62,9 @@ vi.mock("../src/wallet/send.js", async (original) => {
   const actual = await original<typeof import("../src/wallet/send.js")>();
   return { ...actual, TxRejectedError, getTxOutcome: async (_: unknown, sig: string) => chain.outcomes.get(sig) ?? "expired" };
 });
-vi.mock("../src/market/gap.js", () => ({ getGapReading: async () => ({ livePrice: PRICE, gapPct: 1 }) }));
+vi.mock("../src/market/gap.js", () => ({ getGapReading: async () => ({ livePrice: PRICE, token: { usd: PRICE, shares: 1 }, gapPct: 1 }) }));
 vi.mock("../src/market/priceFeed.js", () => ({
-  getLivePrice: async () => ({ usdPrice: PRICE }),
+  getLivePrice: async () => ({ usdPrice: PRICE, token: { usd: PRICE, shares: 1 } }),
   getLivePrices: async () => new Map(),
 }));
 vi.mock("../src/hedge/jupiter.js", () => ({
@@ -72,9 +74,9 @@ vi.mock("../src/hedge/jupiter.js", () => ({
     const out = input === USDC ? (amount * 100n) / BigInt(PRICE) : (amount * BigInt(PRICE)) / 100n;
     return { inputMint: input, inAmount: `${amount}`, outAmount: `${out}`, otherAmountThreshold: `${out}` };
   },
-  executeSwap: async (_c: unknown, _k: unknown, q: { inputMint: string; inAmount: string; outAmount: string }, onSigned?: OnSigned) => {
+  executeSwap: async (_w: unknown, q: { inputMint: string; inAmount: string; outAmount: string }, _text: string, onSigned?: OnSigned) => {
     const selling = q.inputMint !== USDC;
-    const signature = await send(
+    return send(
       selling ? "sell" : "buyback",
       () => {
         if (selling && chain.xstock < BigInt(q.inAmount)) throw new Error("insufficient xStock");
@@ -83,11 +85,10 @@ vi.mock("../src/hedge/jupiter.js", () => ({
       },
       onSigned
     );
-    return { signature };
   },
 }));
 vi.mock("../src/hedge/kamino.js", () => ({
-  getKaminoAccount: async (_: string, [mint]: string[]) => ({ debts: new Map([[mint, Number(chain.debt) / 1e8]]) }),
+  getKaminoAccount: async (_: string, [mint]: string[]) => ({ collateralUsd: chain.collateral, debtUsd: (Number(chain.debt) / 1e8) * PRICE, debts: new Map([[mint, Number(chain.debt) / 1e8]]) }),
   getShortContext: async (_: string, mint: string) => ({
     borrowable: true,
     availableQty: 1e6,
@@ -100,7 +101,7 @@ vi.mock("../src/hedge/kamino.js", () => ({
       debts: chain.debt > 0n ? new Map([[mint, Number(chain.debt) / 1e8]]) : new Map(),
     },
   }),
-  executeKaminoOp: async (op: { kind: string; qtyBase: bigint | "all"; depositUsdcBase: bigint }, onSigned?: OnSigned) => {
+  executeKaminoOp: async (_w: unknown, op: { kind: string; qtyBase: bigint | "all"; depositUsdcBase: bigint }, _text: string, onSigned?: OnSigned) => {
     if (op.kind === "borrow") {
       return send("borrow", () => {
         chain.debt += op.qtyBase as bigint;
@@ -109,18 +110,21 @@ vi.mock("../src/hedge/kamino.js", () => ({
         chain.collateral += Number(op.depositUsdcBase) / 1e6;
       }, onSigned);
     }
-    if (op.kind === "repay") {
+    const takeSecurity = () => {
+      chain.usdc += BigInt(Math.round(chain.collateral * 1e6));
+      chain.collateral = 0;
+    };
+    if (op.kind === "repayAndWithdraw" && chain.securityStuck) throw new TxRejectedError("not enough liquidity");
+    if (op.kind === "repay" || op.kind === "repayAndWithdraw") {
       return send("repay", () => {
-        const amount = op.qtyBase === "all" ? chain.debt : op.qtyBase;
+        const amount = op.kind === "repayAndWithdraw" || op.qtyBase === "all" ? chain.debt : op.qtyBase;
         if (chain.xstock < amount) throw new Error("insufficient xStock");
         chain.debt -= amount;
         chain.xstock -= amount;
+        if (op.kind === "repayAndWithdraw") takeSecurity();
       }, onSigned);
     }
-    return send("withdraw", () => {
-      chain.usdc += BigInt(Math.round(chain.collateral * 1e6));
-      chain.collateral = 0;
-    }, onSigned);
+    return send("withdraw", takeSecurity, onSigned);
   },
 }));
 
@@ -145,6 +149,7 @@ const statuses = (app: App) => app.listRecentHedges(10).map((h) => h.status);
 beforeEach(() => {
   Object.assign(process.env, {
     RUN_MODE: "mainnet-live",
+    TEST_WALLET: "true",
     WALLET_PRIVATE_KEY: "unused-by-the-simulated-chain",
     SOLANA_RPC_URL: "http://127.0.0.1:1",
     SOLANA_WS_URL: "ws://127.0.0.1:1",
@@ -154,7 +159,7 @@ beforeEach(() => {
     LOG_LEVEL: "silent",
     DATABASE_PATH: join(mkdtempSync(join(tmpdir(), "gapguard-")), "test.sqlite"),
   });
-  Object.assign(chain, { usdc: 500_000_000n, xstock: 0n, debt: 0n, collateral: 0, ops: [], fault: null, owner: "owner-1" });
+  Object.assign(chain, { usdc: 500_000_000n, xstock: 0n, debt: 0n, collateral: 0, ops: [], fault: null, owner: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM", securityStuck: false });
   chain.outcomes.clear();
 });
 
@@ -248,6 +253,7 @@ describe("opening a short, interrupted", () => {
   it("opens nothing new while stock was bought back but the loan wasn't repaid", async () => {
     const app = await boot();
     await runUntilStopped(app, "open", 50);
+    chain.securityStuck = true; // the first way of repaying fails, and then the second
     chain.fault = { op: "repay", fault: "reject" };
     await runUntilStopped(app, "unwind", "all");
     await expect(app.recordHedge("open", "QQQX", 10, settings, "test")).rejects.toThrow(/stopped halfway/);
@@ -265,7 +271,7 @@ describe("opening a short, interrupted", () => {
   it("will not act from a different wallet", async () => {
     chain.fault = { op: "sell", fault: "crash-before-send" };
     await runUntilStopped(await boot(), "open", 50);
-    chain.owner = "owner-2";
+    chain.owner = "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1";
     expect((await (await boot()).recoverInterruptedHedges(settings))[0]?.outcome).toBe("stopped");
     expect(chain.ops).toEqual(["borrow"]);
   });
@@ -287,9 +293,22 @@ describe("closing a short, interrupted", () => {
     ["buyback", "crash-after-landing"],
     ["repay", "crash-before-send"],
     ["repay", "crash-after-landing"],
+  ])("finishes a full unwind after %s %s, without repeating a step", async (op, fault) => {
+    chain.fault = { op, fault };
+    await runUntilStopped(await boot(), "unwind", "all");
+    const app = await boot();
+    expect((await app.recoverInterruptedHedges(settings))[0]?.outcome).toBe("completed");
+    expect(chain.ops).toEqual(["buyback", "repay"]);
+    expect(chain).toMatchObject({ debt: 0n, collateral: 0 });
+    expect(app.listRecentHedges(1)[0]?.usdAmount).toBeCloseTo(50, 0);
+  });
+
+  it.each([
+    ["repay", "crash-after-landing"],
     ["withdraw", "crash-before-send"],
     ["withdraw", "crash-after-landing"],
-  ])("finishes a full unwind after %s %s, without repeating a step", async (op, fault) => {
+  ])("repays first when the security can't come back with it, and finishes after %s %s", async (op, fault) => {
+    chain.securityStuck = true;
     chain.fault = { op, fault };
     await runUntilStopped(await boot(), "unwind", "all");
     const app = await boot();
@@ -317,6 +336,15 @@ describe("closing a short, interrupted", () => {
 });
 
 describe("without a crash", () => {
+  it("still repays the loan when the security can't come back with it", async () => {
+    const app = await boot();
+    await app.recordHedge("open", "QQQX", 50, settings, "test");
+    chain.securityStuck = true;
+    await app.recordHedge("unwind", "QQQX", "all", settings, "test");
+    expect(chain.ops).toEqual(["borrow", "sell", "buyback", "repay", "withdraw"]);
+    expect(statuses(app)).toEqual(["confirmed", "confirmed"]);
+  });
+
   it("carries on when the connection drops but the transaction landed", async () => {
     chain.fault = { op: "borrow", fault: "timeout-after-landing" };
     const app = await boot();

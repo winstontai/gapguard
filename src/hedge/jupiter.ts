@@ -1,10 +1,12 @@
-import { VersionedTransaction, type Connection, type Keypair, type PublicKey } from "@solana/web3.js";
+import { TransactionMessage, VersionedTransaction, type Connection, type PublicKey } from "@solana/web3.js";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
 import { fetchPatiently } from "../market/http.js";
-import { sendAndConfirmRaw, type OnSigned } from "../wallet/send.js";
+import { getConnection } from "../wallet/connection.js";
+import { buildFor, loadTables, sendBuilt, withMoreCompute, type BuiltTx, type HedgeWallet } from "../wallet/hedgeWallet.js";
+import type { OnSigned } from "../wallet/send.js";
 import { RiskLimitError } from "./riskLimits.js";
-import { checkSwapContents, checkSwapEffects } from "./swapCheck.js";
+import { checkSwapContents, checkSwapEffects, loadAccountKeys } from "./swapCheck.js";
 
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
@@ -86,12 +88,8 @@ export async function getQuote(
   };
 }
 
-export interface SwapResult {
-  signature: string;
-}
-
 /** Has Jupiter build the swap, and refuses it unless it contains that swap and nothing else. */
-async function buildSwap(connection: Connection, owner: PublicKey, quote: JupiterQuote) {
+async function fetchSwap(connection: Connection, owner: PublicKey, quote: JupiterQuote) {
   // Safe to ask again: this only builds a transaction. Nothing is signed or sent here.
   const res = await fetchPatiently(`${config.JUPITER_SWAP_BASE_URL}/swap`, {
     method: "POST",
@@ -119,29 +117,42 @@ async function buildSwap(connection: Connection, owner: PublicKey, quote: Jupite
 
 /** Finds out whether a swap would be refused, before a loan is taken out for it. Signs nothing. */
 export async function precheckSwap(connection: Connection, owner: PublicKey, quote: JupiterQuote): Promise<void> {
-  await buildSwap(connection, owner, quote);
+  await fetchSwap(connection, owner, quote);
 }
 
+/** What a smart wallet adds to the compute a swap needs. */
+const SMART_WALLET_UNITS = 60_000;
+
 /**
- * Builds, checks, signs, sends, and confirms a swap for the given quote. Caller must have already
- * checked RiskLimits. A RiskLimitError means the transaction was refused and never signed.
+ * Builds and checks a swap for this wallet, ready to sign. With `checkLater`, the test run happens right
+ * before sending: for a swap that only works once an earlier transaction has landed.
  */
-export async function executeSwap(
-  connection: Connection,
-  keypair: Keypair,
-  quote: JupiterQuote,
-  onSigned?: OnSigned
-): Promise<SwapResult> {
-  const { tx, keys } = await buildSwap(connection, keypair.publicKey, quote);
-  await checkSwapEffects(connection, tx, keys, keypair.publicKey, quote);
-  // Jupiter stamps the transaction with a mainnet blockhash. Re-stamp it with one from the RPC we
-  // actually send to: fresher on mainnet, and required when pointed at a local fork.
-  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
-  tx.message.recentBlockhash = blockhash;
-  tx.sign([keypair]);
+export async function prepareSwap(wallet: HedgeWallet, quote: JupiterQuote, text: string, checkLater = false): Promise<BuiltTx> {
+  const connection = getConnection();
+  const { tx } = await fetchSwap(connection, wallet.owner, quote);
+  const tables = await loadTables(connection, tx.message.addressTableLookups.map((l) => l.accountKey));
+  let built: BuiltTx;
+  if (wallet.wrap) {
+    const { instructions } = TransactionMessage.decompile(tx.message, { addressLookupTableAccounts: tables });
+    built = await buildFor(wallet, withMoreCompute(instructions, SMART_WALLET_UNITS), tables, text);
+  } else {
+    // Jupiter stamps the transaction with a mainnet blockhash. Re-stamp it with one from the RPC we
+    // actually send to: fresher on mainnet, and required when pointed at a local fork.
+    const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+    tx.message.recentBlockhash = blockhash;
+    built = { tx, tables, blockhash, lastValidBlockHeight, text };
+  }
+  const check = async (checked: VersionedTransaction) =>
+    checkSwapEffects(connection, checked, await loadAccountKeys(connection, checked), wallet.owner, quote, wallet.feePayer);
+  if (checkLater) return { ...built, check };
+  await check(built.tx);
+  return built;
+}
 
-  const signature = await sendAndConfirmRaw(connection, tx.serialize(), blockhash, lastValidBlockHeight, onSigned);
-
+/** Builds, checks, signs, sends and confirms a swap. A RiskLimitError means it was refused and never sent. */
+export async function executeSwap(wallet: HedgeWallet, quote: JupiterQuote, text: string, onSigned?: OnSigned): Promise<string> {
+  const [signed] = await wallet.sign([await prepareSwap(wallet, quote, text)]);
+  const signature = await sendBuilt(signed!, onSigned);
   logger.info({ signature }, "swap confirmed");
-  return { signature };
+  return signature;
 }

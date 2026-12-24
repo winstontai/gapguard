@@ -8,7 +8,9 @@ import type { OnSigned } from "../src/wallet/send.js";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const s = vi.hoisted(() => ({
+  /** Per raw token, as Kamino has it. */
   live: 100,
+  shares: 1,
   oracle: 100,
   /** What Jupiter actually trades at. */
   market: 100,
@@ -31,13 +33,13 @@ function send(op: string, onSigned?: OnSigned): string {
 }
 
 vi.mock("../src/wallet/connection.js", () => ({ getConnection: () => ({}) }));
-vi.mock("../src/wallet/keypair.js", () => ({ loadKeypair: () => ({ publicKey: { toBase58: () => "owner" } }) }));
+vi.mock("../src/wallet/keypair.js", () => ({ loadKeypair: () => ({ publicKey: { toBase58: () => "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" } }) }));
 vi.mock("../src/wallet/balances.js", () => ({ getRawTokenBalance: async (_: unknown, mint: string) => (mint === USDC ? 10n ** 12n : 0n) }));
 vi.mock("../src/market/gap.js", () => ({
   getGapReading: async () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     s.onPrice?.();
-    return { livePrice: s.live, gapPct: 1 };
+    return { livePrice: s.live / s.shares, token: { usd: s.live, shares: s.shares }, gapPct: 1 };
   },
 }));
 vi.mock("../src/hedge/jupiter.js", () => ({
@@ -50,13 +52,14 @@ vi.mock("../src/hedge/jupiter.js", () => ({
   precheckSwap: async () => {
     if (s.precheckFails) throw new (await import("../src/hedge/riskLimits.js")).RiskLimitError("not signed");
   },
-  executeSwap: async (_c: unknown, _k: unknown, q: { inputMint: string; inAmount: string }, onSigned?: OnSigned) => {
+  executeSwap: async (_w: unknown, q: { inputMint: string; inAmount: string }, _text: string, onSigned?: OnSigned) => {
     const signature = send(q.inputMint === USDC ? "buyback" : "sell", onSigned);
     if (q.inputMint === USDC) s.spentUsdc += BigInt(q.inAmount);
-    return { signature };
+    return signature;
   },
 }));
 vi.mock("../src/hedge/kamino.js", () => ({
+  getKaminoAccount: async (_: string, [mint]: string[]) => ({ collateralUsd: 0, debtUsd: s.loanUsd, debts: new Map([[mint, Number(s.debt) / 1e8]]) }),
   getShortContext: async (_: string, mint: string) => ({
     borrowable: true,
     availableQty: 1e6,
@@ -64,8 +67,8 @@ vi.mock("../src/hedge/kamino.js", () => ({
     oraclePriceUsd: s.oracle,
     account: { collateralUsd: 0, debtUsd: s.loanUsd, debtUsdBorrowFactorAdjusted: 0, debts: s.debt > 0n ? new Map([[mint, Number(s.debt) / 1e8]]) : new Map() },
   }),
-  executeKaminoOp: async (op: { kind: string; qtyBase: bigint }, onSigned?: OnSigned) => {
-    const signature = send(op.kind, onSigned);
+  executeKaminoOp: async (_w: unknown, op: { kind: string; qtyBase: bigint }, _text: string, onSigned?: OnSigned) => {
+    const signature = send(op.kind === "repayAndWithdraw" ? "repay" : op.kind, onSigned);
     if (op.kind === "borrow") s.borrowed += op.qtyBase;
     return signature;
   },
@@ -90,6 +93,7 @@ async function boot(mode: "mainnet-live" | "mainnet-dry-run") {
 
 beforeEach(() => {
   Object.assign(process.env, {
+    TEST_WALLET: "true",
     WALLET_PRIVATE_KEY: "unused-by-the-simulated-chain",
     SOLANA_RPC_URL: "http://127.0.0.1:1",
     SOLANA_WS_URL: "ws://127.0.0.1:1",
@@ -99,7 +103,7 @@ beforeEach(() => {
     LOG_LEVEL: "silent",
     DATABASE_PATH: join(mkdtempSync(join(tmpdir(), "gapguard-")), "test.sqlite"),
   });
-  Object.assign(s, { live: 100, oracle: 100, market: 100, debt: 0n, loanUsd: 0, ops: [], borrowed: 0n, spentUsdc: 0n, onPrice: null, onSign: null, precheckFails: false });
+  Object.assign(s, { live: 100, shares: 1, oracle: 100, market: 100, debt: 0n, loanUsd: 0, ops: [], borrowed: 0n, spentUsdc: 0n, onPrice: null, onSign: null, precheckFails: false });
   s.settings = { maxUsdPerHedge: 100, maxDailyUsd: 500, minSecondsBetweenHedges: 0, gapAlertThresholdPct: 2, paused: false } as Settings;
 });
 
@@ -238,5 +242,28 @@ describe("prices", () => {
     Object.assign(s, { market: 120, debt: 50_000_000n });
     const app = await boot("mainnet-live");
     await app.expectRefused(app.hedge("unwind", "all"), /above the \$100.00 market price/);
+  });
+});
+
+describe("an xStock that stands for more than one share", () => {
+  // One raw token is worth $100 and stands for 1.25 shares of $80.
+  beforeEach(() => void Object.assign(s, { shares: 1.25 }));
+
+  it("is borrowed by what a token is worth, and recorded per share", async () => {
+    const app = await boot("mainnet-live");
+    const opened = await app.hedge("open", 50);
+    expect(Number(s.borrowed) / 1e8).toBeCloseTo(0.5, 6);
+    expect(opened.priceUsd).toBeCloseTo(80, 6);
+    const [fill] = app.listHedgeFillsBetween("QQQX", 0, Date.now() + 1);
+    expect(fill!.priceUsd).toBeCloseTo(80, 6);
+    expect(app.listHedgeSteps(1).at(-1)!.data).toMatchObject({ shares: 1.25 });
+  });
+
+  it("is worth the same in dollars when it is closed", async () => {
+    Object.assign(s, { debt: 50_000_000n });
+    const app = await boot("mainnet-live");
+    const closed = await app.hedge("unwind", "all");
+    expect(closed.priceUsd).toBeCloseTo(80, 0);
+    expect(closed.usdAmount).toBeCloseTo(50, 0);
   });
 });

@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync } from "node:fs";
+import { PublicKey } from "@solana/web3.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appUrl, config, isLiveMode, signInRequired } from "../config.js";
@@ -26,7 +27,7 @@ import {
 } from "../portfolio/db.js";
 import { recordHedge } from "../hedge/executor.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
-import { getKaminoAccount } from "../hedge/kamino.js";
+import { hedgeAddresses, hedgeWalletMode, readHedgeAccounts } from "../hedge/wallets.js";
 import {
   brokerageStatus,
   createConnectLink,
@@ -53,8 +54,8 @@ import { USDC_MINT } from "../hedge/jupiter.js";
 import { resolveTicker } from "../xstocks/resolver.js";
 import { listSupportedUnderlyingTickers, resolveXStockFor } from "../xstocks/underlying.js";
 import { getRawTokenBalance, getSolBalance } from "../wallet/balances.js";
-import { loadKeypair } from "../wallet/keypair.js";
-import { readUserWalletBalance, WalletAddressError, WalletBalanceError } from "../wallet/userWallet.js";
+import { handleWalletRoute } from "./walletRoutes.js";
+import { WalletAddressError, WalletBalanceError } from "../wallet/userWallet.js";
 import { telegramChatOf, telegramEnabled } from "../telegram/bot.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -116,9 +117,10 @@ function databaseAnswers(): boolean {
 }
 
 async function walletView(): Promise<{ address: string; sol: number; usdc: number } | null> {
-  if (currentUserId() !== OWNER_ID) return null;
+  const address = hedgeAddresses()[0];
+  if (!address) return null;
   try {
-    const owner = loadKeypair().publicKey;
+    const owner = new PublicKey(address);
     const [sol, usdc] = await Promise.all([getSolBalance(owner), getRawTokenBalance(owner, USDC_MINT)]);
     return { address: owner.toBase58(), sol, usdc: Number(usdc) / 1e6 };
   } catch (err) {
@@ -141,24 +143,23 @@ async function shortsView(): Promise<{
   try {
     if (isLiveMode) {
       const xstocks = trackedXStocks();
-      const account = await getKaminoAccount(
-        loadKeypair().publicKey.toBase58(),
-        xstocks.map((x) => x.mint)
-      );
+      const accounts = (await readHedgeAccounts(xstocks.map((x) => x.mint))).map((a) => a.account);
       const positions: ShortPositionView[] = [];
       for (const xstock of xstocks) {
-        const qty = account.debts.get(xstock.mint);
+        const qty = accounts.reduce((sum, a) => sum + (a.debts.get(xstock.mint) ?? 0), 0);
         if (!qty) continue;
-        const price = (await getLivePrice(xstock.mint))?.usdPrice ?? null;
+        const price = (await getLivePrice(xstock.mint))?.token.usd ?? null;
         positions.push({ ticker: xstock.ticker, qty, usd: price === null ? null : qty * price });
       }
+      // Each wallet has its own loan. The one closest to being liquidated is the one to show.
+      const closest = [...accounts].sort((a, b) => b.ltv / (b.liquidationLtv || 1) - a.ltv / (a.liquidationLtv || 1))[0];
       return {
         kind: "live",
-        collateralUsd: account.collateralUsd,
-        debtUsd: account.debtUsdBorrowFactorAdjusted,
-        ltv: account.ltv,
-        liquidationLtv: account.liquidationLtv,
-        risk: await readLiquidationRisk(account),
+        collateralUsd: accounts.reduce((sum, a) => sum + a.collateralUsd, 0),
+        debtUsd: accounts.reduce((sum, a) => sum + a.debtUsdBorrowFactorAdjusted, 0),
+        ltv: closest?.ltv,
+        liquidationLtv: closest?.liquidationLtv,
+        risk: closest ? await readLiquidationRisk(closest) : null,
         positions,
       };
     }
@@ -205,6 +206,7 @@ async function buildState(settingsStore: SettingsStore, protection: Protection):
   return {
     mode: config.RUN_MODE,
     live: isLiveMode,
+    walletMode: hedgeWalletMode(),
     telegram: telegramEnabled && telegramChatOf(currentUserId()) !== null,
     account: accountView(),
     market: {
@@ -263,6 +265,9 @@ const perUser = new RateLimit(240, 60_000);
 /** Each of these makes requests to someone else's service. */
 const outside = new RateLimit(20, 10 * 60_000);
 const OUTSIDE_ROUTES = new Set(["/api/brokerage/sync", "/api/brokerage/connect", "/api/wallet/balance", "/api/account/telegram"]);
+
+/** Linking a wallet, or giving Gap Guard its own way into one. Taking that away again never needs a password. */
+const WALLET_ROUTES_CONFIRMED = new Set(["/api/wallet/prove/finish", "/api/wallet/limited/create"]);
 
 /** Nothing may load from, or be sent to, anywhere but this dashboard, and no other site may show it inside its own page. */
 const CONTENT_SECURITY_POLICY = [
@@ -345,8 +350,10 @@ async function handleApi(
 
   if (url.pathname === "/api/brokerage/sync") return syncNow();
 
-  // A read, but a POST: the address stays out of URLs, and other sites can't trigger lookups.
-  if (url.pathname === "/api/wallet/balance") return readUserWalletBalance(body.address);
+  if (url.pathname.startsWith("/api/wallet/")) {
+    if (WALLET_ROUTES_CONFIRMED.has(url.pathname)) requireConfirmed(session);
+    return handleWalletRoute(route, body);
+  }
 
   if (url.pathname === "/api/permission") {
     const current = settingsStore.get();

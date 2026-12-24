@@ -1,13 +1,16 @@
 import "dotenv/config";
 import { z } from "zod";
 
+const LOCAL_HOSTS = ["127.0.0.1", "localhost"];
+const isLocal = (url: string) => LOCAL_HOSTS.includes(new URL(url).hostname);
+
 /** Swaps and prices come from here, so nobody on the network may read or change them. */
 const secureUrl = z
   .string()
   .url()
   .refine((value) => {
     const { protocol, hostname } = new URL(value);
-    return protocol === "https:" || (protocol === "http:" && ["127.0.0.1", "localhost"].includes(hostname));
+    return protocol === "https:" || (protocol === "http:" && LOCAL_HOSTS.includes(hostname));
   }, "must be an https:// address");
 
 /** 32 random bytes in base64: `openssl rand -base64 32`. */
@@ -44,6 +47,8 @@ const envSchema = z
     SOLANA_WS_URL: z.string().url(),
     // Reads the balance of a wallet connected in the dashboard. Has to be a mainnet endpoint.
     WALLET_BALANCE_RPC_URL: secureUrl.default("https://api.mainnet-beta.solana.com"),
+    // Testing only: hedges are signed with the key below instead of a user's wallet. Needs a local copy of Solana.
+    TEST_WALLET: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
     WALLET_PRIVATE_KEY: z.string().optional().default(""),
     WALLET_KEYPAIR_PATH: z.string().optional().default(""),
     // Optional: leave both blank to run the dashboard and monitor without a Telegram bot.
@@ -83,11 +88,14 @@ const envSchema = z
     LIQUIDATION_URGENT_BUFFER_PCT: z.coerce.number().positive().default(10),
     LOG_LEVEL: z.string().default("info"),
   })
-  // Only mainnet-live ever signs, so dry-run works with no wallet at all - that keeps the
-  // "clone it and run it" path free of key generation.
-  .refine((env) => env.RUN_MODE !== "mainnet-live" || env.WALLET_PRIVATE_KEY || env.WALLET_KEYPAIR_PATH, {
-    message: "mainnet-live needs a wallet: set WALLET_PRIVATE_KEY or WALLET_KEYPAIR_PATH",
-    path: ["WALLET_PRIVATE_KEY"],
+  // A key in a file has no limits and asks nobody, so it must never reach real money.
+  .refine((env) => !env.TEST_WALLET || isLocal(env.SOLANA_RPC_URL), {
+    message: "TEST_WALLET only works with a local copy of Solana (SOLANA_RPC_URL on 127.0.0.1)",
+    path: ["TEST_WALLET"],
+  })
+  .refine((env) => !env.TEST_WALLET || env.WALLET_PRIVATE_KEY || env.WALLET_KEYPAIR_PATH, {
+    message: "TEST_WALLET needs WALLET_PRIVATE_KEY or WALLET_KEYPAIR_PATH",
+    path: ["TEST_WALLET"],
   })
   .refine((env) => !env.HOSTED || env.PUBLIC_URL, { message: "HOSTED needs the address people open, e.g. https://gapguard.example.com", path: ["PUBLIC_URL"] })
   .refine((env) => !env.HOSTED || env.ENCRYPTION_KEY, { message: "HOSTED needs a key: run `openssl rand -base64 32`", path: ["ENCRYPTION_KEY"] })
