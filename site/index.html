@@ -99,7 +99,7 @@
     <div class="cols">
       <div class="pitch">
         <h1><span>The stock market is closed 135 hours a week.</span> <span>Your stocks keep moving.</span></h1>
-        <p>Gap Guard watches your stocks through nights, weekends and holidays, shows you what has changed, and suggests a hedge when one of them falls.</p>
+        <p>Gap Guard watches your stocks through nights, weekends and holidays, shows you what has changed, and can suggest a hedge before a night that looks riskier than usual.</p>
         <div class="go"><a href="#live">See the live gaps</a><a href="#run">Run it on your computer</a></div>
       </div>
       <figure class="week">
@@ -139,8 +139,8 @@
       <figcaption>The app in practice mode, with sample holdings and prices.</figcaption>
     </figure>
     <div class="modes">
-      <div><h3>Ask me first</h3><p>It suggests a hedge, shows what it could gain or lose, and waits for your yes.</p></div>
-      <div><h3>Act on its own</h3><p>It opens and closes hedges by itself, inside the dollar limits you set.</p></div>
+      <div><h3>Ask me first</h3><p>Before a night that looks riskier than usual, it suggests a hedge up to five hours ahead of the close and waits for your yes.</p></div>
+      <div><h3>Act on its own</h3><p>It opens those hedges at the close and closes them when the market reopens, inside the dollar limits you set.</p></div>
       <div><h3>Only watch</h3><p>It shows you the moves and never suggests a hedge.</p></div>
     </div>
     <p style="margin-top:28px">Suggested and automatic hedges run in practice mode only for now, so no money moves.</p>
@@ -169,10 +169,10 @@
   <section class="side">
     <div>
       <h2>What a hedge can and can't do</h2>
-      <p>A hedge borrows the tokenized stock and sells it, so it gains if the price keeps falling. It loses if the price climbs back.</p>
+      <p>A hedge borrows the tokenized stock and sells it, so it gains if the price falls overnight. It loses if the price rises.</p>
     </div>
     <ul class="plain panel">
-      <li><h3>It is insurance, not income</h3><p>In a test on 3 months of past prices, 18 of 34 hedges made money before fees. It only offsets a fall that happens after it opens.</p></li>
+      <li><h3>It is insurance, not income</h3><p>It only offsets a fall that happens after it opens, and borrowing and trading cost money each time.</p></li>
       <li><h3>Only four can be hedged today</h3><p>SPY, QQQ, NVDA and TSLA can be borrowed. Other stocks can be watched.</p></li>
       <li><h3>It isn't available everywhere</h3><p>Kraken, for one, <a href="https://support.kraken.com/articles/xstocks-availability">doesn't offer xStocks</a> in the US, UK, Canada or Australia. You can still see the gaps there, but hedging may not be open to you.</p></li>
       <li><h3>Big weekend moves can block a hedge</h3><p>The lender's price feed can stall on a large move, just when you want the hedge most.</p></li>
