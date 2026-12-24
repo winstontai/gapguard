@@ -97,7 +97,7 @@
       const address = solanaAddress(accounts);
       if (address === current.address) return;
       if (!address) {
-        attempt++;
+        // Leaves `attempt` alone: another wallet may be waiting for approval, and that still counts.
         forget();
         render();
         return page.say(`${wallet.name} is no longer connected.`);
@@ -195,7 +195,7 @@
 
   function emptyView() {
     return [
-      el("p", { className: "prose" }, "Connect your own wallet to see its balance here. Gap Guard only gets its address. It can't move anything, and it will never ask for your recovery phrase or private key."),
+      el("p", { className: "prose" }, "Connect your own wallet to see its balance here. Gap Guard gets its address and looks up the balance on a public Solana server. It can't move anything, and it will never ask for your recovery phrase or private key."),
       el("div", { className: "actions" },
         el("button", { type: "button", className: "main", onclick: choose }, waitingFor ? `Waiting for ${waitingFor}…` : "Connect wallet")),
     ];
@@ -225,7 +225,7 @@
       <div class="right act">${found.has(name) ? `<button type="button" class="main" data-wallet="${name}">Connect</button>` : `<a href="${site}" target="_blank" rel="noreferrer">Get ${name}</a>`}</div></li>`).join("");
     const other = location.hostname === "localhost" ? "" : ` If it still doesn't show, open Gap Guard at <a href="http://localhost:${Number(location.port)}/">localhost:${Number(location.port)}</a> instead.`;
     page.ask(`<h2 id="dialogTitle">Connect your wallet</h2>
-      <p>Your wallet asks you to approve. Gap Guard gets your address and nothing more.</p>
+      <p>Your wallet asks you to approve. Gap Guard only gets your address, and looks up its balance on a public Solana server.</p>
       <ul class="list" style="margin-top:16px">${rows}</ul>
       ${found.size === WALLETS.length ? "" : `<p class="small soft">Just installed one? Reload this page.${other}</p>`}
       <p class="small soft">Never type your recovery phrase or private key into any website, including this one.</p>
