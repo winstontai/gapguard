@@ -18,14 +18,14 @@ const stock = (id, ticker, xstockTicker, shares, refClose, gapPct, account, stat
 
 function makeState(scene) {
   const holdings = scene === "empty" ? [] : [
-    stock(1, "TSLA", "TSLAX", 12, 351.2, -4.6, "Fidelity ****4821", { auto: "protected", real: "protected", open: "watching" }[scene] ?? "proposed"),
+    stock(1, "TSLA", "TSLAX", 12, 351.2, -4.6, "Fidelity ****4821", { auto: "protected", real: "protected", open: "watching" }[scene] ?? "proposed", "$100.00 hedged"),
     stock(2, "NVDA", "NVDAX", 20, 182.4, -1.4, "Fidelity ****4821", "watching"),
     stock(3, "SPY", "SPYX", 6, 668.1, -0.5, "Schwab ****0937", "watching"),
-    stock(4, "AAPL", "APPLX", 15, 246.3, 0.7, null, "unavailable", "Gap Guard can watch AAPL, but nobody lends it for hedging yet."),
+    stock(4, "AAPL", "APPLX", 15, 246.3, 0.7, null, "unavailable", "AAPL can't be hedged, only watched"),
   ];
   const proposal = {
     id: 1, side: "open", ticker: "TSLA", xstockTicker: "TSLAX", usdAmount: 100, gapPct: -4.6, exposure: 4214.4,
-    reason: "", createdAt: Date.now() - 6e5, expiresAt: openTs, shares: 0.298, livePrice: 335.04, refClose: 351.2, blockedReason: null,
+    reason: "TSLA is down 4.6% since the last close. This hedges 2% of your TSLA, held down by your per-hedge limit.", createdAt: Date.now() - 6e5, expiresAt: openTs, shares: 0.298, livePrice: 335.04, refClose: 351.2, blockedReason: null,
   };
   const hedge = { ts: Date.now() - 9 * HOUR, xstockTicker: "TSLAX", side: "open", usdAmount: 100, priceUsd: 341.9, status: "dry-run", txSignature: null, notes: null, triggeredBy: "auto" };
   const live = scene === "real";
@@ -96,7 +96,7 @@ createServer(async (req, res) => {
       const t = i / (n - 1);
       return { ts: closeTs + t * 41 * HOUR, changeUsd: total * t ** 1.6 + Math.sin(i / 3.1) * 14 * (1 - t) + Math.sin(i / 7) * 22 * Math.sin(Math.PI * t) };
     });
-    return send(200, { closeTs, openTs, points: s.market.isOpen ? [] : points, loading: false });
+    return send(200, { closeTs, openTs, now: Date.now(), points: s.market.isOpen ? [] : points, loading: false });
   }
   if (req.method === "POST") {
     let raw = "";

@@ -306,7 +306,7 @@ const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ESCAPES[c]
 const known = (n) => n !== null && n !== undefined && Number.isFinite(n);
 const usd = (n, digits = 2) => known(n) ? n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits }) : "no price";
 const brief = (n) => usd(n, Math.abs(n) >= 100 ? 0 : 2);
-const signed = (n, f = usd) => `${n < 0 ? "−" : "+"}${f(Math.abs(n))}`;
+const signed = (n, f = usd) => `${Math.abs(n) < 0.005 ? "" : n < 0 ? "−" : "+"}${f(Math.abs(n))}`;
 const pct = (n) => known(n) ? `${n < 0 ? "−" : "+"}${Math.abs(n).toFixed(1)}%` : "";
 const tone = (n) => n < 0 ? "loss" : "gain";
 const shares = (n) => `${Number(n).toLocaleString("en-US", { maximumFractionDigits: 4 })} ${Number(n) === 1 ? "share" : "shares"}`;
@@ -436,9 +436,9 @@ const coverage = (amount, held) => { const share = (amount / held) * 100; return
 function askCard(p, s) {
   return `<article class="ask">
     <h2>Hedge ${usd(p.usdAmount)} of ${esc(p.ticker)}?</h2>
-    <p>${esc(p.ticker)} is <span class="${tone(p.gapPct)}">${p.gapPct < 0 ? "down" : "up"} ${Math.abs(p.gapPct).toFixed(1)}%</span> since the close. You hold ${usd(p.exposure, 0)}, so this covers ${coverage(p.usdAmount, p.exposure)} of it.</p>
+    <p>${p.reason ? esc(p.reason) : `${esc(p.ticker)} is ${p.gapPct < 0 ? "down" : "up"} ${Math.abs(p.gapPct).toFixed(1)}% since the close. This covers ${coverage(p.usdAmount, p.exposure)} of your ${esc(p.ticker)}.`}</p>
     ${outcomes(p.ticker, p.usdAmount)}
-    <p class="small soft">Your yes covers both ends: the hedge opens now and closes by itself when the market reopens, ${esc(dayTime(p.expiresAt))}. Fees are extra.</p>
+    <p class="small soft">Your yes covers both ends: the hedge opens now and closes by itself when the market reopens, ${esc(dayTime(p.expiresAt))}. It's insurance: about as likely to cost you as to pay out, and fees are extra.</p>
     ${p.blockedReason ? `<p class="blocked small">${esc(p.blockedReason)}</p>` : ""}
     <div class="choices">
       <button class="decide" data-approve="${esc(p.id)}"${s.limits.paused ? " disabled" : ""}>${practice() ? "Approve practice hedge" : "Approve with real money"}</button>
@@ -455,16 +455,16 @@ function renderStocks(s, stocks) {
   const biggest = Math.max(1, ...stocks.map((g) => Math.abs(g.change ?? 0)));
   put($("stocks"), stocks.sort((a, b) => (a.change ?? Infinity) - (b.change ?? Infinity)).map((g) => {
     const status = g.protection?.status;
-    const note = g.error ?? g.protection?.note;
+    const label = (status === "protected" && g.protection.note) || STATUS[status];
     const width = known(g.change) ? Math.max(2, (Math.abs(g.change) / biggest) * 50) : 0;
     const canHedge = !g.error && status !== "unavailable" && status !== "proposed" && !s.limits.paused;
     return `<li class="stock">
-      <div><b>${esc(g.ticker)}</b>${STATUS[status] ? ` <span class="small ${status === "protected" ? "gain" : "soft"}">${STATUS[status]}</span>` : ""}
+      <div><b>${esc(g.ticker)}</b>${label ? ` <span class="small ${status === "protected" ? "gain" : "soft"}">${esc(label)}</span>` : ""}
         <div class="soft small">${shares(g.shares)}${g.exposure ? `, ${usd(g.exposure)}` : ""}</div></div>
       <div class="bar" aria-hidden="true">${width ? `<i class="${tone(g.change)}" style="width:${width.toFixed(1)}%"></i>` : ""}</div>
       <div class="right">${known(g.change) ? `<span class="${tone(g.change)}">${signed(g.change)}</span><div class="soft small">${pct(g.gapPct)}</div>` : `<span class="soft">No price</span>`}</div>
       <div class="right act">${canHedge ? `<button data-hedge="${esc(g.ticker)}" aria-label="Hedge ${esc(g.ticker)}">Hedge</button>` : ""}</div>
-      ${note ? `<div class="row-note small ${g.error ? "loss" : "soft"}">${esc(note)}</div>` : ""}
+      ${g.error ? `<div class="row-note small loss">${esc(g.error)}</div>` : ""}
     </li>`;
   }).join(""));
 }
@@ -583,7 +583,7 @@ function drawChart(total) {
 
   const width = box.clientWidth || 600, height = width < 520 ? 230 : 290;
   const edge = width < 520 ? 30 : 44, left = edge, right = width - edge, top = 12, bottom = height - 30;
-  const points = session.points.length ? [...session.points, { ts: Date.now(), changeUsd: total }] : [];
+  const points = session.points.length ? [...session.points, { ts: session.now, changeUsd: total }] : [];
   const x = (ts) => left + ((ts - session.closeTs) / (session.openTs - session.closeTs)) * (right - left);
 
   const values = [0, ...points.map((p) => p.changeUsd)];

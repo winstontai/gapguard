@@ -12,11 +12,14 @@ const MAX_LOOKBACK_MINUTES = 8 * 24 * 60;
 /** If our own recording starts later than this after the close, the start is filled from DEX history. */
 const LATE_START_MS = 2 * 60 * MINUTE_MS;
 const MAX_POINTS = 240;
+const RETRY_MS = 10 * MINUTE_MS;
 
 export interface SessionView {
   /** When the stock market last closed and when it next opens, in ms. */
   closeTs: number;
   openTs: number;
+  /** The server's clock, so the chart doesn't depend on the browser's. */
+  now: number;
   /** Estimated dollar change in the holdings since the close. */
   points: { ts: number; changeUsd: number }[];
   /** True while earlier prices are still being fetched. */
@@ -80,6 +83,7 @@ function earlierPrices(xstockTicker: string, closeTs: number): PricePoint[] | nu
     (err) => {
       logger.warn({ err, xstockTicker }, "could not load earlier prices for the chart");
       entry.points = [];
+      setTimeout(() => history.delete(xstockTicker), RETRY_MS).unref();
     }
   );
   return null;
@@ -91,7 +95,7 @@ export async function buildSession(now = Date.now()): Promise<SessionView> {
   const closeTs = lastCloseBefore(new Date(now));
   const openTs = market.nextTransition.getTime();
   // While the market is open the broker can act, so there is no closed session to draw.
-  if (market.isOpen) return { closeTs, openTs, points: [], loading: false };
+  if (market.isOpen) return { closeTs, openTs, now, points: [], loading: false };
 
   const shares = new Map<string, number>();
   for (const h of listHoldings()) shares.set(h.xstockTicker, (shares.get(h.xstockTicker) ?? 0) + h.shares);
@@ -117,5 +121,5 @@ export async function buildSession(now = Date.now()): Promise<SessionView> {
       logger.warn({ err, underlying }, "no reference close for the chart");
     }
   }
-  return { closeTs, openTs, points: combineTapes(positions), loading };
+  return { closeTs, openTs, now, points: combineTapes(positions), loading };
 }
