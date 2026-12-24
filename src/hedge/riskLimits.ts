@@ -1,5 +1,5 @@
 import { getLastHedgeTs, getRollingHedgeUsd } from "../portfolio/db.js";
-import type { Settings } from "../settings.js";
+import { openLimitUsd, type Settings } from "../settings.js";
 import { logger } from "../logger.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -50,6 +50,14 @@ export function assertHedgeAllowed(req: HedgeRequest, settings: Settings, now = 
   }
 
   logger.info({ req, rollingUsd }, "hedge allowed");
+}
+
+/** The daily limit frees up again each day while hedges stay open, so what is open is limited as well. */
+export function assertOpenTotalAllowed(openUsd: number, usdAmount: number, settings: Settings): void {
+  const limit = openLimitUsd(settings);
+  if (!(openUsd + usdAmount <= limit)) {
+    throw new RiskLimitError(`$${openUsd.toFixed(2)} is hedged already, and $${usdAmount} more would pass the $${limit} limit on all open hedges`);
+  }
 }
 
 /** Closing a short only reduces risk, so spending caps don't apply - but the kill switch still stops all signing. */

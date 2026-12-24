@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, isLiveMode } from "../config.js";
 import { logger } from "../logger.js";
-import { InvalidSettingError, type Settings, type SettingsStore } from "../settings.js";
+import { InvalidSettingError, openLimitUsd, type Settings, type SettingsStore } from "../settings.js";
 import { ProtectionError, type Protection } from "../protection/engine.js";
 import { formatCountdown, getMarketState } from "../market/clock.js";
 import { getGapReading } from "../market/gap.js";
@@ -203,6 +203,7 @@ async function buildState(settingsStore: SettingsStore, protection: Protection):
     limits: {
       maxUsdPerHedge: settings.maxUsdPerHedge,
       maxDailyUsd: settings.maxDailyUsd,
+      maxOpenUsd: openLimitUsd(settings),
       hedged24h: getRollingHedgeUsd(DAY_MS),
       gapAlertThresholdPct: settings.gapAlertThresholdPct,
       paused: settings.paused,
@@ -354,11 +355,13 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
             const changes: Partial<Settings> = {};
             if (body.maxUsdPerHedge !== undefined) changes.maxUsdPerHedge = numberIn(body.maxUsdPerHedge, 1, 1_000_000, "The per-hedge limit");
             if (body.maxDailyUsd !== undefined) changes.maxDailyUsd = numberIn(body.maxDailyUsd, 1, 1_000_000, "The daily limit");
+            if (body.maxOpenUsd !== undefined) changes.maxOpenUsd = numberIn(body.maxOpenUsd, 1, 1_000_000, "The limit on all open hedges");
             if (body.gapAlertThresholdPct !== undefined) changes.gapAlertThresholdPct = numberIn(body.gapAlertThresholdPct, 0.1, 50, "The drop that triggers a hedge");
             settingsStore.update(changes);
             logger.warn({ changes }, "limits changed from dashboard");
-            const { maxUsdPerHedge, maxDailyUsd, gapAlertThresholdPct } = settingsStore.get();
-            return json(res, 200, { maxUsdPerHedge, maxDailyUsd, gapAlertThresholdPct });
+            const saved = settingsStore.get();
+            const { maxUsdPerHedge, maxDailyUsd, gapAlertThresholdPct } = saved;
+            return json(res, 200, { maxUsdPerHedge, maxDailyUsd, maxOpenUsd: openLimitUsd(saved), gapAlertThresholdPct });
           }
 
           if (url.pathname === "/api/pause") {

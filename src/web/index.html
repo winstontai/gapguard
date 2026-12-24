@@ -256,6 +256,7 @@
             <div class="fields">
               <label>Most per hedge ($)<input name="maxUsdPerHedge" type="number" min="1" step="any" required /></label>
               <label>Most per day ($)<input name="maxDailyUsd" type="number" min="1" step="any" required /></label>
+              <label>Most open at once ($)<input name="maxOpenUsd" type="number" min="1" step="any" required /></label>
               <label>Step in after a drop of (%)<input name="gapAlertThresholdPct" type="number" min="0.1" step="any" required /></label>
               <label>Share of a holding to hedge (%)<input name="hedgePct" type="number" min="1" max="100" step="any" required /></label>
             </div>
@@ -551,6 +552,7 @@ function renderPermission(s) {
   put($("limitsView"), `<dl>
       <div><dt>Most per hedge</dt><dd>${usd(l.maxUsdPerHedge, 0)}</dd></div>
       <div><dt>Most per day</dt><dd>${usd(l.maxDailyUsd, 0)}</dd></div>
+      <div><dt>Most open at once</dt><dd>${usd(l.maxOpenUsd, 0)}</dd></div>
       <div><dt>Used in the last 24 hours</dt><dd>${usd(l.hedged24h)}</dd></div>
       <div><dt>${p ? "Steps in after a drop of" : "Alerts you after a move of"}</dt><dd>${Number(l.gapAlertThresholdPct)}%</dd></div>
       ${p && known(p.hedgePct) ? `<div><dt>Share of a holding to hedge</dt><dd>${Number(p.hedgePct)}%</dd></div>` : ""}
@@ -884,7 +886,10 @@ const done = (out, verb) => `${verb} a ${usd(out.usdAmount)} ${out.live ? "" : "
 
 function hedgeDialog(ticker) {
   const s = state, held = groupStocks(s.holdings).find((g) => g.ticker === ticker);
-  const room = Math.max(0, Math.min(s.limits.maxUsdPerHedge, s.limits.maxDailyUsd - s.limits.hedged24h));
+  const today = s.limits.maxDailyUsd - s.limits.hedged24h, open = s.limits.maxOpenUsd - s.shorts.positions.reduce((sum, p) => sum + (p.usd ?? 0), 0);
+  // Rounded down, because an amount a fraction of a cent over the limit is refused.
+  const room = Math.floor(Math.max(0, Math.min(s.limits.maxUsdPerHedge, today, open)) * 100) / 100;
+  if (room <= 0 && open < today) return say("You've reached your limit on open hedges. Close one first, or raise the limit.", false);
   if (room <= 0) return say("You've reached your daily limit, so no new hedge can open yet.", false);
   const most = Math.floor(Math.min(room, held?.exposure || room) * 100) / 100;
   ask(`<h2 id="dialogTitle">Hedge ${esc(ticker)}</h2>
@@ -1005,7 +1010,7 @@ $("modes").onchange = (e) => {
   if (mode !== "auto") return act(save);
   ask(`<h2 id="dialogTitle">Let Gap Guard act on its own?</h2>
     <p>While the market is closed, it will open a ${practice() ? "practice " : ""}hedge without asking when one of your stocks is down ${Number(l.gapAlertThresholdPct)}% or more. It closes the hedge when the market reopens.</p>
-    <p>It stays within ${usd(l.maxUsdPerHedge, 0)} per hedge and ${usd(l.maxDailyUsd, 0)} per day. ${practice() ? "No money moves in practice mode." : "This uses real money, and a hedge loses money if the price climbs back."}</p>
+    <p>It stays within ${usd(l.maxUsdPerHedge, 0)} per hedge, ${usd(l.maxDailyUsd, 0)} per day and ${usd(l.maxOpenUsd, 0)} open at once. ${practice() ? "No money moves in practice mode." : "This uses real money, and a hedge loses money if the price climbs back."}</p>
     <p>You can stop it at any time with Stop hedging.</p>
     ${buttons("Let it act on its own", "Keep asking me")}`, save, () => renderPermission({ ...state, permission: p }));
 };
@@ -1014,14 +1019,14 @@ function editLimits(on) {
   const f = $("limitsForm");
   f.hidden = !on; $("limitsView").hidden = on;
   if (!on) return;
-  for (const k of ["maxUsdPerHedge", "maxDailyUsd", "gapAlertThresholdPct"]) f.elements[k].value = state.limits[k];
+  for (const k of ["maxUsdPerHedge", "maxDailyUsd", "maxOpenUsd", "gapAlertThresholdPct"]) f.elements[k].value = state.limits[k];
   f.elements.hedgePct.value = state.permission.hedgePct;
   f.elements.maxUsdPerHedge.focus();
 }
 $("limitsCancel").onclick = () => editLimits(false);
 $("limitsForm").onsubmit = (e) => { e.preventDefault(); act(async () => {
   const f = $("limitsForm").elements, n = (k) => Number(f[k].value);
-  await api("/api/limits", { maxUsdPerHedge: n("maxUsdPerHedge"), maxDailyUsd: n("maxDailyUsd"), gapAlertThresholdPct: n("gapAlertThresholdPct") });
+  await api("/api/limits", { maxUsdPerHedge: n("maxUsdPerHedge"), maxDailyUsd: n("maxDailyUsd"), maxOpenUsd: n("maxOpenUsd"), gapAlertThresholdPct: n("gapAlertThresholdPct") });
   if (n("hedgePct") !== state.permission.hedgePct) await api("/api/permission", { hedgePct: n("hedgePct") });
   editLimits(false);
   say("Limits saved.");

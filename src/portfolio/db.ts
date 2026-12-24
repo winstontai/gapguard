@@ -188,6 +188,22 @@ export function listHedgeSteps(hedgeId: number): HedgeStep[] {
 const FAILED_AFTER_BORROWING = `(status = 'failed' AND EXISTS (
   SELECT 1 FROM hedge_steps s WHERE s.hedge_id = hedge_ledger.id AND s.step = 'borrow' AND s.status IN ('sent', 'confirmed')))`;
 
+/**
+ * Failed hedges that may have left borrowed xStock in the wallet: borrowed but not sold, or bought back
+ * but not repaid. Ones before the last completed open are over, because that open had to wait for them.
+ */
+export function listHalfFinishedHedges(): { xstockTicker: string; priceUsd: number }[] {
+  return getDb()
+    .prepare(
+      `SELECT xstock_ticker AS xstockTicker, MAX(price_usd) AS priceUsd FROM hedge_ledger
+       WHERE status = 'failed'
+         AND EXISTS (SELECT 1 FROM hedge_steps s WHERE s.hedge_id = hedge_ledger.id AND s.step IN ('borrow', 'buyback') AND s.status IN ('sent', 'confirmed'))
+         AND id > (SELECT COALESCE(MAX(id), 0) FROM hedge_ledger WHERE side = 'open' AND status = 'confirmed')
+       GROUP BY xstock_ticker`
+    )
+    .all() as { xstockTicker: string; priceUsd: number }[];
+}
+
 /** Sum of confirmed, in-progress (or dry-run, so caps still mean something in demo mode) hedge USD notional in the trailing `windowMs`. */
 export function getRollingHedgeUsd(windowMs: number, now = Date.now()): number {
   const db = getDb();
