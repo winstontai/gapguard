@@ -130,6 +130,12 @@ export function sessionCloseTs(sessionStartTs: number): number {
   return sessionStartTs + (closeMinute(year, month, day) - (9 * 60 + 30)) * 60_000;
 }
 
+/** When the session under way at `now` opened. Only meaningful while the market is open. */
+export function sessionOpenTs(now: Date): number {
+  const { hour, minute } = nyParts(now);
+  return Math.floor(now.getTime() / 60_000) * 60_000 - (hour * 60 + minute - (9 * 60 + 30)) * 60_000;
+}
+
 export interface MarketState {
   isOpen: boolean;
   /** The next time the market's open/closed state flips. */

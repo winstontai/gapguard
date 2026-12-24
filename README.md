@@ -182,7 +182,7 @@ Gap Guard only alerts: it never closes a short or adds collateral by itself.
 Dry-run modes record the same trades at the live price without signing. `/report`'s P&L math is
 identical in both modes.
 
-## Funding the hot wallet
+## What a hedge needs
 
 You don't need any money to try Gap Guard: dry-run mode uses live prices without signing, and
 `npm run fork:e2e` exercises the real hedge path with fake funds. The numbers below only matter for
@@ -398,7 +398,7 @@ against any non-local RPC, since it signs and sends real transactions.
 
 ## Security
 
-This thing holds a hot wallet and can sign transactions, so the threat model is taken seriously.
+With real money on, this moves funds from people's wallets, so the threat model is taken seriously.
 
 **The dashboard is the sharpest edge.** Binding to loopback is not enough on its own: a malicious
 page in your own browser can also reach `127.0.0.1`, and a "simple" cross-origin POST (a `text/plain`
@@ -425,9 +425,11 @@ escaped, since error text comes from upstream APIs rather than from this app.
 - Raising a limit, turning on automatic hedging or changing the account needs a password typed in the last 15 minutes.
 - Broker sign-ins and two-factor keys are encrypted (AES-256-GCM), each tied to its user and purpose.
 
-**Wallet and secrets.** Use a dedicated burner keypair kept outside the repo and outside any synced
-folder. `.env` and `wallet*.json` are gitignored, and the logger redacts key-shaped values so a
-secret can't leak through a log line. Nothing ever prints a private key.
+**Wallets.** Users' own keys never reach Gap Guard. A connected address counts for nothing until its owner
+signs a one-time message. What a wallet sends back has to match what it was asked to sign: only fee settings
+and the wallet's own safety checks may differ. The key to a separate wallet is encrypted like broker sign-ins,
+is different for every user, and is held to the limits in `src/wallet/limitedWallet.ts` by Solana itself. A key
+in `.env` works only with `TEST_WALLET=true` and a local copy of Solana. The logger redacts key-shaped values.
 
 **Spending.** Per-hedge, daily and total open caps (the last follows the daily cap until you set it), a minimum interval, an LTV ceiling and the `/pause` kill
 switch are enforced in `src/hedge/riskLimits.ts`, not in config — editing `.env` changes the numbers,
@@ -438,8 +440,8 @@ risk, but still respect the kill switch.
 concatenation. There is no `eval`, no shell execution, and no user-controlled file path anywhere in
 the codebase.
 
-**Dependencies.** `npm audit` reports 20 advisories (12 high, 8 moderate), every one of them
-transitive through `@kamino-finance/klend-sdk` and `@solana/web3.js` — mostly `bigint-buffer`,
+**Dependencies.** `npm audit` reports 22 advisories (13 high, 9 moderate), all through
+`@kamino-finance/klend-sdk`, `@solana/web3.js` and the Swig SDK that uses it — mostly `bigint-buffer`,
 `toml`, `uuid` and `stream-json`. None are reachable from untrusted input in this app's usage, and
 `npm audit fix --force` downgrades the Kamino SDK past the API this project is built on. They're
 documented rather than silently "fixed".
