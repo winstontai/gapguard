@@ -9,6 +9,12 @@ on:
     paths:
       - "site/**"
       - ".github/workflows/pages.yml"
+  # The daily closes commit is pushed with GITHUB_TOKEN, and GitHub deliberately starts no
+  # push workflows for those, so deploy when that job finishes instead.
+  workflow_run:
+    workflows: ["Update reference closes"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -22,12 +28,16 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The commit made by the closes job, not the one that job started from.
+          ref: main
       # enablement turns Pages on via the API if it isn't already, so this works without
       # first setting Source by hand in Settings. No-op once Pages exists.
       - uses: actions/configure-pages@v5
