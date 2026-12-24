@@ -29,6 +29,7 @@ import { listAlerts, notifyUser, plainText } from "../src/alerts.js";
 import { createConnectLink, forgetConnections } from "../src/brokerage/sync.js";
 import { signRequest } from "../src/brokerage/snaptrade.js";
 import { getDb } from "../src/portfolio/db.js";
+import { loosens, settingsSchema } from "../src/settings.js";
 import { runAsUser } from "../src/users/context.js";
 import { seal, unseal } from "../src/users/crypto.js";
 import { checkPassword, hashPassword } from "../src/users/password.js";
@@ -147,6 +148,32 @@ describe("sessions", () => {
   });
 });
 
+describe("what counts as loosening", () => {
+  const base = { maxUsdPerHedge: 100, maxDailyUsd: 500, minSecondsBetweenHedges: 30, gapAlertThresholdPct: 2, paused: false, protectionMode: "approve" as const, hedgePct: 50 };
+  it.each([
+    [{}, { maxUsdPerHedge: 101 }, true],
+    [{}, { maxDailyUsd: 501 }, true],
+    [{}, { maxOpenUsd: 501 }, true],
+    [{ maxOpenUsd: 300 }, { maxDailyUsd: 400, maxOpenUsd: 300 }, false],
+    [{}, { hedgePct: 51 }, true],
+    [{}, { minSecondsBetweenHedges: 29 }, true],
+    [{}, { protectionMode: "auto" as const }, true],
+    [{ protectionMode: "auto" as const }, { gapAlertThresholdPct: 1 }, true],
+    [{}, { gapAlertThresholdPct: 1 }, false],
+    [{ protectionMode: "auto" as const }, { protectionMode: "off" as const }, false],
+    [{ paused: true }, { paused: false }, true],
+    [{}, { paused: true }, false],
+    [{}, { paused: false }, false],
+    [{}, { maxUsdPerHedge: 10, maxDailyUsd: 10, hedgePct: 1 }, false],
+  ])("%o then %o: %s", (now, change, expected) => {
+    expect(loosens({ ...base, ...now }, change)).toBe(expected);
+  });
+
+  it("covers every setting: decide in loosens() what a new one means, then add it here", () => {
+    expect(Object.keys(settingsSchema.shape).sort()).toEqual(["gapAlertThresholdPct", "hedgePct", "maxDailyUsd", "maxOpenUsd", "maxUsdPerHedge", "minSecondsBetweenHedges", "paused", "protectionMode"]);
+  });
+});
+
 describe("one-time codes", () => {
   it("work once, for one purpose, for one person, until they expire", async () => {
     const [a, b] = [await newUser(), await newUser()];
@@ -199,6 +226,44 @@ describe("Telegram", () => {
     expect(findUserByTelegram("55")?.id).toBe(b);
     unlinkTelegram(b);
     expect(findUserByTelegram("55")).toBeUndefined();
+  });
+});
+
+describe("Telegram commands on a hosted copy", () => {
+  it("link with a code, stop and tighten, but never loosen", async () => {
+    vi.resetModules();
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "1:token");
+    const [botModule, commands, settings, engine, context, users, db] = await Promise.all([
+      import("../src/telegram/bot.js"), import("../src/telegram/commands.js"), import("../src/settings.js"), import("../src/protection/engine.js"),
+      import("../src/users/context.js"), import("../src/users/users.js"), import("../src/portfolio/db.js"),
+    ]);
+    const store = new settings.SettingsStore();
+    commands.registerCommands(store, engine.protectionPerUser(store));
+    const bot = botModule.getBot();
+    bot.botInfo = { id: 1, is_bot: true, first_name: "g", username: "g_bot" } as never;
+    const replies: string[] = [];
+    bot.api.config.use(async (_prev, _method, payload) => (replies.push((payload as { text: string }).text), { ok: true, result: {} }) as never);
+    let n = 0;
+    const say = async (text: string, type = "private") => {
+      const before = replies.length;
+      await bot.handleUpdate({ update_id: ++n, message: { message_id: n, date: Math.floor(Date.now() / 1000), chat: { id: 5, type, first_name: "x" }, from: { id: 5, is_bot: false, first_name: "x" }, text, entities: [{ type: "bot_command", offset: 0, length: text.split(" ")[0]!.length }] } } as never);
+      await new Promise((done) => setTimeout(done, 10));
+      return replies.slice(before).join();
+    };
+    const mine = () => context.runAsUser(1, () => store.get());
+
+    expect(await say("/pause")).toBe(""); // not linked
+    const code = users.issueCode("telegram", 1, DAY);
+    expect(await say(`/start ${code}`, "group")).toBe("");
+    expect(await say(`/start ${code}`)).toContain("Linked");
+    expect(await say("/pause")).toContain("Paused");
+    for (const command of ["/resume", "/protect auto", "/limits maxPerHedge 101", "/limits maxDaily 501", "/limits maxOpen 501"]) expect(await say(command), command).toContain("on the dashboard");
+    expect(mine()).toMatchObject({ paused: true, protectionMode: "approve", maxUsdPerHedge: 100, maxDailyUsd: 500 });
+    expect(await say("/limits maxPerHedge 50")).toContain("set to $50");
+    expect(await say("/protect off")).toContain("Off");
+    expect(await say("/limits gapThreshold 1")).toContain("set to 1%"); // only alerts while it isn't automatic
+    db.getDb().close();
+    vi.unstubAllEnvs();
   });
 });
 

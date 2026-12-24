@@ -303,6 +303,9 @@ Optional — leave the token blank to run dashboard-only.
 | `/pause`, `/resume` | Kill switch |
 | `/limits maxPerHedge <USD>`, `/limits maxDaily <USD>`, `/limits maxOpen <USD>`, `/limits gapThreshold <PCT>` | Adjust limits |
 
+With accounts on, or in `mainnet-live`, the chat can stop and tighten but not loosen: resuming, raising limits and `/protect auto`
+have to be done on the dashboard.
+
 ## Real-market ticker coverage
 
 Only xStocks with a **confidently verified** mapping to a real, publicly listed ticker are tracked
