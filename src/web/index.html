@@ -51,7 +51,7 @@
 
   /* Stays on screen, so Stop hedging is always one click away. */
   header { position: sticky; top: 0; z-index: 4; background: var(--bg); }
-  header .wrap { display: flex; align-items: center; gap: 34px; min-height: 66px; }
+  header .wrap { display: flex; align-items: center; gap: 12px; min-height: 66px; }
   .name { font-size: 20px; font-weight: 700; letter-spacing: -.02em; color: var(--text); text-decoration: none; }
   nav { display: flex; gap: 6px; }
   nav a { padding: 7px 16px; text-decoration: none; font-weight: 600; color: var(--soft); }
@@ -169,7 +169,7 @@
   #toast:popover-open { animation: fade .3s var(--ease); } #toast.bad { background: #5a2a25; }
   footer { padding: 40px 0; }
 
-  nav { display: none; } .name { margin-right: auto; } header .wrap { gap: 12px; }
+  nav { display: none; } .name { margin-right: auto; } header button { white-space: nowrap; }
   section, #guard { scroll-margin-top: 82px; }
   @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
   @media (max-width: 1420px) {
@@ -177,7 +177,7 @@
     #stocksSection { grid-column: 1; grid-row: 2; } #middle { grid-row: 1; }
   }
   @media (max-width: 980px) {
-    .wrap { padding: 0 16px; } header .wrap { min-height: 58px; }
+    .wrap { padding: 0 16px; } header .wrap { min-height: 58px; gap: 8px; } header button { padding-inline: 12px; font-size: 14.5px; }
     nav { position: fixed; z-index: 4; display: flex; inset: auto 0 0 0; justify-content: space-around; background: #151a23; padding-bottom: env(safe-area-inset-bottom); }
     nav a { display: flex; align-items: center; min-height: 54px; padding: 0 12px; } #toast { bottom: 72px; } footer { padding-bottom: 96px; }
     /* One column in the order people need it: how am I doing, what needs me, my stocks, how it turned out. */

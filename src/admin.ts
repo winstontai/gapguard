@@ -39,6 +39,9 @@ function resetLink(userId: number): string {
   return link("reset", issueCode("reset", userId, DAY_MS));
 }
 
+// Backups and a first database are private to the account running this.
+process.umask(0o077);
+
 async function run(command: string | undefined, argument: string | undefined): Promise<string> {
   // Opens the file itself, so it must come before anything that opens the database.
   if (command === "restore") {

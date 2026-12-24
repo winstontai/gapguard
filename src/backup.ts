@@ -23,6 +23,10 @@ export async function backUp(now = new Date()): Promise<string> {
   // Written under another name first, so a copy cut off halfway never counts as a backup.
   const partial = `${path}.partial`;
   await getDb().backup(partial);
+  // One self-contained file, which opening it to look inside doesn't add others to.
+  const copy = new Database(partial);
+  copy.pragma("journal_mode = DELETE");
+  copy.close();
   chmodSync(partial, 0o600);
   renameSync(partial, path);
   if (config.BACKUPS_KEPT > 0) for (const old of listBackups().slice(0, -config.BACKUPS_KEPT)) rmSync(join(backupDir(), old));

@@ -1,3 +1,5 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import Database from "better-sqlite3";
 import { config } from "./config.js";
 
@@ -11,6 +13,7 @@ let lock: Database.Database | null = null;
  */
 export function holdInstanceLock(waitMs = WAIT_MS): void {
   if (config.DATABASE_PATH === ":memory:" || lock) return;
+  mkdirSync(dirname(config.DATABASE_PATH), { recursive: true });
   const file = new Database(`${config.DATABASE_PATH}.lock`, { timeout: waitMs });
   try {
     file.exec("BEGIN EXCLUSIVE");

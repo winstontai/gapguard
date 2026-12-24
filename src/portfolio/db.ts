@@ -1,4 +1,5 @@
-import { chmodSync, existsSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import Database from "better-sqlite3";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
@@ -12,6 +13,7 @@ export function getDb(): Database.Database {
   if (cachedDb) return cachedDb;
 
   const path = config.DATABASE_PATH;
+  mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path);
   // Holdings and hedges are nobody else's business. SQLite gives its side files the same permissions.
   if (existsSync(path)) chmodSync(path, 0o600);
