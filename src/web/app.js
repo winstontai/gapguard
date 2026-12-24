@@ -267,7 +267,7 @@ function renderAccounts(s) {
 
   put($("wallet"), s.wallet
     ? `<p class="prose">${esc(s.wallet.address.slice(0, 4))}…${esc(s.wallet.address.slice(-4))} holds ${usd(s.wallet.usdc)} in USDC and ${s.wallet.sol.toFixed(3)} SOL for fees. Hedges are paid from here, not from your broker.</p>`
-    : `<p class="prose">${practice() ? "No wallet needed in practice mode." : "The wallet couldn't be loaded."}</p>`);
+    : `<p class="prose">${practice() ? "No wallet needed in practice mode." : s.walletMode === "none" ? "No wallet pays for hedges yet. Connect one below and confirm it is yours." : "The wallet couldn't be loaded."}</p>`);
 }
 
 const isLater = (a, b) => new Date(a).toDateString() !== new Date(b).toDateString();

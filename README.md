@@ -299,7 +299,7 @@ Optional — leave the token blank to run dashboard-only.
 | `/protect ask\|auto\|off` | How much automatic protection may do by itself |
 | `/approve <ID>`, `/decline <ID>` | Answer a proposed hedge |
 | `/report` | Reconciliation for the most recent close → open |
-| `/wallet` | Hot wallet address, SOL and USDC balances |
+| `/wallet` | The wallet that pays for hedges, and its balances |
 | `/pause`, `/resume` | Kill switch |
 | `/limits maxPerHedge <USD>`, `/limits maxDaily <USD>`, `/limits maxOpen <USD>`, `/limits gapThreshold <PCT>` | Adjust limits |
 
