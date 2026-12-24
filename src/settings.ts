@@ -38,6 +38,7 @@ export function loosens(before: Settings, changes: Partial<Settings>): boolean {
     after.maxDailyUsd > before.maxDailyUsd ||
     openLimitUsd(after) > openLimitUsd(before) ||
     after.hedgePct > before.hedgePct ||
+    after.minSecondsBetweenHedges < before.minSecondsBetweenHedges ||
     (after.protectionMode === "auto" && (before.protectionMode !== "auto" || after.gapAlertThresholdPct < before.gapAlertThresholdPct)) ||
     (before.paused && !after.paused)
   );

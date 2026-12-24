@@ -29,7 +29,7 @@ import { listAlerts, notifyUser, plainText } from "../src/alerts.js";
 import { createConnectLink, forgetConnections } from "../src/brokerage/sync.js";
 import { signRequest } from "../src/brokerage/snaptrade.js";
 import { getDb } from "../src/portfolio/db.js";
-import { loosens } from "../src/settings.js";
+import { loosens, settingsSchema } from "../src/settings.js";
 import { runAsUser } from "../src/users/context.js";
 import { seal, unseal } from "../src/users/crypto.js";
 import { checkPassword, hashPassword } from "../src/users/password.js";
@@ -149,13 +149,14 @@ describe("sessions", () => {
 });
 
 describe("what counts as loosening", () => {
-  const base = { maxUsdPerHedge: 100, maxDailyUsd: 500, minSecondsBetweenHedges: 0, gapAlertThresholdPct: 2, paused: false, protectionMode: "approve" as const, hedgePct: 50 };
+  const base = { maxUsdPerHedge: 100, maxDailyUsd: 500, minSecondsBetweenHedges: 30, gapAlertThresholdPct: 2, paused: false, protectionMode: "approve" as const, hedgePct: 50 };
   it.each([
     [{}, { maxUsdPerHedge: 101 }, true],
     [{}, { maxDailyUsd: 501 }, true],
     [{}, { maxOpenUsd: 501 }, true],
     [{ maxOpenUsd: 300 }, { maxDailyUsd: 400, maxOpenUsd: 300 }, false],
     [{}, { hedgePct: 51 }, true],
+    [{}, { minSecondsBetweenHedges: 29 }, true],
     [{}, { protectionMode: "auto" as const }, true],
     [{ protectionMode: "auto" as const }, { gapAlertThresholdPct: 1 }, true],
     [{}, { gapAlertThresholdPct: 1 }, false],
@@ -166,6 +167,10 @@ describe("what counts as loosening", () => {
     [{}, { maxUsdPerHedge: 10, maxDailyUsd: 10, hedgePct: 1 }, false],
   ])("%o then %o: %s", (now, change, expected) => {
     expect(loosens({ ...base, ...now }, change)).toBe(expected);
+  });
+
+  it("covers every setting: decide in loosens() what a new one means, then add it here", () => {
+    expect(Object.keys(settingsSchema.shape).sort()).toEqual(["gapAlertThresholdPct", "hedgePct", "maxDailyUsd", "maxOpenUsd", "maxUsdPerHedge", "minSecondsBetweenHedges", "paused", "protectionMode"]);
   });
 });
 
