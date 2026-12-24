@@ -1,5 +1,6 @@
 # Gap Guard for a server. Setup steps: docs/hosting.md
-FROM node:24-bookworm-slim AS build
+# The full image, because the SQLite package is compiled here.
+FROM node:24-bookworm AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
