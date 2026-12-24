@@ -371,56 +371,35 @@ function arc(r, from, to) {
   const [x1, y1] = polar(r, from), [x2, y2] = polar(r, to);
   return `M${x1.toFixed(2)} ${y1.toFixed(2)}A${r} ${r} 0 ${to - from > 0.5 ? 1 : 0} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
 }
-const marks = (r1, r2, count, skip = () => false) => Array.from({ length: count }, (_, i) => {
-  if (skip(i)) return "";
-  const [x1, y1] = polar(r1, i / count), [x2, y2] = polar(r2, i / count);
-  return `M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}`;
-}).join("");
-
-$("ringDeco").innerHTML = `
-  <defs><radialGradient id="heart"><stop offset="0" stop-color="#6fe7ff" stop-opacity=".34"/><stop offset=".55" stop-color="#1c87ab" stop-opacity=".13"/><stop offset="1" stop-color="#1c87ab" stop-opacity="0"/></radialGradient></defs>
-  <circle cx="280" cy="280" r="250" fill="url(#heart)"/>
-  <g class="spin"><path d="${marks(172, 180, 120)}" stroke="#2b8aa6" stroke-width="1"/><path d="${marks(166, 180, 12)}" stroke="#6fe7ff" stroke-width="2"/></g>
-  <g class="spin back" fill="none" stroke="#6fe7ff"><path d="${arc(158, 0.04, 0.27)}${arc(158, 0.54, 0.77)}" stroke-width="2"/><path d="${arc(158, 0.3, 0.5)}${arc(158, 0.8, 1)}" stroke-width="6" stroke-opacity=".22"/></g>`;
-
 function drawCore(s, stocks) {
-  // Outer ring: the stretch we are in, from the last change between open and closed to the next, one mark an hour.
+  // Outer ring: the stretch we are in, from the last change between open and closed to the next, filling up as it passes.
   const end = new Date(s.market.nextTransition).getTime(), now = session?.now ?? Date.now();
   const start = s.market.isOpen ? end - 6.5 * 3600e3 : session?.closeTs ?? now;
-  const hours = Math.max(1, (end - start) / 3600e3), done = Math.min(1, Math.max(0, (now - start) / (end - start)));
-  const count = Math.max(1, Math.round(hours * (hours < 12 ? 6 : 1)));
-  const [px, py] = polar(276, done);
-  let time = `<path d="${marks(254, 268, count, (i) => i / count <= done)}" stroke="#2b8aa6" stroke-width="3"/>
-    <path class="glow" d="${marks(254, 268, count, (i) => i / count > done)}" stroke="#6fe7ff" stroke-width="3.5"/>
-    <circle class="glow" cx="${px}" cy="${py}" r="5" fill="#fff"/>`;
-  put($("ringTime"), time);
+  const done = Math.min(1, Math.max(0, (now - start) / (end - start)));
+  const [px, py] = polar(266, done);
+  put($("ringTime"), `<circle cx="280" cy="280" r="266" fill="none" stroke="#29313e" stroke-width="3"/>
+    <path d="${arc(266, 0, done)}" fill="none" stroke="#a4c4f4" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="${px}" cy="${py}" r="6" fill="#eef1f6"/>`);
 
-  // Inner ring: holdings by size, coloured by how far they moved. The arc outside a holding is what is hedged.
+  // Thick ring: holdings by size, coloured by how far they moved. The thin arc inside a holding is what is hedged.
   const held = stocks.filter((g) => g.exposure > 0).sort((a, b) => b.exposure - a.exposure);
   const sum = held.reduce((n, g) => n + g.exposure, 0);
   const strongest = Math.max(2, ...held.map((g) => Math.abs(g.gapPct ?? 0)));
   let at = 0, ring = "";
   for (const g of held) {
-    const size = g.exposure / sum, pad = held.length > 1 ? Math.min(0.006, size / 4) : 0;
+    const size = g.exposure / sum, pad = held.length > 1 ? Math.min(0.011, size / 3) : 0;
     const from = at + pad, to = at + size - pad;
     at += size;
-    const color = g.change === null ? "#2b8aa6" : g.change < 0 ? "#ff5a47" : "#25c98a";
-    const strength = 0.28 + 0.6 * Math.min(1, Math.abs(g.gapPct ?? 0) / strongest);
-    ring += `<path class="seg" data-seg="${esc(g.ticker)}" d="${arc(212, from, to)}" fill="none" stroke="${color}" stroke-opacity="${strength.toFixed(2)}" stroke-width="32"/>`;
+    const color = g.change === null ? "#6a7688" : g.change < 0 ? "#e8857a" : "#67c598";
+    const strength = 0.4 + 0.6 * Math.min(1, Math.abs(g.gapPct ?? 0) / strongest);
+    ring += `<path class="seg" data-seg="${esc(g.ticker)}" d="${arc(232, from, to)}" fill="none" stroke="${color}" stroke-opacity="${strength.toFixed(2)}" stroke-width="24" stroke-linecap="round"/>`;
     const hedged = s.shorts.positions.filter((p) => stockName(p.ticker) === g.ticker).reduce((n, p) => n + (p.usd ?? 0), 0);
-    if (hedged > 0) ring += `<path d="${arc(238, from, from + (to - from) * Math.max(0.06, Math.min(1, hedged / g.exposure)))}" fill="none" stroke="#5cf2b0" stroke-width="6"/>`;
-    if (g.protection?.status === "proposed") ring += `<path class="waiting" d="${arc(238, from, to)}" fill="none" stroke="#ffc145" stroke-width="5"/>`;
-    if (size > 0.055) { const [x, y] = polar(212, (from + to) / 2); ring += `<text class="seg-name" x="${x.toFixed(1)}" y="${y.toFixed(1)}">${esc(g.ticker)}</text>`; }
+    if (hedged > 0) ring += `<path d="${arc(208, from, from + (to - from) * Math.max(0.06, Math.min(1, hedged / g.exposure)))}" fill="none" stroke="#7fd6ab" stroke-width="4" stroke-linecap="round"/>`;
+    if (g.protection?.status === "proposed") ring += `<path class="waiting" d="${arc(208, from, to)}" fill="none" stroke="#f0bf6a" stroke-width="4" stroke-linecap="round"/>`;
+    if (size > 0.055) { const [x, y] = polar(182, (from + to) / 2); ring += `<text class="seg-name" x="${x.toFixed(1)}" y="${y.toFixed(1)}">${esc(g.ticker)}</text>`; }
   }
-  if (!held.length) ring = `<circle cx="280" cy="280" r="212" fill="none" stroke="#2b8aa6" stroke-opacity=".3" stroke-width="32"/>`;
+  if (!held.length) ring = `<circle cx="280" cy="280" r="232" fill="none" stroke="#232a36" stroke-width="24"/>`;
   put($("ringHold"), ring);
-}
-
-/** A green ring closes around the core when a hedge opens. */
-function engage() {
-  $("core").classList.remove("engaged");
-  void $("core").offsetWidth;
-  $("core").classList.add("engaged");
 }
 
 // Pointing at a holding in the list lights it up in the ring.
@@ -429,17 +408,6 @@ for (const [type, on] of [["pointerover", true], ["pointerout", false], ["focusi
     const row = e.target.closest("[data-row]");
     if (row) document.querySelector(`[data-seg="${CSS.escape(row.dataset.row)}"]`)?.classList.toggle("lit", on);
   });
-}
-
-// The display leans towards the pointer.
-if (matchMedia("(hover: hover) and (prefers-reduced-motion: no-preference)").matches) {
-  $("middle").addEventListener("pointermove", (e) => {
-    const box = $("core").getBoundingClientRect();
-    const lean = (v) => Math.max(-1, Math.min(1, v)) * 9;
-    $("core").style.setProperty("--ry", `${lean((e.clientX - box.left) / box.width * 2 - 1)}deg`);
-    $("core").style.setProperty("--rx", `${-lean((e.clientY - box.top) / box.height * 2 - 1)}deg`);
-  });
-  $("middle").addEventListener("pointerleave", () => { $("core").style.setProperty("--rx", "0deg"); $("core").style.setProperty("--ry", "0deg"); });
 }
 
 /* ---------- the closed-hours chart ---------- */
@@ -455,7 +423,7 @@ function drawChart(total) {
   box.hidden = !show;
   if (!show) return;
 
-  const width = box.clientWidth || 600, height = width < 520 ? 190 : 210;
+  const width = (box.clientWidth || 644) - 44, height = width < 520 ? 190 : 210;
   const left = 1, right = width - 1, top = 12, bottom = height - 30;
   const points = session.points.length ? [...session.points, { ts: session.now, changeUsd: total }] : [];
   const x = (ts) => left + ((ts - session.closeTs) / (session.openTs - session.closeTs)) * (right - left);
@@ -470,7 +438,7 @@ function drawChart(total) {
   let svg = "";
   for (let v = lo; v <= hi + step / 2; v += step) {
     const zero = Math.abs(v) < step / 2;
-    svg += `<line x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}" stroke="${zero ? "#6fe7ff" : "#174b60"}" stroke-width="1"/>
+    svg += `<line x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}" stroke="${zero ? "#4a5668" : "#252c38"}" stroke-width="1"/>
       <text x="${right - 8}" y="${y(v) - 5}" text-anchor="end">${zero ? "At the close" : signed(v, (n) => usd(n, step < 1 ? 2 : 0))}</text>`;
   }
   // Midnights in the viewer's own time zone.
@@ -478,19 +446,19 @@ function drawChart(total) {
   const days = [];
   for (const d = midnight; d.getTime() < session.openTs; d.setDate(d.getDate() + 1)) days.push(new Date(d));
   for (const d of days) {
-    svg += `<line x1="${x(d)}" x2="${x(d)}" y1="${bottom}" y2="${bottom + 6}" stroke="#6fe7ff"/>`;
+    svg += `<line x1="${x(d)}" x2="${x(d)}" y1="${bottom}" y2="${bottom + 6}" stroke="#4a5668"/>`;
     if (right - x(d) > 120 && x(d) - left > 90) svg += `<text x="${x(d) + 5}" y="${bottom + 18}">${d.toLocaleDateString([], { weekday: "short" })}</text>`;
   }
-  svg += `<path d="M${left} 0V${bottom}M${right} 0V${bottom}" stroke="#6fe7ff" stroke-width="2"/>
-    <text x="${left}" y="${bottom + 18}">Market closed</text><text x="${right}" y="${bottom + 18}" text-anchor="end">Market opens</text>`;
+  svg += `<text x="${left}" y="${bottom + 18}">Market closed</text><text x="${right}" y="${bottom + 18}" text-anchor="end">Market opens</text>`;
 
   if (points.length) {
     const line = points.map((p, i) => `${i ? "L" : "M"}${x(p.ts).toFixed(1)} ${y(p.changeUsd).toFixed(1)}`).join(""), at = points.at(-1);
-    const color = total < 0 ? "#ff8272" : "#5cf2b0";
-    svg += `<path d="${line}L${x(at.ts).toFixed(1)} ${y(0)}L${x(points[0].ts).toFixed(1)} ${y(0)}Z" fill="${color}" fill-opacity=".14"/>
-      <path d="${line}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" style="filter:drop-shadow(0 0 6px ${color})"/>`;
-    svg += `<circle cx="${x(at.ts)}" cy="${y(at.changeUsd)}" r="6" fill="#fff" stroke="#020a12" stroke-width="2"/>
-      <g id="cross" visibility="hidden"><line y1="0" y2="${bottom}" stroke="#6fe7ff" stroke-dasharray="3 3"/><circle r="5" fill="#fff" stroke="#020a12" stroke-width="2"/></g>`;
+    const color = total < 0 ? "#e8857a" : "#67c598";
+    svg += `<defs><linearGradient id="under" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${y(0)}" y2="${y(total < 0 ? lo : hi)}"><stop stop-color="${color}" stop-opacity=".02"/><stop offset="1" stop-color="${color}" stop-opacity=".3"/></linearGradient></defs>
+      <path d="${line}L${x(at.ts).toFixed(1)} ${y(0)}L${x(points[0].ts).toFixed(1)} ${y(0)}Z" fill="url(#under)"/>
+      <path d="${line}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
+    svg += `<circle cx="${x(at.ts)}" cy="${y(at.changeUsd)}" r="6" fill="#eef1f6" stroke="#191f29" stroke-width="2"/>
+      <g id="cross" visibility="hidden"><line y1="0" y2="${bottom}" stroke="#4a5668"/><circle r="5" fill="#eef1f6" stroke="#191f29" stroke-width="2"/></g>`;
   } else {
     svg += `<text x="${left + 14}" y="${top + 22}">${session.loading ? "Loading prices since the close…" : "The line starts with the next price check."}</text>`;
   }
@@ -579,7 +547,6 @@ function hedgeDialog(ticker) {
     const amount = Number($("amount").value);
     say(`Opening the ${ticker} hedge…`);
     say(done(await api("/api/hedge", { ticker, amount }), "Opened"));
-    engage();
     await refresh();
   });
   $("amount").oninput = () => {
@@ -598,7 +565,7 @@ document.addEventListener("click", (e) => {
     const p = state.proposals.find((x) => String(x.id) === v);
     return act(async () => {
       say(`Opening the ${p?.ticker ?? ""} hedge…`);
-      try { say(done(await api("/api/proposals/approve", { id: p?.id ?? v }), "Opened")); engage(); } finally { await refresh(); }
+      try { say(done(await api("/api/proposals/approve", { id: p?.id ?? v }), "Opened")); } finally { await refresh(); }
     });
   }
   if ((v = hit("decline")) !== undefined) {
