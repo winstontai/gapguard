@@ -84,4 +84,4 @@ $("form").onsubmit = async (e) => {
 };
 
 window.addEventListener("hashchange", show);
-send("/api/auth/options").then((o) => { ({ signup, onePerson } = o); }, () => {}).finally(show);
+send("/api/auth/options").then((o) => { ({ signup, onePerson } = o); $("practice").hidden = o.live; }, () => {}).finally(show);

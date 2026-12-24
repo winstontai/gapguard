@@ -33,7 +33,7 @@ describe("signing in on a one-person copy", () => {
     expect(home.headers.get("location")).toBe("/login");
     for (const path of ["/api/state", "/api/trades", "/api/alerts"]) expect((await app.raw(path)).status, path).toBe(401);
     for (const path of ["/api/hedge", "/api/pause", "/api/limits", "/api/permission"]) expect((await post(path, {})).status, path).toBe(401);
-    expect(await (await app.raw("/api/auth/options")).json()).toEqual({ signup: "closed", onePerson: true });
+    expect(await (await app.raw("/api/auth/options")).json()).toEqual({ signup: "closed", onePerson: true, live: false });
     expect((await post("/api/auth/signup", { email: "b@example.com", password: "another long password" })).status).toBe(400);
     await expect(app.admin("invite")).rejects.toThrow("one person");
 
@@ -47,6 +47,8 @@ describe("signing in on a one-person copy", () => {
   it("leaves Telegram able to stop and tighten in live mode, but not to open hedges or loosen", async () => {
     await weekend((w) => ({ ...live(), ...telegramEnv(w), REQUIRE_SIGN_IN: "true" }));
     await app.start(SATURDAY);
+    // The sign-in page says hedges are practice unless this is true.
+    expect(await (await app.raw("/api/auth/options")).json()).toMatchObject({ live: true });
     const cookie = await signIn();
     const expected: [string, RegExp][] = [
       ["/hedge QQQ 50", /only be opened on the dashboard/],

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isIPv6 } from "node:net";
-import { appUrl, config, signInRequired } from "../config.js";
+import { appUrl, config, isLiveMode, signInRequired } from "../config.js";
 import { forgetConnections } from "../brokerage/sync.js";
 import { logger } from "../logger.js";
 import { botName, telegramChatOf, telegramEnabled } from "../telegram/bot.js";
@@ -118,7 +118,7 @@ export async function handleSignedOut(route: string, body: Body, req: IncomingMe
     return { signedIn: true };
   };
 
-  if (route === "GET /api/auth/options") return { signup: config.HOSTED ? config.SIGNUP : "closed", onePerson: !config.HOSTED };
+  if (route === "GET /api/auth/options") return { signup: config.HOSTED ? config.SIGNUP : "closed", onePerson: !config.HOSTED, live: isLiveMode };
 
   if (route === "POST /api/auth/login") {
     const email = text(body.email).trim().toLowerCase();
