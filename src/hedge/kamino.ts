@@ -1,22 +1,5 @@
-import bs58 from "bs58";
-import {
-  address,
-  appendTransactionMessageInstructions,
-  compileTransaction,
-  compressTransactionMessageUsingAddressLookupTables,
-  createKeyPairSignerFromBytes,
-  createNoopSigner,
-  createSolanaRpc,
-  createTransactionMessage,
-  getBase64EncodedWireTransaction,
-  pipe,
-  setTransactionMessageFeePayerSigner,
-  setTransactionMessageLifetimeUsingBlockhash,
-  signTransactionMessageWithSigners,
-  type Address,
-  type AddressesByLookupTableAddress,
-  type TransactionSigner,
-} from "@solana/kit";
+import { address, createNoopSigner, createSolanaRpc } from "@solana/kit";
+import { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import {
   DEFAULT_RECENT_SLOT_DURATION_MS,
   FloatRateReserveKind,
@@ -30,8 +13,8 @@ import {
 } from "@kamino-finance/klend-sdk";
 import { config } from "../config.js";
 import { getConnection } from "../wallet/connection.js";
-import { loadKeypair } from "../wallet/keypair.js";
-import { sendAndConfirmRaw, simulateRaw, TxRejectedError, type OnSigned, type SimulationResult } from "../wallet/send.js";
+import { buildFor, loadTables, sendAll, TooLargeError, type BuiltTx, type HedgeWallet } from "../wallet/hedgeWallet.js";
+import { TxRejectedError, type OnSigned } from "../wallet/send.js";
 import { USDC_MINT } from "./jupiter.js";
 
 const rpc = createSolanaRpc(config.SOLANA_RPC_URL);
@@ -40,8 +23,6 @@ const EXTRA_COMPUTE_UNITS = 1_000_000;
 // public RPC rate-limits. Reserve state that's seconds old is fine: each transaction refreshes the
 // reserves on-chain, and obligations are always fetched fresh.
 const MARKET_REFRESH_MS = 15_000;
-// Address lookup table layout: metadata, then a packed array of 32-byte addresses.
-const LUT_META_SIZE = 56;
 
 let marketPromise: Promise<KaminoMarket> | null = null;
 let lastRefreshTs = 0;
@@ -176,10 +157,14 @@ export async function getShortContext(owner: string, xstockMint: string, decimal
 /** Kamino legs of a short. Amounts are integer base units; "all" repays or withdraws the full outstanding amount. */
 export type KaminoOp =
   | { kind: "borrow"; xstockMint: string; qtyBase: bigint; depositUsdcBase: bigint }
+  /** Repays all of it and takes back all the security, in one transaction. Only possible if it is the only loan. */
+  | { kind: "repayAndWithdraw"; xstockMint: string }
   | { kind: "repay"; xstockMint: string; qtyBase: bigint | "all" }
   | { kind: "withdrawCollateral"; usdcBase: bigint | "all" };
 
-async function buildAction(market: KaminoMarket, owner: TransactionSigner, op: KaminoOp): Promise<KaminoAction> {
+async function buildAction(ownerAddress: string, op: KaminoOp): Promise<KaminoAction> {
+  const market = await getMarket();
+  const owner = createNoopSigner(address(ownerAddress));
   const existing = await market.getObligationByWallet(owner.address, new VanillaObligation(PROGRAM_ID));
   const common = {
     kaminoMarket: market,
@@ -210,6 +195,15 @@ async function buildAction(market: KaminoMarket, owner: TransactionSigner, op: K
             borrowReserveAddress: xReserve,
           });
     }
+    case "repayAndWithdraw":
+      return KaminoAction.buildRepayAndWithdrawTxns({
+        ...common,
+        payer: owner,
+        repayAmount: U64_MAX,
+        repayReserveAddress: reserveFor(market, op.xstockMint).address,
+        withdrawAmount: U64_MAX,
+        withdrawReserveAddress: usdcReserve,
+      });
     case "repay":
       return KaminoAction.buildRepayTxns({
         ...common,
@@ -225,81 +219,70 @@ async function buildAction(market: KaminoMarket, owner: TransactionSigner, op: K
   }
 }
 
-/**
- * Lookup tables that already exist on-chain, decoded to their address lists.
- * Kamino can list a table it schedules for creation inside this same transaction, and a table
- * can't be used by the transaction that creates it - so anything missing is simply skipped.
- */
-async function fetchExistingLuts(addresses: Address[]): Promise<AddressesByLookupTableAddress> {
-  if (addresses.length === 0) return {};
-  const { value } = await rpc.getMultipleAccounts(addresses, { encoding: "base64" }).send();
+type KitInstruction = ReturnType<typeof KaminoAction.actionToIxs>[number];
 
-  const tables: AddressesByLookupTableAddress = {};
-  value.forEach((account, i) => {
-    const lutAddress = addresses[i];
-    if (!account || !lutAddress) return;
-    const raw = Buffer.from(account.data[0], "base64");
-    if (raw.length <= LUT_META_SIZE) return;
-
-    const entries: Address[] = [];
-    for (let offset = LUT_META_SIZE; offset + 32 <= raw.length; offset += 32) {
-      entries.push(address(bs58.encode(raw.subarray(offset, offset + 32))));
-    }
-    tables[lutAddress] = entries;
+function toWeb3(ix: KitInstruction): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: new PublicKey(ix.programAddress),
+    data: Buffer.from(ix.data ?? []),
+    // Kit's roles: 0 read, 1 write, 2 sign, 3 sign and write.
+    keys: (ix.accounts ?? []).map((a) => ({ pubkey: new PublicKey(a.address), isSigner: a.role >= 2, isWritable: a.role % 2 === 1 })),
   });
-  return tables;
 }
 
-interface BuiltTx {
-  wireBytes: Uint8Array;
-  blockhash: string;
-  lastValidBlockHeight: number;
-  labels: string[];
-}
+/** Opening token, reward and loan accounts, which can happen in a transaction of its own beforehand. */
+const SETUP = /Ata|^init/i;
 
-async function buildTx(action: KaminoAction, feePayer: TransactionSigner, sign: boolean): Promise<BuiltTx> {
-  const { value: latest } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
-  const lutAddresses = await fetchExistingLuts(action.luts);
-
-  const message = pipe(
-    createTransactionMessage({ version: 0 }),
-    (tx) => setTransactionMessageFeePayerSigner(feePayer, tx),
-    (tx) => setTransactionMessageLifetimeUsingBlockhash(latest, tx),
-    (tx) => appendTransactionMessageInstructions(KaminoAction.actionToIxs(action), tx),
-    (tx) => compressTransactionMessageUsingAddressLookupTables(tx, lutAddresses)
-  );
-  const tx = sign ? await signTransactionMessageWithSigners(message) : compileTransaction(message);
-
-  return {
-    wireBytes: Buffer.from(getBase64EncodedWireTransaction(tx), "base64"),
-    blockhash: latest.blockhash,
-    lastValidBlockHeight: Number(latest.lastValidBlockHeight),
-    labels: KaminoAction.actionToIxLabels(action),
-  };
+/** Leaves out opening token accounts that exist already. Their instruction names the account second. */
+async function withoutExistingAccounts(steps: { label: string; ix: TransactionInstruction }[]): Promise<typeof steps> {
+  const opens = steps.filter((s) => /Ata/.test(s.label));
+  if (opens.length === 0) return steps;
+  const found = await getConnection().getMultipleAccountsInfo(opens.map((s) => s.ix.keys[1]!.pubkey), "confirmed");
+  const done = new Set(opens.filter((_, i) => found[i]));
+  return steps.filter((s) => !done.has(s));
 }
 
 /**
- * Builds the op for any owner address and simulates it with signature checks
- * off - validates the full instruction set against live state without a
- * funded wallet or a private key.
+ * Builds a lending step for this wallet, ready to sign. The step itself is the last transaction. If it
+ * doesn't fit in one, the accounts it needs are opened by smaller ones before it.
  */
-export async function simulateKaminoOp(
-  ownerAddress: string,
-  op: KaminoOp
-): Promise<SimulationResult & { labels: string[]; txBytes: number }> {
-  const owner = createNoopSigner(address(ownerAddress));
-  const built = await buildTx(await buildAction(await getMarket(), owner, op), owner, false);
-  const sim = await simulateRaw(getConnection(), built.wireBytes);
-  return { ...sim, labels: built.labels, txBytes: built.wireBytes.length };
-}
+export async function prepareKaminoOp(wallet: HedgeWallet, op: KaminoOp, text: string): Promise<BuiltTx[]> {
+  const action = await buildAction(wallet.owner.toBase58(), op);
+  const labels = KaminoAction.actionToIxLabels(action);
+  const steps = await withoutExistingAccounts(KaminoAction.actionToIxs(action).map((ix, i) => ({ label: labels[i] ?? "", ix: toWeb3(ix) })));
+  // Kamino can list a table that doesn't exist yet, and a table can't be used by the transaction that creates it.
+  const tables = await loadTables(getConnection(), action.luts.map((a) => new PublicKey(a)));
+  const build = (ixs: TransactionInstruction[], what: string) => buildFor(wallet, ixs, tables, what);
+  try {
+    return [await build(steps.map((s) => s.ix), text)];
+  } catch (err) {
+    if (!(err instanceof TooLargeError)) throw err;
+  }
 
-let signerPromise: Promise<TransactionSigner> | null = null;
+  const setup = steps.filter((s) => SETUP.test(s.label)).map((s) => s.ix);
+  const main = steps.filter((s) => !SETUP.test(s.label)).map((s) => s.ix);
+  const built: BuiltTx[] = [];
+  for (let start = 0; start < setup.length; ) {
+    let count = setup.length - start;
+    for (;;) {
+      try {
+        built.push(await build(setup.slice(start, start + count), "Open the accounts this needs. The deposit for them is small."));
+        break;
+      } catch (err) {
+        if (!(err instanceof TooLargeError) || count === 1) throw err;
+        count--;
+      }
+    }
+    start += count;
+  }
+  return [...built, await build(main, text)];
+}
 
 // 0x1781 = ObligationStale (6017), 0x1797 = PriceTooOld (6039). Kamino won't act on a price it
 // considers stale, which in practice means the xStock oracle hasn't updated recently.
 const STALE_PRICE_ERROR = /PriceTooOld|ObligationStale|0x1781|0x1797/i;
 
-function explainKaminoError(err: unknown): Error {
+export function explainKaminoError(err: unknown): Error {
   const message = err instanceof Error ? err.message : String(err);
   if (err instanceof TxRejectedError && STALE_PRICE_ERROR.test(message)) {
     return new TxRejectedError(
@@ -310,14 +293,16 @@ function explainKaminoError(err: unknown): Error {
   return err instanceof Error ? err : new Error(message);
 }
 
-/** Signs and sends the op from the hot wallet. Caller must have already passed RiskLimits. */
-export async function executeKaminoOp(op: KaminoOp, onSigned?: OnSigned): Promise<string> {
-  signerPromise ??= createKeyPairSignerFromBytes(loadKeypair().secretKey);
-  const signer = await signerPromise;
-  const built = await buildTx(await buildAction(await getMarket(), signer, op), signer, true);
+/** Sends a prepared lending step, explaining Kamino's refusals. */
+export async function sendKaminoOp(signed: BuiltTx[], onSigned?: OnSigned): Promise<string> {
   try {
-    return await sendAndConfirmRaw(getConnection(), built.wireBytes, built.blockhash, built.lastValidBlockHeight, onSigned);
+    return await sendAll(signed, onSigned);
   } catch (err) {
     throw explainKaminoError(err);
   }
+}
+
+/** Builds, signs, sends and confirms a lending step. Caller must have already passed RiskLimits. */
+export async function executeKaminoOp(wallet: HedgeWallet, op: KaminoOp, text: string, onSigned?: OnSigned): Promise<string> {
+  return sendKaminoOp(await wallet.sign(await prepareKaminoOp(wallet, op, text)), onSigned);
 }

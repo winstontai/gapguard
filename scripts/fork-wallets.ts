@@ -1,0 +1,179 @@
+/**
+ * Hedges paid from a user's own wallet, end to end on a local copy of mainnet with fake funds: the real
+ * lending and swap programs, with a stand-in for the browser that signs like a wallet would.
+ *
+ *   surfpool start --network mainnet
+ *   RUN_MODE=mainnet-live SOLANA_RPC_URL=http://127.0.0.1:8899 SOLANA_WS_URL=ws://127.0.0.1:8900 \
+ *   DATABASE_PATH=$(mktemp -d)/fork.sqlite npx tsx scripts/fork-wallets.ts approve|away|limited|cancel-open|night-approve|night-limited
+ */
+import { Keypair, PublicKey } from "@solana/web3.js";
+import { recordHedge } from "../src/hedge/executor.js";
+import { USDC_MINT } from "../src/hedge/jupiter.js";
+import { hedgeWalletMode, readHedgeAccounts } from "../src/hedge/wallets.js";
+import { getDb, listPendingHedges } from "../src/portfolio/db.js";
+import { Protection } from "../src/protection/engine.js";
+import { SettingsStore } from "../src/settings.js";
+import { pendingApproval } from "../src/wallet/approvals.js";
+import { getRawTokenBalance } from "../src/wallet/balances.js";
+import { getConnection } from "../src/wallet/connection.js";
+import { currentLimitedWallet } from "../src/wallet/limitedWallet.js";
+import { resolveTicker } from "../src/xstocks/resolver.js";
+import { resolveUnderlying } from "../src/xstocks/underlying.js";
+import { moveIn, person, post, proveWallet, signMessage, user, userAddress } from "./fork-person.js";
+import { check } from "./fork-setup.js";
+
+const part = process.argv[2];
+const TICKER = process.env.FORK_TICKER ?? "QQQX";
+const xstock = resolveTicker(TICKER)!;
+const connection = getConnection();
+const settings = new SettingsStore();
+async function refused(attempt: () => Promise<unknown>, why: RegExp, what: string): Promise<void> {
+  const message = await attempt().then(() => "it worked", (err: Error) => err.message);
+  if (!why.test(message)) console.log(`      got: ${message.slice(0, 400)}`);
+  check(why.test(message), what);
+}
+const hedge = (side: "open" | "unwind", amount: number | "all") => recordHedge(side, TICKER, amount, () => settings.get(), "fork:wallets");
+const usdc = async (who: PublicKey) => Number(await getRawTokenBalance(who, USDC_MINT)) / 1e6;
+const loan = async () => {
+  const accounts = await readHedgeAccounts([xstock.mint]);
+  return { debt: accounts.reduce((s, a) => s + (a.account.debts.get(xstock.mint) ?? 0), 0), collateral: accounts.reduce((s, a) => s + a.account.collateralUsd, 0) };
+};
+
+await moveIn(resolveUnderlying(TICKER)!, TICKER);
+const SIZE = 50;
+await refused(() => hedge("open", SIZE), /connect your wallet/, "no wallet, no hedge");
+const wrong = await post("prove/start", { address: userAddress });
+await refused(() => post("prove/finish", { signature: signMessage(wrong.message, Keypair.generate()), wallet: "Phantom" }), /doesn't match/, "someone else's signature doesn't prove the wallet");
+await refused(() => post("prove/finish", { signature: signMessage(wrong.message), wallet: "Phantom" }), /took too long/, "a message can't be used a second time");
+await proveWallet();
+check(hedgeWalletMode() === "approve", "a signed message proves the wallet");
+
+if (part === "approve" || part === "away") {
+  const before = await usdc(user.publicKey);
+  if (part === "approve") {
+  person.answer = "decline";
+  await refused(() => hedge("open", SIZE), /didn't approve/, "declining opens nothing");
+  person.answer = "tamper";
+  await refused(() => hedge("open", SIZE), /can't be used/, "a changed transaction isn't sent");
+  check((await loan()).debt === 0 && (await usdc(user.publicKey)) === before, "and no money moved");
+  }
+
+  person.answer = "approve";
+  person.asked.length = 0;
+  const opened = await hedge("open", SIZE);
+  check(person.asked.length === 1 && person.asked[0]!.length === 2 && opened.signatures.length === 2, "opening asks once, for both transactions");
+  check((await loan()).debt > 0, "the hedge is open, paid from the user's own wallet");
+
+  if (part === "away") {
+  person.away = true;
+  const stillOpen = await loan();
+  // Nobody at the browser: the request can't be answered, so nothing changes.
+  await refused(() => hedge("unwind", "all"), /in time|Open Gap Guard/, "closing while the user is away doesn't happen");
+  check((await loan()).debt >= stillOpen.debt && listPendingHedges().length === 0, "the hedge is still open, and nothing is left half done");
+  person.away = false;
+  pendingApproval(userAddress);
+  }
+
+  person.asked.length = 0;
+  await hedge("unwind", "all");
+  const after = await loan();
+  check(person.asked.length === 1, "closing asks once");
+  check(after.debt === 0 && after.collateral < 0.01, "the loan is repaid and the security is back");
+  console.log(`      ${before.toFixed(2)} USDC before, ${(await usdc(user.publicKey)).toFixed(2)} after`);
+} else if (part === "limited") {
+  const plan = await post("limited/plan", { hedgeUsd: SIZE });
+  console.log("      plan", plan);
+  person.answer = "approve once, then decline";
+  await refused(() => post("limited/create", { hedgeUsd: SIZE, usdc: plan.suggestedUsdc, stocks: plan.stocks }), /didn't approve/, "stopping halfway through making it");
+  check(currentLimitedWallet()?.status === "creating" && hedgeWalletMode() === "approve", "Gap Guard has no way in yet");
+  const half = currentLimitedWallet()!.address;
+  person.answer = "approve";
+  const { address } = await post("limited/create", { hedgeUsd: SIZE, usdc: plan.suggestedUsdc, stocks: plan.stocks });
+  check(address === half && hedgeWalletMode() === "limited", "doing it again carries on, and the separate wallet is active");
+  const wallet = new PublicKey(address);
+
+  person.asked.length = 0;
+  person.away = true;
+  const opened = await hedge("open", SIZE);
+  console.log("     ", opened.detail);
+  check((await loan()).debt > 0, "a hedge opens with nobody there");
+  await hedge("unwind", "all");
+  const closed = await loan();
+  check(closed.debt === 0 && closed.collateral < 0.01, "and closes");
+  check(person.asked.length === 0, "without asking the user's wallet");
+  await refused(() => hedge("open", SIZE), /refills in about \d+ hours/, "a second one right after is over the limits");
+  console.log(`      separate wallet: ${(await usdc(wallet)).toFixed(2)} USDC, ${(await connection.getBalance(wallet)) / 1e9} SOL; key: ${(await connection.getBalance(new PublicKey(currentLimitedWallet()!.signerAddress))) / 1e9} SOL`);
+  person.away = false;
+
+  const id = currentLimitedWallet()!.id;
+  const signer = new PublicKey(currentLimitedWallet()!.signerAddress);
+  pendingApproval(userAddress);
+  await post("limited/cancel");
+  check(currentLimitedWallet() === null && hedgeWalletMode() === "approve", "cancelled");
+  check((await connection.getBalance(signer)) === 0, "the leftover fees went back");
+  const had = await usdc(user.publicKey);
+  await post("limited/take", { id, usdc: "all" });
+  check((await usdc(wallet)) === 0 && (await usdc(user.publicKey)) > had, "the money is back in the user's own wallet");
+} else if (part === "cancel-open") {
+  const plan = await post("limited/plan", { hedgeUsd: SIZE });
+  await post("limited/create", { hedgeUsd: SIZE, usdc: plan.suggestedUsdc, stocks: plan.stocks });
+  await hedge("open", SIZE);
+  await post("limited/cancel");
+  check((await loan()).debt > 0, "cancelling with a hedge open leaves it open");
+  person.asked.length = 0;
+  await hedge("unwind", "all");
+  const closed = await loan();
+  check(closed.debt === 0 && closed.collateral < 0.01 && person.asked.length >= 1, "and the user closes it from the same wallet, by approving");
+} else if (part === "night-approve" || part === "night-limited") {
+  // The hedging rule itself, for one risky night: it opens at the close and closes at the reopening.
+  settings.update({ maxUsdPerHedge: SIZE });
+  if (part === "night-limited") {
+    const plan = await post("limited/plan", { hedgeUsd: SIZE });
+    await post("limited/create", { hedgeUsd: SIZE, usdc: plan.suggestedUsdc, stocks: plan.stocks });
+  }
+  let later = 0;
+  const closeAt = Date.now() + 5 * 60_000;
+  const night = { closeAt, reopenAt: closeAt + 17 * 3_600_000 };
+  const told: string[] = [];
+  const protection = new Protection(settings, {
+    available: true,
+    now: () => Date.now() + later,
+    session: () => night,
+    risk: async () => ({ sizePct: 2, calmerPct: 95, risky: true, results: null }),
+    staleAccounts: () => new Set(),
+    notify: async (text) => told.push(text),
+  });
+  person.asked.length = 0;
+  if (part === "night-approve") {
+    await refused(async () => protection.setMode("auto"), /confirm every transaction/, "it can't act on its own with a wallet that has to be asked");
+    protection.setMode("approve");
+    await protection.tick();
+    const [open] = protection.proposalsView();
+    check(open !== undefined && (await loan()).debt === 0, "it asks at the close, and opens nothing by itself");
+    await protection.approve(open!.id as number);
+    check(person.asked.length === 1 && (await loan()).debt > 0, "a yes opens it, once the wallet approved");
+    later = 18 * 3_600_000;
+    await protection.tick();
+    const close = protection.proposalsView().find((p) => p.side === "unwind");
+    check(close !== undefined && (await loan()).debt > 0, "at the reopening it asks to close, and the hedge stays open until then");
+    await protection.approve(close!.id as number);
+    check(person.asked.length === 2, "closing asks the wallet once more");
+  } else {
+    protection.setMode("auto");
+    person.asked.length = 0;
+    person.away = true;
+    await protection.tick();
+    check((await loan()).debt > 0, "it opens at the close with nobody there");
+    later = 18 * 3_600_000;
+    await protection.tick();
+    check(person.asked.length === 0, "it closes without asking either");
+  }
+  const after = await loan();
+  check(after.debt === 0 && after.collateral < 0.01, "the hedge is closed and the security is back");
+  await protection.tick();
+  check(protection.proposalsView().length === 0, "and nothing is left to answer");
+  console.log("      told:", told);
+} else throw new Error("say which part: approve, away, limited, cancel-open, night-approve or night-limited");
+
+console.log("steps", getDb().prepare("SELECT h.id, h.side, h.status, group_concat(s.step || ':' || s.status, ' ') AS steps FROM hedge_ledger h LEFT JOIN hedge_steps s ON s.hedge_id = h.id GROUP BY h.id").all());
+process.exit(0);

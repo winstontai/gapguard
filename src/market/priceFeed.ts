@@ -3,9 +3,22 @@ import { config } from "../config.js";
 import { logger } from "../logger.js";
 import { health } from "../ops/health.js";
 
+/**
+ * A token as it is on Solana, in raw amounts. Some xStocks stand for a little more than one share, because
+ * dividends are added to them, and Jupiter and wallets show amounts and prices per share.
+ */
+export interface TokenPrice {
+  /** Dollars for one raw token. What Kamino's price and a swap's raw amounts have to be compared with. */
+  usd: number;
+  /** Shares one raw token stands for. */
+  shares: number;
+}
+
 export interface LivePrice {
   mint: string;
+  /** Per share, which is what holdings, closing prices and recorded hedges are in. */
   usdPrice: number;
+  token: TokenPrice;
   priceChange24h: number | null;
   updatedAt: Date;
 }
@@ -13,6 +26,13 @@ export interface LivePrice {
 interface PriceV3Entry {
   usdPrice: number;
   priceChange24h?: number | null;
+  scaledUiConfig?: { usdPricePrescaled?: number } | null;
+}
+
+function tokenPrice(entry: PriceV3Entry): TokenPrice {
+  const raw = entry.scaledUiConfig?.usdPricePrescaled;
+  const usd = raw !== undefined && Number.isFinite(raw) && raw > 0 ? raw : entry.usdPrice;
+  return { usd, shares: usd / entry.usdPrice };
 }
 
 type PriceV3Response = Record<string, PriceV3Entry>;
@@ -53,6 +73,7 @@ async function fetchLivePrices(mints: string[]): Promise<Map<string, LivePrice>>
     out.set(mint, {
       mint,
       usdPrice: entry.usdPrice,
+      token: tokenPrice(entry),
       priceChange24h: entry.priceChange24h ?? null,
       updatedAt: new Date(),
     });

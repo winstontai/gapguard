@@ -52,7 +52,7 @@ const HOUR = 3_600_000;
 const closeTs = Date.now() - 41 * HOUR;
 const openTs = closeTs + 65.5 * HOUR;
 // Hedges are decided before the close, so the scenes that ask are a trading afternoon.
-const DAYTIME = ["ask", "planned", "paused", "open"];
+const DAYTIME = ["ask", "planned", "paused", "open", "results"];
 const nextClose = Date.now() + 3.17 * HOUR;
 
 const stock = (id, ticker, xstockTicker, shares, refClose, gapPct, account, status, note = null, risk = null) => ({
@@ -60,17 +60,19 @@ const stock = (id, ticker, xstockTicker, shares, refClose, gapPct, account, stat
   livePrice: refClose * (1 + gapPct / 100), exposure: shares * refClose, protection: { status, note, risk },
 });
 
+const TESLA_RESULTS = "TSLA probably reports results tonight, going by last year. The date isn't confirmed. It opened 7.9% away on average after recent results.";
+
 function makeState(scene) {
   const day = DAYTIME.includes(scene);
   const holdings = scene === "empty" ? [] : [
-    stock(1, "TSLA", "TSLAX", 12, 351.2, day ? -1.2 : -4.6, "Moomoo ****4821", { ask: "proposed", paused: "proposed", planned: "planned", auto: "protected", real: "protected" }[scene] ?? "watching", "$100.00 hedged", { sizePct: 3.4, calmerPct: 91, risky: scene !== "open" }),
-    stock(2, "NVDA", "NVDAX", 20, 182.4, -1.4, "Moomoo ****4821", "watching", null, { sizePct: 2.1, calmerPct: 55, risky: false }),
-    stock(3, "SPY", "SPYX", 6, 668.1, -0.5, "Interactive Brokers ****0937", "watching", null, { sizePct: 0.6, calmerPct: 38, risky: false }),
+    stock(1, "TSLA", "TSLAX", 12, 351.2, day ? -1.2 : -4.6, "Moomoo ****4821", { ask: "proposed", results: "proposed", paused: "proposed", planned: "planned", auto: "protected", real: "protected" }[scene] ?? "watching", "$100.00 hedged", scene === "results" ? { sizePct: 7.9, calmerPct: 62, risky: true, results: { state: "likely", note: TESLA_RESULTS } } : { sizePct: 3.4, calmerPct: 91, risky: scene !== "open", results: null }),
+    stock(2, "NVDA", "NVDAX", 20, 182.4, -1.4, "Moomoo ****4821", "watching", null, { sizePct: 2.1, calmerPct: 55, risky: false, results: scene === "results" ? { state: "unknown", note: "Couldn't check when NVDA reports results. A night with results would be much riskier than this forecast." } : null }),
+    stock(3, "SPY", "SPYX", 6, 668.1, -0.5, "Interactive Brokers ****0937", "watching", null, { sizePct: 0.6, calmerPct: 38, risky: false, results: null }),
     stock(4, "AAPL", "APPLX", 15, 246.3, 0.7, null, "unavailable", "AAPL can't be hedged, only watched"),
   ];
   const proposal = {
     id: 1, side: "open", status: scene === "planned" ? "approved" : "pending", ticker: "TSLA", xstockTicker: "TSLAX", usdAmount: 100, shares: 0.288, livePrice: 347, refClose: 351.2, gapPct: -1.2, costUsd: 0.16, exposure: 4214.4,
-    reason: "TSLA stays within about 3.4% on most nights like this, a wider range than on 91% of nights in the past year. This hedges 2% of your TSLA, held down by your per-hedge limit.",
+    reason: (scene === "results" ? TESLA_RESULTS : "TSLA stays within about 3.4% on most nights like this, a wider range than on 91% of nights in the past year.") + " This hedges 2% of your TSLA, held down by your per-hedge limit.",
     blockedReason: null, createdAt: Date.now() - 6e5, opensAt: nextClose - HOUR / 6, opensNow: false, expiresAt: nextClose + 2 * HOUR, reopensAt: nextClose + 17.5 * HOUR,
   };
   const hedge = { ts: Date.now() - 9 * HOUR, xstockTicker: "TSLAX", side: "open", usdAmount: 100, priceUsd: 341.9, status: "dry-run", txSignature: null, notes: null, triggeredBy: "auto" };
@@ -86,7 +88,7 @@ function makeState(scene) {
     ] },
     permission: { mode: scene === "auto" ? "auto" : "approve", hedgePct: 50, nights: "risky", yearlyCostUsd: 21, available: !live, unavailableReason: live ? "Suggested hedges only run in practice mode for now." : null, note: null,
       failure: scene === "failed" ? "The TSLA hedge failed and won't be tried again. Check your open hedges. The price service didn't answer." : null },
-    proposals: ["ask", "planned", "paused"].includes(scene) ? [proposal] : [],
+    proposals: ["ask", "planned", "paused", "results"].includes(scene) ? [proposal] : [],
     shorts: scene === "auto" ? { kind: "simulated", positions: [{ ticker: "TSLAX", qty: 0.2925, usd: 98, pnlUsd: 2 }] }
       : live ? { kind: "live", collateralUsd: 415, debtUsd: 166, ltv: 0.66, liquidationLtv: 0.75, risk: { level: "warn", bufferPct: 13.6 }, positions: [{ ticker: "TSLAX", qty: 0.2925, usd: 98 }] }
       : { kind: "simulated", positions: [] },
@@ -140,6 +142,7 @@ function apply(s, path, body) {
     s.hedges.unshift({ ts: Date.now(), xstockTicker: h.xstockTicker, side: "open", usdAmount, priceUsd: h.livePrice, status: "dry-run", txSignature: null, triggeredBy: body.ticker ? "manual:web" : "approved" });
     return { side: "open", ticker: h.xstockTicker, live: s.live, usdAmount, priceUsd: h.livePrice, gapPct: h.gapPct, signatures: [] };
   }
+  if (path === "/api/wallet/hedging") return { mode: s.live ? "none" : "practice", verified: null, limited: [] };
   if (path === "/api/wallet/balance") return { sol: 1.2034, usdc: 842.5 };
   if (path === "/api/unwind") {
     const p = s.shorts.positions.find((x) => x.ticker === body.ticker);

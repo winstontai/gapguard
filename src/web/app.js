@@ -79,7 +79,7 @@ function render() {
 
   $("money").className = s.live ? "real" : "";
   put($("money").firstElementChild, s.live
-    ? `<b>Real money.</b> Hedges use the funds in ${s.wallet ? `wallet ${esc(s.wallet.address.slice(0, 4))}…${esc(s.wallet.address.slice(-4))}` : "your hedging wallet"}.`
+    ? `<b>Real money.</b> Hedges use the funds in ${s.wallet ? `wallet ${esc(s.wallet.address.slice(0, 4))}…${esc(s.wallet.address.slice(-4))}` : "the wallet you confirm"}.`
     : `<b>Practice mode.</b> Prices are real, hedges are simulated, and no money moves.`);
 
   $("pauseBtn").hidden = $("drawerStop").hidden = s.limits.paused;
@@ -168,7 +168,7 @@ function askCard(p, s) {
     <h2>Hedge ${usd(p.usdAmount)} of ${esc(p.ticker)}${later ? " tonight" : ""}?</h2>
     <p>${p.reason ? esc(p.reason) : `${esc(p.ticker)} is ${p.gapPct < 0 ? "down" : "up"} ${Math.abs(p.gapPct).toFixed(1)}% since the close. This covers ${coverage(p.usdAmount, p.exposure)} of your ${esc(p.ticker)}.`}</p>
     ${outcomes(p.ticker, p.usdAmount)}
-    <p class="small soft">Your yes covers both ends: the hedge opens ${later ? `just before the close, ${esc(dayTime(p.opensAt))},` : "now"} and closes by itself when the market reopens, ${esc(dayTime(p.reopensAt))}. It costs about ${usd(p.costUsd)}. It's insurance against a bad opening, so expect to lose a little on most nights.</p>
+    <p class="small soft">${s.walletMode === "approve" ? `Your wallet asks you to approve it now, and again to close it when the market reopens, ${esc(dayTime(p.reopensAt))}. It stays open until you do.` : `Your yes covers both ends: the hedge opens ${later ? `just before the close, ${esc(dayTime(p.opensAt))},` : "now"} and closes by itself when the market reopens, ${esc(dayTime(p.reopensAt))}.`} It costs about ${usd(p.costUsd)}. It's insurance against a bad opening, so expect to lose a little on most nights.</p>
     ${p.blockedReason ? `<p class="blocked small">${esc(p.blockedReason)}</p>` : ""}
     <div class="choices">
       <button class="decide" data-approve="${esc(p.id)}"${s.limits.paused ? " disabled" : ""}>${practice() ? "Approve practice hedge" : "Approve with real money"}</button>
@@ -181,20 +181,27 @@ const STATUS = { watching: "Watching", proposed: "Waiting for your answer", plan
 
 const resultsTonight = (risk) => risk.risky && (risk.results?.state === "tonight" || risk.results?.state === "likely");
 
+/** One line on the coming night. A results night has a longer note instead, unless the question already says it. */
+function nightLine(risk, asked) {
+  if (resultsTonight(risk)) return asked ? `Risky night, results ${risk.results.state === "tonight" ? "due out" : "likely"}` : "";
+  const size = `ikely within ${risk.sizePct.toFixed(1)}%`;
+  return risk.risky ? `Risky night, l${size}` : risk.results ? `L${size} if no results come out` : `Usual night, l${size}`;
+}
+
 function renderStocks(s, stocks) {
   $("stocksTotal").textContent = `${usd(s.totalExposure, 0)} at the close`;
   put($("stocks"), stocks.sort((a, b) => (a.change ?? Infinity) - (b.change ?? Infinity)).map((g) => {
     const status = g.protection?.status;
-    const risk = g.protection?.risk;
+    const risk = g.protection?.risk, asked = status === "proposed";
     const label = (status === "protected" && g.protection.note) || (status === "watching" && risk ? "" : STATUS[status]);
     const canHedge = !g.error && status !== "unavailable" && status !== "proposed" && status !== "planned" && !s.limits.paused;
     return `<li class="stock" data-row="${esc(g.ticker)}">
       <div><b>${esc(g.ticker)}</b>${label ? `<div class="small ${status === "protected" ? "gain" : "soft"}">${esc(label)}</div>` : ""}
         <div class="soft small">${shares(g.shares)}${g.exposure ? `, ${usd(g.exposure, 0)}` : ""}</div>
-        ${risk ? `<div class="soft small">${resultsTonight(risk) ? `Risky night, ${risk.results.state === "tonight" ? "results are out" : "results are likely"} before the open` : `${risk.risky ? "Risky night" : risk.results ? "Can't rule out a risky night" : "Usual night"}, ${risk.results ? "otherwise " : ""}likely within ${risk.sizePct.toFixed(1)}%`}</div>` : ""}</div>
+        ${risk && nightLine(risk, asked) ? `<div class="soft small">${nightLine(risk, asked)}</div>` : ""}</div>
       <div class="right">${known(g.change) ? `<span class="${tone(g.change)}">${signed(g.change)}</span><div class="soft small">${pct(g.gapPct)}</div>` : `<span class="soft">No price</span>`}</div>
       <div class="right act">${canHedge ? `<button data-hedge="${esc(g.ticker)}" aria-label="Hedge ${esc(g.ticker)}">Hedge</button>` : ""}</div>
-      ${risk?.results && !g.error ? `<div class="row-note small soft">${esc(risk.results.note)}</div>` : ""}
+      ${risk?.results && !g.error && !(asked && resultsTonight(risk)) ? `<div class="row-note small soft">${resultsTonight(risk) ? "Risky night. " : ""}${esc(risk.results.note)}</div>` : ""}
       ${g.error ? `<div class="row-note small loss">${esc(g.error)}</div>` : ""}
     </li>`;
   }).join(""));
@@ -287,7 +294,7 @@ function renderAccounts(s) {
 
   put($("wallet"), s.wallet
     ? `<p class="prose">${esc(s.wallet.address.slice(0, 4))}…${esc(s.wallet.address.slice(-4))} holds ${usd(s.wallet.usdc)} in USDC and ${s.wallet.sol.toFixed(3)} SOL for fees. Hedges are paid from here, not from your broker.</p>`
-    : `<p class="prose">${practice() ? "No wallet needed in practice mode." : "The wallet couldn't be loaded."}</p>`);
+    : `<p class="prose">${practice() ? "No wallet needed in practice mode." : s.walletMode === "none" ? "No wallet pays for hedges yet. Connect one below and confirm it is yours." : "The wallet couldn't be loaded."}</p>`);
 }
 
 const isLater = (a, b) => new Date(a).toDateString() !== new Date(b).toDateString();
@@ -370,7 +377,7 @@ function renderSetup(s, empty) {
   $("setup").hidden = !empty;
   $("deck").classList.toggle("fresh", empty);
   if (!empty) return;
-  $("setupWallet").textContent = practice() ? "Optional. It shows your wallet balance here. Practice hedges don't use it." : "Optional. It shows your wallet balance here, and doesn't pay for hedges.";
+  $("setupWallet").textContent = practice() ? "Optional. It shows your wallet balance here. Practice hedges don't use it." : "This is what pays for your hedges. Connect it, then confirm it is yours.";
   const wallet = $("walletSlot").querySelector("button"), linked = Boolean(wallet?.ariaLabel);
   $("setupWalletGo").hidden = !wallet || linked;
   $("setupWalletGo").closest("li").classList.toggle("done", linked);
