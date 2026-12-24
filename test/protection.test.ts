@@ -244,6 +244,7 @@ describe("full trust", () => {
     await tick(5);
     expect(ledger()).toEqual([]);
     expect(waiting()[0]!.blockedReason).toContain("Moomoo ****1 couldn't be read");
+    expect(messages.at(-1)).toContain("Moomoo \\*\\*\\*\\*1 couldn't be read");
     stale = new Set();
     await tick();
     expect(ledger()).toHaveLength(1);

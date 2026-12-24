@@ -8,7 +8,7 @@ import { getGapReading, type GapReading } from "../market/gap.js";
 import { getRollingHedgeUsd, listHedgedTickers, listHedgeFillsBetween, listHoldings } from "../portfolio/db.js";
 import type { Settings, SettingsStore } from "../settings.js";
 import { notifyOwner } from "../telegram/bot.js";
-import { pct, usd } from "../telegram/format.js";
+import { escapeMd, pct, usd } from "../telegram/format.js";
 import { groupHoldings, planHedge, protectionShortShares, SHORTABLE, type Plan, type Position } from "./plan.js";
 import {
   closeInterruptedProposals,
@@ -251,7 +251,7 @@ export class Protection {
     try {
       const outcome = await this.run(id, "auto");
       await this.deps.notify(
-        `*${outcome.live ? "" : "[simulated] "}Hedged ${position.ticker} automatically*\nShorted ${usd(outcome.usdAmount)} at ${usd(outcome.priceUsd)}. It closes when the market reopens.`
+        `*${outcome.live ? "" : "Simulated: "}hedged ${position.ticker} automatically*\nShorted ${usd(outcome.usdAmount)} at ${usd(outcome.priceUsd)}. It closes when the market reopens.`
       );
     } catch (err) {
       // Stays pending with the reason shown, and is tried again on the next check.
@@ -308,7 +308,7 @@ export class Protection {
         const amount = total - protection < 1e-6 ? "all" : protection * livePrice;
         const outcome = await this.deps.execute("unwind", xstockTicker, amount, settings, "auto:reopen");
         logger.info({ xstockTicker, usdAmount: outcome.usdAmount }, "hedge closed after the reopening");
-        await this.deps.notify(`*${outcome.live ? "" : "[simulated] "}Closed the ${underlyingTicker} hedge*\nThe market has reopened. Bought back ${usd(outcome.usdAmount)} at ${usd(outcome.priceUsd)}.`);
+        await this.deps.notify(`*${outcome.live ? "" : "Simulated: "}closed the ${underlyingTicker} hedge*\nThe market has reopened. Bought back ${usd(outcome.usdAmount)} at ${usd(outcome.priceUsd)}.`);
       } catch (err) {
         logger.error({ err, xstockTicker }, "closing a hedge failed, will retry on the next check");
       }
@@ -344,10 +344,11 @@ function sentence(text: string): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}${text.endsWith(".") ? "" : "."}`;
 }
 
-export function describeProposal(id: number, p: Pick<Proposal, "ticker" | "usdAmount" | "gapPct" | "reason">): string {
+export function describeProposal(id: number, p: Pick<Proposal, "ticker" | "usdAmount" | "gapPct" | "reason" | "blockedReason">): string {
   return [
     `*Hedge ${p.ticker}?* (${pct(p.gapPct)})`,
-    p.reason,
+    // Broker account labels contain asterisks, which would break the message.
+    escapeMd([p.reason, p.blockedReason].filter(Boolean).join(" ")),
     `Yes shorts ${usd(p.usdAmount)} now and closes it when the market reopens. It loses money if the price bounces back.`,
     `/approve ${id} or /decline ${id}`,
   ].join("\n");
