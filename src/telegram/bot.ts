@@ -2,7 +2,8 @@ import { Bot, GrammyError, type Context } from "grammy";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
 import { OWNER_ID, runAsUser } from "../users/context.js";
-import { findUserByTelegram, getUser, linkTelegram } from "../users/users.js";
+import { getDb } from "../portfolio/db.js";
+import { AccountError, findUserByTelegram, getUser, linkTelegram } from "../users/users.js";
 import { health } from "../ops/health.js";
 
 /** Telegram is optional. Without a token the dashboard and monitor still run, and alerts only show on the dashboard. */
@@ -63,6 +64,24 @@ export function telegramChatOf(userId: number): string | null {
   return getUser(userId)?.telegramChatId ?? (userId === OWNER_ID && config.TELEGRAM_OWNER_CHAT_ID ? config.TELEGRAM_OWNER_CHAT_ID : null);
 }
 
+const setTestedChat = (userId: number, chatId: string | null) => getDb().prepare(`UPDATE users SET telegram_tested_chat = ? WHERE id = ?`).run(chatId, userId);
+
+/** Whether a test message has reached the chat this user has now, and nothing has shown since that it is gone. */
+export function telegramWorks(userId: number): boolean {
+  const chatId = telegramEnabled ? telegramChatOf(userId) : null;
+  return chatId !== null && getDb().prepare(`SELECT telegram_tested_chat FROM users WHERE id = ?`).pluck().get(userId) === chatId;
+}
+
+/** Sends the test message that has to arrive before a real hedge can open. */
+export async function testTelegram(userId: number): Promise<void> {
+  const chatId = telegramEnabled ? telegramChatOf(userId) : null;
+  if (!chatId) throw new AccountError("Connect Telegram first.");
+  if (!(await sendTelegram(userId, "This is a test from Gap Guard. Warnings about your hedges will arrive here, so keep notifications on for this chat."))) {
+    throw new AccountError("Telegram didn't accept the message. Check that you started the chat with the bot and haven't blocked it, then try again.");
+  }
+  setTestedChat(userId, chatId);
+}
+
 /** False if the message should have been sent and wasn't, so an important alert can be retried. */
 export async function sendTelegram(userId: number, text: string): Promise<boolean> {
   const chatId = telegramEnabled ? telegramChatOf(userId) : null;
@@ -74,6 +93,8 @@ export async function sendTelegram(userId: number, text: string): Promise<boolea
   } catch (err) {
     // Someone who blocked the bot is not a breakdown, unless it is the owner.
     const refused = err instanceof GrammyError && (err.error_code === 400 || err.error_code === 403);
+    // The bot was blocked or the chat deleted. Other refusals are about one message.
+    if (err instanceof GrammyError && (err.error_code === 403 || /chat not found/i.test(err.description))) setTestedChat(userId, null);
     if (!refused || userId === OWNER_ID) health.failed("telegram", err);
     logger.error({ err, userId }, "failed to send a telegram message");
     return false;
