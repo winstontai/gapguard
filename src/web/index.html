@@ -60,6 +60,7 @@
   .report:first-of-type { border-top: 0; }
   .report h3 { margin: 0 0 4px; font-size: 14px; }
   .report p { margin: 2px 0; color: var(--muted); }
+  a { color: var(--accent); }
   .tx { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
   footer { margin-top: 18px; color: var(--muted); font-size: 12px; }
 </style>
@@ -100,6 +101,11 @@
           <button type="submit">Add holding</button>
         </form>
         <datalist id="tickerList"></datalist>
+      </div>
+
+      <div class="card">
+        <h2>Brokerage accounts</h2>
+        <div id="brokerage" class="muted">loading…</div>
       </div>
 
       <div class="card">
@@ -186,18 +192,23 @@ function render(s) {
     ? "Your broker and the xStock market agree while both are live."
     : `Your broker can't act until then. Total exposure ${usd(s.totalExposure)}.`;
 
+  renderBrokerage(s.brokerage, s.holdings);
+
+  // Brokerage holdings follow the account, so only hand-entered ones can be removed here.
+  const source = (h) => h.account ? `<div class="muted" style="font-size:12px">${esc(h.account)}</div>` : "";
+  const removeBtn = (h) => h.account ? "" : `<button data-remove="${h.id}" aria-label="Remove ${esc(h.ticker)}">×</button>`;
   $("holdings").innerHTML = s.holdings.length === 0
-    ? `<tr><td colspan="7" class="muted">No holdings yet — add one below.</td></tr>`
+    ? `<tr><td colspan="7" class="muted">No holdings yet. Add one below, or connect a brokerage account.</td></tr>`
     : s.holdings.map((h) => h.error
-      ? `<tr><td>${esc(h.ticker)}</td><td class="num">${h.shares}</td><td colspan="4" class="down">${esc(h.error)}</td><td><button data-remove="${h.id}">×</button></td></tr>`
+      ? `<tr><td>${esc(h.ticker)}${source(h)}</td><td class="num">${h.shares}</td><td colspan="4" class="down">${esc(h.error)}</td><td>${removeBtn(h)}</td></tr>`
       : `<tr>
-           <td><b>${esc(h.ticker)}</b> <span class="muted">${esc(h.xstockTicker)}</span></td>
+           <td><b>${esc(h.ticker)}</b> <span class="muted">${esc(h.xstockTicker)}</span>${source(h)}</td>
            <td class="num">${h.shares}</td>
            <td class="num">${usd(h.refClose)}</td>
            <td class="num">${usd(h.exposure)}</td>
            <td class="num">${usd(h.livePrice)}</td>
            <td class="num ${cls(h.gapPct)}">${pct(h.gapPct)}</td>
-           <td><button data-remove="${h.id}">×</button></td>
+           <td>${removeBtn(h)}</td>
          </tr>`).join("");
 
   const sh = s.shorts;
@@ -250,6 +261,37 @@ function render(s) {
     picker.innerHTML = s.supportedTickers.map((t) => `<option>${esc(t)}</option>`).join("");
     $("tickerList").innerHTML = picker.innerHTML;
   }
+}
+
+function renderBrokerage(b, holdings) {
+  const typed = new Set(holdings.filter((h) => !h.account).map((h) => h.ticker));
+  const twice = [...new Set(holdings.filter((h) => h.account && typed.has(h.ticker)).map((h) => h.ticker))];
+  const uncovered = b.accounts.flatMap((a) => a.uncovered.map((u) => ({ ...u, account: a.label })));
+
+  $("brokerage").innerHTML =
+    (b.error ? `<p class="down">Last sync failed: ${esc(b.error)}${b.accounts.length ? " Showing the last known holdings." : ""}</p>` : "") +
+    (twice.length ? `<p class="down">${esc(twice.join(", "))} ${twice.length === 1 ? "is" : "are"} both entered by hand and loaded from a broker, so the shares are counted twice. Remove the hand-entered row if it's the same holding.</p>` : "") +
+    (b.accounts.length === 0 ? `<p>Load your holdings from a real account. It is read-only: Gap Guard can't trade there and never sees your broker password.</p>` : b.accounts.map((a) => `
+      <div class="kv">
+        <span><b style="color:var(--text)">${esc(a.label)}</b>${a.message ? `<div class="${a.status === "pending" ? "" : "down"}">${esc(a.message)}</div>` : ""}</span>
+        <span>${a.status === "reconnect" ? `<button data-connect="${a.source === "moomoo" ? "MOOMOO" : ""}" data-connection="${a.source === "moomoo" ? "" : esc(a.connectionId)}">Reconnect</button>` : a.asOf ? `as of ${esc(new Date(a.asOf).toLocaleString())}` : ""}</span>
+      </div>`).join("")) +
+    (uncovered.length === 0 ? "" : `
+      <h3 style="font-size:14px;margin:14px 0 2px;color:var(--text)">Not protected</h3>
+      <p style="margin:0 0 8px">You hold these, but Gap Guard can't watch or hedge them.</p>
+      <table><thead><tr><th>Holding</th><th class="num">Units</th><th>Why</th></tr></thead><tbody>${uncovered.map((u) => `
+        <tr><td><b style="color:var(--text)">${esc(u.symbol)}</b> ${esc(u.description)}<div style="font-size:12px">${esc(u.account)}</div></td>
+        <td class="num">${u.units === null ? "—" : Number(u.units)}</td><td>${esc(u.reason)}</td></tr>`).join("")}</tbody></table>`) +
+    `<div class="row" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+      ${b.moomooConnected ? "" : `<button data-connect="MOOMOO" class="primary">Connect Moomoo</button>`}
+      <button data-connect="INTERACTIVE-BROKERS-FLEX" class="primary" ${b.enabled ? "" : "disabled"}>Connect Interactive Brokers</button>
+      <button data-connect="" ${b.enabled ? "" : "disabled"}>Connect another broker</button>
+      ${b.enabled || b.moomooConnected ? `<button data-sync>Sync now</button>` : ""}
+    </div>
+    ${b.enabled
+      ? `<p style="font-size:12px">Interactive Brokers: first turn on SnapTrade in its website under Performance &amp; Reports, Third-Party Reports. Its holdings are up to a business day old. <a href="https://support.snaptrade.com/brokerages" target="_blank" rel="noreferrer">All supported brokers</a> · <a href="https://dashboard.snaptrade.com/home" target="_blank" rel="noreferrer">Disconnect a broker at SnapTrade</a></p>`
+      : `<p style="font-size:12px">Interactive Brokers and other brokers connect through SnapTrade, which needs a free key. Create a Personal one at <a href="https://dashboard.snaptrade.com/api-key" target="_blank" rel="noreferrer">SnapTrade</a>, put it in the <code>.env</code> file as <code>SNAPTRADE_CLIENT_ID</code> and <code>SNAPTRADE_CONSUMER_KEY</code>, then restart Gap Guard.</p>`}
+    ${b.moomooConnected ? `<p style="font-size:12px"><button data-moomoo-off>Disconnect Moomoo</button></p>` : `<p style="font-size:12px">On moomoo's page, allow reading only. Gap Guard refuses a sign-in that could place orders.</p>`}`;
 }
 
 function renderReport(rows) {
@@ -317,11 +359,52 @@ document.addEventListener("click", (e) => {
     await refresh();
   });
 
+  const connect = e.target.closest("[data-connect]");
+  if (connect) {
+    // Opened before the request, because browsers block pop-ups that aren't a direct result of a click.
+    const tab = window.open("about:blank", "_blank");
+    return act(async () => {
+      try {
+        const { url } = await api("/api/brokerage/connect", { broker: connect.dataset.connect || undefined, connectionId: connect.dataset.connection || undefined });
+        if (!tab) throw new Error("Your browser blocked the sign-in tab. Allow pop-ups for this page and try again.");
+        tab.opener = null;
+        tab.location.href = url;
+        syncOnReturn = true;
+        say("Sign in to your broker in the new tab, then come back here. Your holdings load when you return.");
+      } catch (err) { tab?.close(); throw err; }
+    });
+  }
+
+  if (e.target.closest("[data-moomoo-off]")) return act(async () => {
+    await api("/api/brokerage/moomoo/disconnect", {});
+    say("Moomoo is disconnected and its holdings were removed from Gap Guard.");
+    await refresh(); await loadReport();
+  });
+
+  if (e.target.closest("[data-sync]")) return act(syncBrokerage);
+
   const remove = e.target.closest("[data-remove]");
   if (remove) return act(async () => {
     await api("/api/holdings/remove", { id: Number(remove.dataset.remove) });
     await refresh(); await loadReport();
   });
+});
+
+let syncOnReturn = false;
+
+async function syncBrokerage() {
+  say("Reading your brokerage accounts…");
+  const out = await api("/api/brokerage/sync", {});
+  await refresh();
+  if (out.accounts === 0) say("No brokerage accounts found. If you just connected one, wait a minute and press Sync now.");
+  else say(`Read ${out.accounts - out.failed} of ${out.accounts} brokerage account${out.accounts === 1 ? "" : "s"}.`, out.failed === 0);
+  void loadReport();
+}
+
+window.addEventListener("focus", () => {
+  if (!syncOnReturn || busy) return;
+  syncOnReturn = false;
+  act(syncBrokerage);
 });
 
 refresh();

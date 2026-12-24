@@ -1,6 +1,6 @@
 import { resolveTicker } from "../xstocks/resolver.js";
-import { resolveUnderlying } from "../xstocks/underlying.js";
-import { getLivePrice } from "./priceFeed.js";
+import { listMappedXStockTickers, resolveUnderlying } from "../xstocks/underlying.js";
+import { createTrackedPriceFeed } from "./priceFeed.js";
 import { getReferenceClose } from "./referenceClose.js";
 import { isMarketOpen } from "./clock.js";
 
@@ -14,6 +14,10 @@ export interface GapReading {
   gapPct: number;
   marketOpen: boolean;
 }
+
+const getTrackedPrice = createTrackedPriceFeed(() =>
+  listMappedXStockTickers().flatMap((ticker) => resolveTicker(ticker)?.mint ?? [])
+);
 
 export class UnsupportedTickerError extends Error {}
 
@@ -32,7 +36,7 @@ export async function getGapReading(xstockTicker: string): Promise<GapReading> {
     throw new UnsupportedTickerError(`${ticker} has no verified real-market mapping - see data/underlying-map.json`);
   }
 
-  const [live, ref] = await Promise.all([getLivePrice(xstock.mint), getReferenceClose(underlyingTicker)]);
+  const [live, ref] = await Promise.all([getTrackedPrice(xstock.mint), getReferenceClose(underlyingTicker)]);
   if (!live) throw new Error(`no live price available for ${ticker} (mint ${xstock.mint})`);
 
   const gapPct = ((live.usdPrice - ref.closePrice) / ref.closePrice) * 100;

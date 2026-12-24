@@ -22,6 +22,18 @@ import {
 import { recordHedge } from "../hedge/executor.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
 import { getKaminoAccount } from "../hedge/kamino.js";
+import {
+  brokerageStatus,
+  createConnectLink,
+  disconnectMoomoo,
+  finishMoomooSignIn,
+  MOOMOO_CALLBACK_PATH,
+  startMoomooSignIn,
+  syncNow,
+} from "../brokerage/sync.js";
+import { MoomooError } from "../brokerage/moomoo.js";
+import { listBrokerAccounts } from "../brokerage/store.js";
+import { SnapTradeError } from "../brokerage/snaptrade.js";
 import { readLiquidationRisk, trackedXStocks } from "../hedge/safety.js";
 import type { LiquidationRisk } from "../hedge/liquidation.js";
 import { checkRequest } from "./guard.js";
@@ -167,6 +179,7 @@ async function buildState(settingsStore: SettingsStore): Promise<unknown> {
     },
     holdings,
     totalExposure: holdings.reduce((sum, h) => sum + (h.exposure ?? 0), 0),
+    brokerage: { ...brokerageStatus(), accounts: listBrokerAccounts() },
     shorts,
     wallet,
     limits: {
@@ -204,7 +217,10 @@ export function startWebServer(settingsStore: SettingsStore, onListening: () => 
 
   const server = createServer((req, res) => {
     void (async () => {
-      const url = new URL(req.url ?? "/", `http://127.0.0.1:${config.WEB_PORT}`);
+      // A path like "//" isn't a valid URL. Left to throw here, it would take the whole process down.
+      const base = `http://127.0.0.1:${config.WEB_PORT}`;
+      if (!URL.canParse(req.url ?? "/", base)) return json(res, 400, { error: "bad request path" });
+      const url = new URL(req.url ?? "/", base);
       const route = `${req.method} ${url.pathname}`;
 
       const guard = checkRequest({
@@ -227,6 +243,21 @@ export function startWebServer(settingsStore: SettingsStore, onListening: () => 
           return;
         }
         if (route === "GET /api/state") return json(res, 200, await buildState(settingsStore));
+        if (route === `GET ${MOOMOO_CALLBACK_PATH}`) {
+          // moomoo sends the browser back here. The one-time state inside is checked before anything is saved.
+          const failure = await finishMoomooSignIn({ code: url.searchParams.get("code"), state: url.searchParams.get("state") }).then(
+            () => null,
+            errMessage
+          );
+          const text = (failure ?? "Moomoo is connected. You can close this tab.").replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+          res.writeHead(failure ? 400 : 200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+          });
+          res.end(`<!doctype html><meta charset="utf-8"><title>Gap Guard</title><p style="font:16px system-ui;margin:3em">${text}</p>`);
+          return;
+        }
         if (route === "GET /api/report") return json(res, 200, await buildReport());
 
         if (req.method === "POST") {
@@ -258,6 +289,19 @@ export function startWebServer(settingsStore: SettingsStore, onListening: () => 
             return json(res, 200, { removed: removeHolding(id) });
           }
 
+          if (url.pathname === "/api/brokerage/connect") {
+            if (body.broker === "MOOMOO") return json(res, 200, { url: await startMoomooSignIn() });
+            const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+            return json(res, 200, { url: await createConnectLink({ reconnect: text(body.connectionId), broker: text(body.broker) }) });
+          }
+
+          if (url.pathname === "/api/brokerage/moomoo/disconnect") {
+            disconnectMoomoo();
+            return json(res, 200, { disconnected: true });
+          }
+
+          if (url.pathname === "/api/brokerage/sync") return json(res, 200, await syncNow());
+
           if (url.pathname === "/api/pause") {
             const paused = Boolean(body.paused);
             settingsStore.set("paused", paused);
@@ -269,7 +313,7 @@ export function startWebServer(settingsStore: SettingsStore, onListening: () => 
         json(res, 404, { error: "no such route" });
       } catch (err) {
         // Refusals and bad input are the caller's problem; anything else is ours.
-        const status = err instanceof RiskLimitError || err instanceof SyntaxError ? 400 : 500;
+        const status = err instanceof RiskLimitError || err instanceof SyntaxError ? 400 : err instanceof SnapTradeError || err instanceof MoomooError ? 502 : 500;
         logger.warn({ err, route, status }, "dashboard request failed");
         json(res, status, { error: errMessage(err) });
       }
