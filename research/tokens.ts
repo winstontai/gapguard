@@ -24,16 +24,19 @@ export const SCENARIOS: Scenario[] = [
   { ...BASE, name: "closed 2 hours after the open", closeLateMin: 120 },
 ];
 
-const loaded = new Map(TICKERS.map((t) => [t, { list: sessions(t), prices: new TokenPrices(t) }]));
+/** `--chain` uses prices from the Solana pools themselves, which only go back six months. */
+export const CHAIN = process.argv.includes("--chain");
+const loaded = new Map(TICKERS.map((t) => [t, { list: sessions(t), prices: new TokenPrices(t, CHAIN ? "chain" : "token") }]));
 export const market = (t: string) => loaded.get(t as (typeof TICKERS)[number])!;
 
 /**
- * Result of a full short from `entry` until the open, costs included. The dividend is owed because a borrowed
- * token has to be returned with it.
+ * Result of a full short from `entry` until the open, costs included. The token's price drops with the stock on a
+ * dividend day while its holders receive more tokens, so a borrower owes that dividend as well.
+ * Pool prices are per raw token, which already includes it.
  */
 export function shortResult(t: string, s: Session, entry: number, exit: number, from: number, sc: Scenario): number {
   const hours = (s.openAt + sc.closeLateMin * MINUTE - from) / 3_600_000;
-  return -(exit / entry - 1) - swapCost(t, sc.costMultiple) - borrowCost(hours);
+  return -((exit / entry) * (1 + (CHAIN ? 0 : s.dividend)) - 1) - swapCost(t, sc.costMultiple) - borrowCost(hours);
 }
 
 /** The session measured to the moment the hedge is closed. The holding is moved on with the token after the open. */

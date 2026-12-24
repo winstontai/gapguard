@@ -13,6 +13,8 @@ export interface Session extends PastSession {
   openAt: number;
   close: number;
   hours: number;
+  /** Dividend going ex at the next open, as a fraction of the close. */
+  dividend: number;
   /** Company results were filed between this close and the next open. */
   earnings: boolean;
 }
@@ -40,6 +42,7 @@ export function sessions(ticker: string): Session[] {
       close,
       gap: (open + dividend) / close - 1,
       day: (close + bars[i - 1]![3]) / bars[i - 2]![2] - 1,
+      dividend: dividend / close,
       hours: (openAt - closeAt) / HOUR,
       long: openAt - closeAt > 24 * HOUR,
       earnings: filings.some((f) => f >= closeAt && f < openAt),
@@ -50,8 +53,8 @@ export function sessions(ticker: string): Session[] {
 
 export class TokenPrices {
   readonly bars: TokenBar[];
-  constructor(ticker: string) {
-    this.bars = read<TokenBar[]>(`token-${ticker}.json`);
+  constructor(ticker: string, source: "token" | "chain" = "token") {
+    this.bars = read<TokenBar[]>(`${source}-${ticker}.json`);
   }
   /** Index of the last bar that ended at or before `at`, or -1. */
   index(at: number): number {

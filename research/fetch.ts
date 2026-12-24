@@ -5,6 +5,7 @@
  *
  * - Stocks: daily bars and dividends from Yahoo Finance, from 2005.
  * - Tokens: 15-minute prices. TSLAx, NVDAx and others from Bybit, SPYx and QQQx from Kraken, each from its first day.
+ * - The same tokens in their largest Solana pool, from GeckoTerminal, for the last six months.
  * - Earnings: when NVDA and TSLA filed their results with the SEC.
  *
  * Only what is missing is fetched, so it can be stopped and run again. No account or key is needed.
@@ -100,6 +101,24 @@ async function kraken(ticker: string, pair: string): Promise<void> {
   console.log(`${ticker}x: ${state.bars.length} bars from ${new Date(state.bars[0]![0]).toISOString()}`);
 }
 
+/** Largest USDC pool of each token on 24 Dec 2026. */
+export const POOLS = { SPY: "6truu3rZuiB9rKQg4VYC3Dt3QwV7DgwGqXrYUcrvnDDE", QQQ: "GMjGLWzvK75LPetrgAmdeXnvxc4fUuQPwJxeQqTDU1aG", NVDA: "49iMatQtoyabsYAQc8GafVq6aeBFVDxSRH44oiatyyw6", TSLA: "8aDaBQkTrS6HVMjyc6EZebgdiaXhLYGriDWKWWp1NpFF" };
+
+export async function chain(ticker: string, pool: string): Promise<void> {
+  const bars: TokenBar[] = [];
+  for (let before = Math.floor(Date.now() / 1000); ; ) {
+    const url = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${pool}/ohlcv/minute?aggregate=15&limit=1000&currency=usd&before_timestamp=${before}`;
+    const list = await getJson(url).then((b) => b.data.attributes.ohlcv_list as number[][], () => [] as number[][]);
+    for (const k of list) if (k[5]! > 0) bars.push([k[0]! * 1000 + BAR_MS, k[4]!, k[5]!]);
+    if (list.length < 1000) break;
+    before = list.at(-1)![0]!;
+    await sleep(6500);
+  }
+  if (bars.length === 0) throw new Error(`no on-chain prices for ${ticker}`);
+  save(`chain-${ticker}.json`, bars.sort((a, b) => a[0] - b[0]));
+  console.log(`${ticker}x on-chain: ${bars.length} bars from ${new Date(bars[0]![0]).toISOString()}`);
+}
+
 /** Times at which results were filed (8-K, item 2.02) outside trading hours. */
 export async function earnings(ticker: string, cik: string): Promise<void> {
   const base = "https://data.sec.gov/submissions/";
@@ -135,6 +154,9 @@ if (process.argv[1]?.endsWith("fetch.ts")) {
       for (const [t, p] of Object.entries(KRAKEN)) await kraken(t, p);
     },
   ];
+  jobs.push(async () => {
+    for (const [t, p] of Object.entries(POOLS)) await chain(t, p);
+  });
   jobs.push(async () => {
     await earnings("NVDA", "0001045810");
     await earnings("TSLA", "0001318605");
