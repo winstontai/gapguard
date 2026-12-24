@@ -167,6 +167,27 @@ export function getMarketState(now: Date = new Date()): MarketState {
   throw new Error("could not resolve next market transition within 8 days - check holiday calendar logic");
 }
 
+export interface ClosedSession {
+  closeAt: number;
+  reopenAt: number;
+}
+
+const HOUR_MS = 3_600_000;
+
+/** The closed session going on at `now`, or while the market is open the one that starts at the next close. */
+export function closedSession(now: number): ClosedSession {
+  const minute = Math.floor(now / 60_000) * 60_000;
+  const next = (from: number) => getMarketState(new Date(from)).nextTransition.getTime();
+  if (isMarketOpen(new Date(minute))) {
+    const closeAt = next(minute);
+    return { closeAt, reopenAt: next(closeAt) };
+  }
+  // Hour by hour back into the last session, then forward to its exact end.
+  let open = minute - HOUR_MS;
+  while (!isMarketOpen(new Date(open))) open -= HOUR_MS;
+  return { closeAt: next(open), reopenAt: next(minute) };
+}
+
 export function formatCountdown(ms: number): string {
   const totalMinutes = Math.max(0, Math.round(ms / 60_000));
   const days = Math.floor(totalMinutes / (24 * 60));

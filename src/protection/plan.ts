@@ -1,21 +1,25 @@
 import type { BrokerAccount } from "../brokerage/store.js";
+import type { ClosedSession } from "../market/clock.js";
 import type { GapReading } from "../market/gap.js";
 import type { HedgeFill, Holding } from "../portfolio/db.js";
 import { openLimitUsd, type Settings } from "../settings.js";
+import { hedgeCostUsd, QUOTED_BPS } from "../strategy/costs.js";
+import type { GapRisk } from "../strategy/risk.js";
 
-/**
- * What Kamino lends, so what can be shorted (checked Sept 2026). Live hedges check this again on-chain;
- * the list keeps protection from proposing something that could only work in simulation.
- */
-export const SHORTABLE = new Set(["SPY", "QQQ", "NVDA", "TSLA"]);
+/** What Kamino lends, so what can be shorted (checked Sept 2026). Live hedges check this again on-chain. */
+export const SHORTABLE = new Set(Object.keys(QUOTED_BPS));
 
+const HOUR_MS = 3_600_000;
 const MIN_HEDGE_USD = 5;
-// Too close to the open for a hedge to be worth its costs.
-const LAST_OPEN_MS = 15 * 60_000;
-// Beyond this a stock split or a bad price is likelier than a real move, so a person has to look.
-const UNUSUAL_DROP_PCT = 20;
-/** Once proposed, a hedge stays until the drop has shrunk to this share of the threshold, so it doesn't flicker. */
-const WITHDRAW_AT = 0.5;
+// Beyond this the token isn't priced like the stock, so a hedge would lock that difference in. It could be news just
+// after the close, a stock split or a bad price.
+const ODD_PRICE_PCT = 2;
+
+/** Hedges open from just before the close, which is what was tested, until shortly after it. */
+export const OPEN_BEFORE_CLOSE_MS = 10 * 60_000;
+export const OPEN_AFTER_CLOSE_MS = 2 * HOUR_MS;
+/** The question comes hours earlier, because the close is the middle of the night for many users. */
+export const ASK_BEFORE_CLOSE_MS = 5 * HOUR_MS;
 
 /** Everything held of one ticker, across accounts. */
 export interface Position {
@@ -53,6 +57,8 @@ export type Plan =
   | {
       kind: "hedge";
       usdAmount: number;
+      /** Expected cost of opening and closing it, in dollars. */
+      costUsd: number;
       reason: string;
       /** Set when only a person should approve this one, even in automatic mode. */
       needsPerson: string | null;
@@ -67,30 +73,26 @@ export type Plan =
 export interface PlanInput {
   position: Position;
   gap: GapReading;
+  risk: GapRisk;
+  session: ClosedSession;
   /** Dollar value of the short already open on this ticker. */
   shortUsd: number;
   /** Dollars hedged in the last 24 hours. */
   hedged24hUsd: number;
   /** Dollar value of every open hedge, on any ticker. */
   openUsd: number;
-  msUntilOpen: number;
   settings: Settings;
-  /** True when a proposal is already waiting, which lowers the bar for keeping it. */
+  /** True when a proposal is already waiting. It stays, even if tonight's forecast changes a little. */
   alreadyProposed?: boolean;
 }
 
-/** Decides whether a holding should be hedged right now while the market is closed, and by how much. */
+/** Decides whether a holding should be hedged through the coming closed session, and by how much. */
 export function planHedge(input: PlanInput): Plan {
-  const { position, gap, settings } = input;
+  const { position, gap, risk, session, settings } = input;
   const none = (why: string): Plan => ({ kind: "none", why });
 
   if (!SHORTABLE.has(position.ticker)) return none(`${position.ticker} can't be shorted, so it can only be watched`);
-  if (input.msUntilOpen < LAST_OPEN_MS) return none("the market is about to open");
-
-  const drop = -gap.gapPct;
-  const threshold = settings.gapAlertThresholdPct;
-  // A threshold of 0 would otherwise hedge a holding that isn't down at all.
-  if (drop <= 0 || drop < threshold * (input.alreadyProposed ? WITHDRAW_AT : 1)) return none(`not down by ${threshold}%`);
+  if (settings.hedgeNights === "risky" && !risk.risky && !input.alreadyProposed) return none("tonight doesn't look riskier than usual");
 
   const value = position.shares * gap.livePrice;
   const uncovered = (value * settings.hedgePct) / 100 - input.shortUsd;
@@ -108,8 +110,8 @@ export function planHedge(input: PlanInput): Plan {
   const tightest = settings.maxUsdPerHedge <= Math.min(leftToday, leftOpen) ? "per-hedge limit" : leftToday <= leftOpen ? "daily limit" : "limit on all open hedges";
   const limited = usdAmount < uncovered - 0.01 ? `, held down by your ${tightest}` : "";
   const needsPerson =
-    drop > UNUSUAL_DROP_PCT
-      ? `A ${drop.toFixed(0)}% drop is unusual and could be a stock split or a wrong price. Please check it yourself.`
+    Math.abs(gap.gapPct) > ODD_PRICE_PCT
+      ? `The token is ${Math.abs(gap.gapPct).toFixed(1)}% ${gap.gapPct < 0 ? "below" : "above"} the stock, which is unusual at the close. Please check the news and the price yourself.`
       : position.staleAccounts.length > 0
         ? `${position.staleAccounts.join(" and ")} couldn't be read recently, so the share count may be wrong. Please check it yourself.`
         : null;
@@ -117,11 +119,34 @@ export function planHedge(input: PlanInput): Plan {
   return {
     kind: "hedge",
     usdAmount,
+    costUsd: hedgeCostUsd(position.ticker, usdAmount, (session.reopenAt - session.closeAt) / HOUR_MS),
     reason:
-      `${position.ticker} is down ${drop.toFixed(1)}% since the last close. ` +
+      `${position.ticker} usually moves about ${risk.sizePct.toFixed(1)}% before the next open on a night like this, ` +
+      `more than on ${Math.round(risk.calmerPct)}% of nights in the past year. ` +
       `This hedges ${share < 1 ? "less than 1" : share.toFixed(0)}% of your ${position.ticker}${limited}.`,
     needsPerson,
   };
+}
+
+/** Riskiest dollars first, so a limit that can't cover everything goes where the next gap is likely to hurt most. */
+export function byDollarsAtRisk<T extends { valueUsd: number; risk: GapRisk }>(positions: T[]): T[] {
+  return [...positions].sort((a, b) => b.valueUsd * b.risk.sizePct - a.valueUsd * a.risk.sizePct);
+}
+
+const NIGHTS_A_YEAR = 252;
+const RISKY_SHARE = 0.21; // of nights, in both test periods
+// 252 sessions share the year's hours outside trading.
+const AVERAGE_HOURS = (365 * 24 - NIGHTS_A_YEAR * 6.5) / NIGHTS_A_YEAR;
+
+/** Roughly what these settings would cost over a year, before anything the hedges themselves gain or lose. */
+export function yearlyCostUsd(holdings: { ticker: string; valueUsd: number }[], settings: Settings): number {
+  const wanted = holdings
+    .filter((h) => SHORTABLE.has(h.ticker))
+    .map((h) => ({ ticker: h.ticker, usd: Math.min((h.valueUsd * settings.hedgePct) / 100, settings.maxUsdPerHedge) }));
+  const total = wanted.reduce((sum, w) => sum + w.usd, 0);
+  const fits = total > 0 ? Math.min(1, Math.min(settings.maxDailyUsd, openLimitUsd(settings)) / total) : 0;
+  const nights = NIGHTS_A_YEAR * (settings.hedgeNights === "every" ? 1 : RISKY_SHARE);
+  return wanted.reduce((sum, w) => sum + hedgeCostUsd(w.ticker, w.usd * fits, AVERAGE_HOURS), 0) * nights;
 }
 
 /** triggered_by values written by protection, as opposed to "manual:...". */

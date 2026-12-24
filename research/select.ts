@@ -1,11 +1,10 @@
 /** Step 1: choose among the before-close rules on 2010 to June 2025. Never touches token prices. */
 import { sessions } from "./data.js";
-import { average, borrowCost, score, swapCost, TICKERS, type Row } from "./measure.js";
+import { average, borrowCost, COST_MULTIPLE, score, swapCost, TICKERS, type Row } from "./measure.js";
 import { RULES, type Rule } from "./rules.js";
 
 const FROM = Date.parse("2010-01-01");
 const TO = Date.parse("2025-07-01");
-export const COST_MULTIPLE = 2;
 
 export function historyRows(rule: Rule, from = FROM, to = TO): Row[][] {
   return TICKERS.map((t) => {

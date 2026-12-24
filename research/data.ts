@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { isMarketOpen } from "../src/market/clock.js";
 import type { PastSession } from "../src/strategy/forecast.js";
+import { pastSessions } from "../src/strategy/risk.js";
 import { CACHE, type StockBar, type TokenBar } from "./fetch.js";
 
 const HOUR = 3_600_000;
@@ -29,26 +30,23 @@ export function sessions(ticker: string): Session[] {
   } catch {
     // Funds have none.
   }
-  const out: Session[] = [];
-  for (let i = 2; i < bars.length; i++) {
-    const [start, , close] = bars[i - 1]!;
-    const [openAt, open, , dividend] = bars[i]!;
+  const past = pastSessions(bars.map(([sessionStartTs, open, close, dividend]) => ({ sessionStartTs, open, close, dividend })));
+  return past.map((session, k) => {
+    const [start, , close] = bars[k + 1]!;
+    const [openAt, , , dividend] = bars[k + 2]!;
     // Half days end at 13:00 instead of 16:00.
     const closeAt = start + (isMarketOpen(new Date(start + 4 * HOUR)) ? 6.5 : 3.5) * HOUR;
-    out.push({
+    return {
+      ...session,
       ticker,
       closeAt,
       openAt,
       close,
-      gap: (open + dividend) / close - 1,
-      day: (close + bars[i - 1]![3]) / bars[i - 2]![2] - 1,
       dividend: dividend / close,
       hours: (openAt - closeAt) / HOUR,
-      long: openAt - closeAt > 24 * HOUR,
       earnings: filings.some((f) => f >= closeAt && f < openAt),
-    });
-  }
-  return out;
+    };
+  });
 }
 
 export class TokenPrices {

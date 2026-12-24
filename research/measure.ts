@@ -1,12 +1,9 @@
 /** Costs and measures, as fixed in METHOD.md. */
 import { percentile } from "../src/strategy/forecast.js";
 
-export const TICKERS = ["SPY", "QQQ", "NVDA", "TSLA"] as const;
-const QUOTED_BPS: Record<string, number> = { SPY: 5.6, QQQ: 27.8, NVDA: 13.6, TSLA: 4.3 };
-const BORROW_PER_HOUR = 0.073 / (365 * 24);
+export { borrowCost, COST_MULTIPLE, swapCost } from "../src/strategy/costs.js";
 
-export const swapCost = (ticker: string, multiple: number) => (QUOTED_BPS[ticker]! * multiple) / 10_000;
-export const borrowCost = (hours: number) => BORROW_PER_HOUR * hours;
+export const TICKERS = ["SPY", "QQQ", "NVDA", "TSLA"] as const;
 
 /** One closed session of one rule: the holding alone, the holding with its hedge, and the share hedged. */
 export interface Row {
