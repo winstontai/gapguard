@@ -1,12 +1,15 @@
 // tsc only emits .ts -> .js, so runtime assets have to be copied into dist for `npm start`.
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 
+const pages = ["index.html", "app.js", "wallet.js", "account.js", "login.html", "login.js"];
+const migrations = readdirSync("src/portfolio/migrations");
+// A migration that was renamed or removed must not linger from an older build, because every file here is run.
+rmSync("dist/portfolio/migrations", { recursive: true, force: true });
+
 const assets = [
-  ["src/portfolio/schema.sql", "dist/portfolio/schema.sql"],
-  ["src/web/index.html", "dist/web/index.html"],
-  ["src/web/app.js", "dist/web/app.js"],
-  ["src/web/wallet.js", "dist/web/wallet.js"],
+  ...migrations.map((name) => [`src/portfolio/migrations/${name}`, `dist/portfolio/migrations/${name}`]),
+  ...pages.map((name) => [`src/web/${name}`, `dist/web/${name}`]),
 ];
 
 for (const [from, to] of assets) {

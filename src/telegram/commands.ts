@@ -1,12 +1,13 @@
 import type { CommandContext, Context } from "grammy";
 import { getBot } from "./bot.js";
-import { config, isLiveMode } from "../config.js";
-import { openLimitUsd, type Settings, type SettingsStore } from "../settings.js";
+import { appUrl, config, isLiveMode } from "../config.js";
+import { loosens, openLimitUsd, type Settings, type SettingsStore } from "../settings.js";
 import type { Protection } from "../protection/engine.js";
 import {
   addHolding,
   clearHoldings,
   getRollingHedgeUsd,
+  HoldingError,
   listHedgedTickers,
   listHedgeFillsBetween,
   listHoldings,
@@ -75,7 +76,7 @@ async function shortLines(): Promise<string[]> {
   return lines;
 }
 
-export function registerCommands(settingsStore: SettingsStore, protection: Protection): void {
+export function registerCommands(settingsStore: SettingsStore, protection: () => Protection): void {
   const bot = getBot();
 
   bot.command("start", (ctx) =>
@@ -83,7 +84,7 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
       [
         "*Gap Guard* — protects your real stock portfolio during the hours your broker is closed but the xStock market isn't.",
         `Mode: ${config.RUN_MODE}`,
-        `Dashboard: http://127.0.0.1:${config.WEB_PORT}`,
+        `Dashboard: ${appUrl}`,
         "",
         "/holdings — tell it what you own",
         "/status — live gap, exposure, and open shorts",
@@ -109,7 +110,12 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
       if (!xstockTicker) {
         return ctx.reply(`No verified xStock mapping for ${ticker}. Supported: ${listSupportedUnderlyingTickers().join(", ")}`);
       }
-      addHolding(ticker, xstockTicker, shares);
+      try {
+        addHolding(ticker, xstockTicker, shares);
+      } catch (err) {
+        if (err instanceof HoldingError) return ctx.reply(err.message);
+        throw err;
+      }
       return ctx.reply(`Added: ${shares} sh ${ticker} (tracked via ${xstockTicker}).`);
     }
 
@@ -202,19 +208,39 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
     }
   }
 
+  /**
+   * A chat has no password to ask for, so where others can sign up or money is real it may only stop and
+   * tighten. True if it answered with a refusal.
+   */
+  async function refused(ctx: Context, changes: Partial<Settings>): Promise<boolean> {
+    if (!(config.HOSTED || isLiveMode) || !loosens(settingsStore.get(), changes)) return false;
+    await ctx.reply(`Not changed. That gives me more room to act, so do it on the dashboard, where it asks for your password: ${appUrl}`);
+    return true;
+  }
+
+  /** Whoever holds the phone could spend real money, so in live mode hedges are only opened on the dashboard. True if it answered with a refusal. */
+  async function refusedLive(ctx: Context): Promise<boolean> {
+    if (!isLiveMode) return false;
+    await ctx.reply(`Real hedges can only be opened on the dashboard: ${appUrl}`);
+    return true;
+  }
+
   bot.command("protect", async (ctx) => {
     const modes = { ask: "approve", auto: "auto", off: "off" } as const;
     const word = ctx.match.trim().toLowerCase();
-    if (word === "ask" || word === "auto" || word === "off") protection.setMode(modes[word]);
-    else if (word) return ctx.reply("Usage: /protect ask | auto | off");
+    if (word === "ask" || word === "auto" || word === "off") {
+      if (await refused(ctx, { protectionMode: modes[word] })) return;
+      protection().setMode(modes[word]);
+    } else if (word) return ctx.reply("Usage: /protect ask | auto | off");
     const s = settingsStore.get();
+    const nights = s.hedgeNights === "every" ? "every night" : "nights that look riskier than usual";
     const meaning = {
-      approve: "Asking first. When a holding falls while the market is closed, I propose a hedge and wait for your yes.",
-      auto: "Automatic. When a holding falls while the market is closed, I hedge it without asking.",
+      approve: `Asking first. Some hours before the close on ${nights}, I propose a hedge and wait for your yes.`,
+      auto: `Automatic. On ${nights}, I hedge at the close without asking.`,
       off: "Off. You get alerts only.",
     }[s.protectionMode];
     return ctx.reply(
-      `${meaning}\nTriggers at ${s.gapAlertThresholdPct}% down, hedges ${s.hedgePct}% of the holding, at most ${usd(s.maxUsdPerHedge)} each, ${usd(s.maxDailyUsd)} a day and ${usd(openLimitUsd(s))} open at once.` +
+      `${meaning}\nA hedge covers ${s.hedgePct}% of the holding, at most ${usd(s.maxUsdPerHedge)} each, ${usd(s.maxDailyUsd)} a day and ${usd(openLimitUsd(s))} open at once.` +
         (isLiveMode ? "\nIt only works in simulation for now, so it is inactive in live mode." : "")
     );
   });
@@ -226,19 +252,25 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
       return;
     }
     try {
-      if (yes) await ctx.reply(describeHedge(await protection.approve(id)));
-      else {
-        protection.decline(id);
+      if (yes) {
+        const result = await protection().approve(id);
+        await ctx.reply("scheduled" in result ? `Agreed. The ${result.ticker} hedge opens just before the close. /decline ${id} takes it back.` : describeHedge(result));
+      } else {
+        protection().decline(id);
         await ctx.reply("Declined. I won't ask about it again until the market has opened and closed.");
       }
     } catch (err) {
       await ctx.reply(errMessage(err));
     }
   }
-  bot.command("approve", (ctx) => decide(ctx, true));
+  bot.command("approve", async (ctx) => {
+    if (!(await refusedLive(ctx))) await decide(ctx, true);
+  });
   bot.command("decline", (ctx) => decide(ctx, false));
 
-  bot.command("hedge", (ctx) => handleHedge(ctx, "open"));
+  bot.command("hedge", async (ctx) => {
+    if (!(await refusedLive(ctx))) await handleHedge(ctx, "open");
+  });
   bot.command("unwind", (ctx) => handleHedge(ctx, "unwind"));
 
   bot.command("report", async (ctx) => {
@@ -258,11 +290,19 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
   });
 
   bot.command("wallet", async (ctx) => {
-    const owner = loadKeypair().publicKey;
-    const [sol, usdcRaw] = await Promise.all([getSolBalance(owner), getRawTokenBalance(owner, USDC_MINT)]);
-    return ctx.reply(
-      [`Hot wallet: ${owner.toBase58()}`, `SOL: ${sol.toFixed(4)}`, `USDC: ${usd(Number(usdcRaw) / 1e6)}`, `Mode: ${config.RUN_MODE}`].join("\n")
-    );
+    if (!config.WALLET_PRIVATE_KEY && !config.WALLET_KEYPAIR_PATH) {
+      return ctx.reply(`No hot wallet is set up, and none is needed while hedges are simulated. Mode: ${config.RUN_MODE}`);
+    }
+    try {
+      const owner = loadKeypair().publicKey;
+      const [sol, usdcRaw] = await Promise.all([getSolBalance(owner), getRawTokenBalance(owner, USDC_MINT)]);
+      return await ctx.reply(
+        [`Hot wallet: ${owner.toBase58()}`, `SOL: ${sol.toFixed(4)}`, `USDC: ${usd(Number(usdcRaw) / 1e6)}`, `Mode: ${config.RUN_MODE}`].join("\n")
+      );
+    } catch (err) {
+      logger.warn({ err }, "wallet command failed");
+      return ctx.reply("The wallet couldn't be read just now. The log has the reason.");
+    }
   });
 
   bot.command("pause", async (ctx) => {
@@ -272,6 +312,7 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
   });
 
   bot.command("resume", async (ctx) => {
+    if (await refused(ctx, { paused: false })) return;
     settingsStore.set("paused", false);
     logger.warn("kill switch deactivated via telegram");
     await ctx.reply("Resumed.");
@@ -280,7 +321,8 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
   bot.command("limits", async (ctx) => {
     const [sub, ...rest] = ctx.match.trim().split(/\s+/);
     const n = Number(rest.join(" "));
-    const save = (changes: Partial<Settings>, done: string) => {
+    const save = async (changes: Partial<Settings>, done: string) => {
+      if (await refused(ctx, changes)) return;
       try {
         settingsStore.update(changes);
       } catch (err) {
@@ -301,8 +343,7 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
         return save({ maxOpenUsd: n }, `Cap on all open hedges set to ${usd(n)}.`);
       case "gapThreshold":
         if (!Number.isFinite(n) || n < 0) return ctx.reply("Usage: /limits gapThreshold <PCT>");
-        settingsStore.set("gapAlertThresholdPct", n);
-        return ctx.reply(`Gap alert threshold set to ${n}%.`);
+        return save({ gapAlertThresholdPct: n }, `Gap alert threshold set to ${n}%.`);
       default:
         return ctx.reply(
           `Mode: ${config.RUN_MODE}\nUsage:\n/limits maxPerHedge <USD>\n/limits maxDaily <USD>\n/limits maxOpen <USD>\n/limits gapThreshold <PCT>`

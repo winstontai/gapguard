@@ -1,5 +1,6 @@
-import { fetchWithTimeout } from "./http.js";
+import { fetchPatiently, shareFor } from "./http.js";
 import { logger } from "../logger.js";
+import { health } from "../ops/health.js";
 import { isMarketOpen } from "./clock.js";
 
 export interface ReferenceClose {
@@ -17,6 +18,8 @@ export interface DailyBar {
   sessionStartTs: number;
   open: number | null;
   close: number | null;
+  /** Going ex that day, in dollars. */
+  dividend?: number;
 }
 
 const CHART_BASE_URL = "https://query2.finance.yahoo.com/v8/finance/chart";
@@ -40,6 +43,7 @@ const nyDateFormatter = new Intl.DateTimeFormat("en-CA", {
 interface YahooChartResult {
   meta: { regularMarketPrice?: number; regularMarketTime?: number };
   timestamp?: number[];
+  events?: { dividends?: Record<string, { amount: number; date: number }> };
   indicators?: { quote?: Array<{ open?: Array<number | null>; close?: Array<number | null> }> };
 }
 
@@ -51,11 +55,23 @@ interface YahooChartResponse {
 }
 
 async function fetchDailyChart(ticker: string, range: string): Promise<YahooChartResult> {
+  try {
+    const chart = await requestDailyChart(ticker, range);
+    health.ok("closes");
+    return chart;
+  } catch (err) {
+    health.failed("closes", err);
+    throw err;
+  }
+}
+
+async function requestDailyChart(ticker: string, range: string): Promise<YahooChartResult> {
   const url = new URL(`${CHART_BASE_URL}/${encodeURIComponent(ticker)}`);
   url.searchParams.set("interval", "1d");
   url.searchParams.set("range", range);
+  url.searchParams.set("events", "div");
 
-  const res = await fetchWithTimeout(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; GapGuard/0.1)" } });
+  const res = await fetchPatiently(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; GapGuard/0.1)" } });
   if (!res.ok) {
     throw new Error(`Yahoo Finance chart API returned ${res.status} for ${ticker}`);
   }
@@ -112,13 +128,23 @@ export async function getReferenceClose(ticker: string): Promise<ReferenceClose>
  * close is still moving while that session is open; its open is final once
  * printed.
  */
-export async function getDailyBars(ticker: string, range = "10d"): Promise<DailyBar[]> {
+export function getDailyBars(ticker: string, range = "10d"): Promise<DailyBar[]> {
+  return dailyBars(`${ticker}:${range}`, () => fetchDailyBars(ticker, range));
+}
+
+// Everyone's report is written at the open, and most people hold the same few stocks.
+const dailyBars = shareFor<DailyBar[]>(60_000);
+
+async function fetchDailyBars(ticker: string, range: string): Promise<DailyBar[]> {
   const result = await fetchDailyChart(ticker, range);
   const quote = result.indicators?.quote?.[0];
+  const day = (sec: number) => nyDateFormatter.format(new Date(sec * 1000));
+  const dividends = new Map(Object.values(result.events?.dividends ?? {}).map((d) => [day(d.date), d.amount]));
   return (result.timestamp ?? []).map((t, i) => ({
-    date: nyDateFormatter.format(new Date(t * 1000)),
+    date: day(t),
     sessionStartTs: t * 1000,
     open: quote?.open?.[i] ?? null,
     close: quote?.close?.[i] ?? null,
+    dividend: dividends.get(day(t)) ?? 0,
   }));
 }

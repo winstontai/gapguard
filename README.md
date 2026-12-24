@@ -28,14 +28,24 @@ npm install && cp .env.example .env
 npm run dev                # dashboard on http://127.0.0.1:8788
 ```
 
-That's the whole setup. No account, no key, no money: dry-run mode uses live xStock and stock prices
+Needs Node 22.12 or newer. That's the whole setup. No account, no key, no money: dry-run mode uses live xStock and stock prices
 and simulates hedges. From there:
 
 ```bash
 npm run backtest           # score the core claim against real historical gaps
-npm test                   # unit tests, no network needed
+npm test                   # unit tests and the whole app against stand-in services, no network needed
 npm run fork:e2e           # the real hedge path on a local mainnet fork, with fake funds
 ```
+
+## For more than one person
+
+On your own computer Gap Guard has one user and no sign-in, and only that computer can open it. Set `HOSTED=true` and
+it becomes a site with accounts: each person has their own stocks, limits, broker connections, hedges and alerts, and
+hedges are always simulated. `REQUIRE_SIGN_IN=true` adds a password to a one-person copy, and `mainnet-live` won't start
+without it ([how to set the first one](docs/operations.md#asking-for-a-password)). [docs/hosting.md](docs/hosting.md) has the Docker setup, backups and admin commands.
+
+Running it for real, health checks, logs, backups and what to do when something breaks:
+[docs/operations.md](docs/operations.md).
 
 ## Does the tape actually predict the open?
 
@@ -112,19 +122,20 @@ npm run dev          # then open http://127.0.0.1:8788
 ```
 
 Everything is on one page, and it refreshes every 20 seconds.
-- **The ring** shows what your stocks have done since the close. Each segment is a holding, and the marks around
-  it count down to the open.
+- **The ring** shows what your stocks have done since the close. Each segment is a holding, and the thin line
+  around it fills up as the open gets closer.
 - **Your stocks** lists each holding with its move and whether it is hedged.
 - **What Gap Guard is doing** shows the current step, any hedge waiting for your answer, open hedges and the
-  latest actions with the reason for each.
+  latest actions and who decided each one.
 - **Hedge history** has every hedge with its profit or loss before fees, next to how far the stock itself moved.
   Practice and real results are never added together.
 - **The side panel** has the wallet and broker connections, what Gap Guard may do on its own, and your limits.
   "Manage stocks and accounts" opens the details.
+- **Alerts** keeps the messages Gap Guard sent you, whether or not you use Telegram.
 - **Stop hedging** is always in the header. The strip at the very top says whether hedges are practice or real money.
 
 To see every state with sample data, run `npm run preview:ui` and open
-http://127.0.0.1:8790/?scene=ask (also `auto`, `open`, `empty`, `paused`, `failed` and `real`).
+http://127.0.0.1:8790/?scene=ask (also `planned`, `auto`, `open`, `empty`, `paused`, `failed` and `real`).
 
 The server binds to loopback only, and action routes additionally require a loopback client, because
 in `mainnet-live` those buttons sign transactions. Refusals from the risk limits surface in the UI
@@ -225,55 +236,52 @@ SnapTrade also offers Moomoo, for US and Canadian accounts only. Use one route, 
 - **If a read fails**, the last known holdings stay in place and the dashboard says so.
 - **Disconnecting** Moomoo is a button on the dashboard. Other brokers are disconnected in the SnapTrade
   dashboard, and their holdings disappear here at the next sync.
-- **Where the moomoo sign-in is kept:** `data/moomoo-auth.json`, readable only by your user account and
-  gitignored. It isn't encrypted.
-- **One person only.** A SnapTrade Personal key reaches its owner's accounts, and this app keeps one moomoo sign-in. Offering this to other people needs a
-  SnapTrade Commercial key, user logins and hosting.
+- **Where the moomoo sign-in is kept:** encrypted in the database. The key is in `data/secret.key`, readable only by
+  your user account and gitignored, so a copy of the database alone gives nothing away.
+- **With accounts on,** everyone can connect their own moomoo. A SnapTrade Personal key reaches its owner's accounts, so
+  only the owner can use it. A Commercial key (`SNAPTRADE_PLAN=commercial`) gives each person separate connections.
 
 ## Automatic protection
 
-While the market is closed, Gap Guard can hedge a falling holding for you. You choose how much to trust it:
+Gap Guard can hedge part of your holdings through the hours your broker is closed. You choose how much to trust it:
 
 | Permission | What happens |
 | --- | --- |
-| Approve (default) | It proposes a hedge and waits for your yes. |
+| Approve (default) | It asks before a risky night and waits for your yes. |
 | Auto | It opens the hedge by itself, within your limits. |
 | Off | Alerts only. |
 
 **It only works in simulation.** In `mainnet-live` it does nothing, whatever the setting says.
 
-- **When it acts.** A holding is down by the alert threshold (default 2%) against the last close, on two checks
-  in a row. It never acts on a rise, or in the last 15 minutes before the open.
+- **Which nights.** Before each close it forecasts the size of the coming gap from the stock's recent moves. It acts when
+  that is in the top fifth of the past year, or every night if you choose so.
+- **When.** It asks up to 5 hours before the close, so you don't have to be awake for it. The hedge opens from 10 minutes
+  before the close. After a close it can still open for 2 hours, then never: it doesn't chase a fall.
 - **How much.** `hedgePct` of the holding's value (default 50%), then cut to the per-hedge, daily and open-hedge limits.
-- **Once per holding per closed session.** A no is final until the market has opened and closed again, and small
-  hedges can't add up past the per-hedge limit.
+  When a limit can't cover everything, the holding with the most dollars at risk goes first.
+- **What it costs** is on every question, and the cost of a year at your settings is shown with your limits.
 - **One yes covers the round trip.** The hedge closes by itself when the market reopens, or at the next start if
   the app was off. Hedges you opened by hand are left alone.
-- **A yes is checked again when you give it.** If the price has recovered or the holding is gone, nothing
-  happens. The amount can be lower than the one shown, never higher.
-- **Even on Auto, it asks** when a drop is over 20% (possibly a stock split or a wrong price), or when a brokerage
-  account couldn't be read, so the share count may be old.
+- **A yes is checked again at the close.** The amount can be lower than the one shown, never higher. Until it opens you
+  can take the yes back. A no is final for that night.
+- **Even on Auto, it asks** when the token is over 2% away from the stock at the close (news, a stock split or a wrong
+  price), or when a brokerage account couldn't be read, so the share count may be old.
 - **Pause stops everything**, including the automatic close, so open hedges stay open until you resume.
 - **A hedge that breaks off is never retried.** It may already have borrowed, so it stops there and tells you.
 - **Only SPY, QQQ, NVDA and TSLA** can be hedged, because those are what Kamino lends. Others are watched only.
 
-`npm run demo` starts a separate copy on http://127.0.0.1:8795 with sample holdings, a pretend Saturday and a
-pretend 3.5% drop, so there is something to approve. It doesn't touch your data.
+`npm run demo` starts a separate copy on http://127.0.0.1:8795 with sample holdings, an hour before a pretend close, so
+there is something to approve. It doesn't touch your data.
 
-### Would it have helped?
+### Does it help?
 
-`npm run backtest:protection` replays the rule on past prices. For SPY, QQQ, NVDA and TSLA over the 3 months to
-24 Dec 2026 (256 closed sessions), per $100 hedged and before fees:
+As insurance, yes, at a price. Tested on token prices since July 2025, hedging whole holdings on risky nights removed 22% of
+the average loss in the worst 5% of openings (95% interval 9% to 34%). It isn't proven that it picks nights better than
+chance, and it costs money on most of them. Hedging $1,000 on risky nights costs roughly $58 (TSLA) to $307 (QQQ) a year.
+Holding less of a stock lowers the same risk without those costs.
 
-| Drop that triggers it | Hedges | Made money | Average | Best | Worst |
-| --- | --- | --- | --- | --- | --- |
-| 1% | 76 | 38 | +$0.29 | +$11.04 | -$7.01 |
-| 1.5% | 48 | 23 | +$0.44 | +$11.04 | -$5.90 |
-| 2% | 34 | 18 | +$0.40 | +$7.73 | -$5.17 |
-| 3% | 18 | 9 | -$0.07 | +$4.18 | -$5.17 |
-
-That is about a coin flip, and too few hedges to call the average a profit. Read it as insurance: it limits a
-fall that continues, and costs money when the price bounces back. It can't recover the drop that triggered it.
+The first version waited for a 2% drop. That made bad openings worse in one half of the data and better in the other, so it
+was replaced. Method, results, weaknesses and how to rerun it: [research/README.md](research/README.md).
 
 ## Telegram commands
 
@@ -284,7 +292,7 @@ Optional — leave the token blank to run dashboard-only.
 | `/holdings add <TICKER> <SHARES>` | Track a real position, e.g. `/holdings add AAPL 100` |
 | `/holdings`, `/holdings remove <id>`, `/holdings clear` | List or remove tracked positions |
 | `/status` | Market state, live gap and exposure per holding, and open shorts |
-| `/hedge <TICKER> <USD>` | Open a short: real in `mainnet-live`, simulated otherwise |
+| `/hedge <TICKER> <USD>` | Open a simulated short. In `mainnet-live`, hedges are only opened on the dashboard |
 | `/unwind <TICKER> <USD\|all>` | Close some or all of a short |
 | `/protect ask\|auto\|off` | How much automatic protection may do by itself |
 | `/approve <ID>`, `/decline <ID>` | Answer a proposed hedge |
@@ -293,13 +301,16 @@ Optional — leave the token blank to run dashboard-only.
 | `/pause`, `/resume` | Kill switch |
 | `/limits maxPerHedge <USD>`, `/limits maxDaily <USD>`, `/limits maxOpen <USD>`, `/limits gapThreshold <PCT>` | Adjust limits |
 
+With accounts on, or in `mainnet-live`, the chat can stop and tighten but not loosen: resuming, raising limits and `/protect auto`
+have to be done on the dashboard.
+
 ## Real-market ticker coverage
 
 Only xStocks with a **confidently verified** mapping to a real, publicly listed ticker are tracked
 (see the `_comment` in `data/underlying-map.json`).
 
 **Supported now:** AAPL, TSLA, NVDA, GOOGL, AMZN, META, MSFT, SPY, QQQ, GLD, COIN, HOOD, PLTR, MSTR,
-GME, MCD, KO, INTC. Shorting additionally depends on Kamino lending the xStock (see "How a hedge works").
+GME, MCD, KO, INTC, CRCL. Shorting additionally depends on Kamino lending the xStock (see "How a hedge works").
 
 **Deliberately excluded:**
 - BRKX, SPCXX, STRCX: the mapping isn't verified.
@@ -330,7 +341,7 @@ Every value in `.env.example` has a working default, so the file runs as-is. Wor
 ## Run modes
 
 - `mainnet-dry-run` is the default. It does real reads and gap math, and simulates hedges.
-- `mainnet-live` opens and closes real Kamino shorts.
+- `mainnet-live` opens and closes real Kamino shorts. It needs `REQUIRE_SIGN_IN=true`.
 - `devnet` covers generic Solana plumbing only, since xStocks, Kamino and Jupiter are mainnet-only.
 
 ## Testing without money (mainnet fork)
@@ -360,10 +371,14 @@ against any non-local RPC, since it signs and sends real transactions.
 - **Spending caps are enforced in code.** Editing `.env` only changes the cap values; the
   enforcement lives in `src/hedge/riskLimits.ts`. Unwinds skip the caps because closing a short only
   reduces risk.
+- **Breakdowns are reported.** If prices, the broker, Telegram or the checks themselves stop working for 10 minutes,
+  you're told, and told again when they're back. `/healthz` gives the same to a monitoring tool.
 - **Interrupted hedges are recovered** and **shorts near liquidation raise an alert** (see "How a hedge
-  works"). Without Telegram, alerts appear only in the log and on the dashboard.
+  works"). Without Telegram, alerts appear only on the dashboard.
 - **LTV ceiling:** a short can't open above 60% LTV, regardless of config.
-- **The dashboard is loopback-only**, since its buttons can sign transactions.
+- **The dashboard is loopback-only**, since its buttons can sign transactions. In `mainnet-live` it also
+  asks for a password. With `HOSTED=true` it is public, and live mode and
+  wallet keys are refused.
 - Never commit `.env` or any wallet keypair JSON. Both are already gitignored.
 
 ## Security
@@ -382,8 +397,18 @@ ever reading the response. `src/web/guard.ts` closes that:
 | `Origin`, when sent, must be this dashboard | Cross-origin calls |
 | Mutating requests need `X-Gap-Guard: 1` | CSRF — a custom header forces a preflight this server never approves |
 
-All four are unit-tested in `test/guard.test.ts`. Everything the page renders through `innerHTML` is
+With accounts on, the first check is replaced by a sign-in, and `Host` and `Origin` must be `PUBLIC_URL`.
+All of it is unit-tested in `test/guard.test.ts` and `test/accounts.test.ts`. Everything the page renders through `innerHTML` is
 escaped, since error text comes from upstream APIs rather than from this app.
+
+**Accounts** (with `HOSTED=true`, and for the owner alone with `REQUIRE_SIGN_IN=true`).
+- Everything personal carries its owner's id, and every query asks the current user's. Code that runs without a user
+  fails instead of falling back to somebody. `test/isolation.test.ts` signs in as two people and tries to reach one's
+  data from the other through every route.
+- Passwords are hashed with scrypt. Sign-in attempts are limited, and two-factor sign-in is available.
+- Sessions are random tokens in an `HttpOnly`, `Secure` cookie, stored hashed. They end after 7 days unused or 30 in all.
+- Raising a limit, turning on automatic hedging or changing the account needs a password typed in the last 15 minutes.
+- Broker sign-ins and two-factor keys are encrypted (AES-256-GCM), each tied to its user and purpose.
 
 **Wallet and secrets.** Use a dedicated burner keypair kept outside the repo and outside any synced
 folder. `.env` and `wallet*.json` are gitignored, and the logger redacts key-shaped values so a
@@ -443,6 +468,8 @@ npm run fork:safety # kill a hedge midway, recover it, and trigger a liquidation
 
 Unit tests cover:
 - the dashboard request guard (CSRF, DNS rebinding, cross-origin, loopback)
+- accounts: that nobody can reach anyone else's data, sign-in, sessions, two-factor, encrypted secrets
+- the database: upgrades from older versions, backups, restoring, and one process at a time
 - the market clock (session boundaries, holidays, half days)
 - automatic protection: permissions, limits, double approval, price recovery, closing after the reopening
 - hedge P&L accounting
@@ -472,10 +499,11 @@ Unit tests cover:
 - `src/brokerage/sync.ts`, `src/brokerage/store.ts`: the periodic sync, and applying it to the database.
 
 **Automatic protection**
-- `src/protection/plan.ts`: whether a holding needs a hedge right now, and how big.
-- `src/protection/engine.ts`: the periodic check, approvals, and closing after the reopening.
+- `src/strategy/`: the gap forecast and the costs, shared with `research/`.
+- `src/protection/plan.ts`: whether a holding should be hedged tonight, and how big.
+- `src/protection/engine.ts`: the periodic check, approvals, opening at the close and closing after the reopening.
 - `src/protection/proposals.ts`: stored proposals and what was decided.
-- `scripts/demo.ts`, `scripts/backtest-protection.ts`: the pretend weekend, and the replay on past prices.
+- `scripts/demo.ts`: the pretend evening. `research/`: how the rule was tested.
 
 **Hedging**
 - `src/hedge/executor.ts`: opens and closes shorts (live) or records them (dry-run).
@@ -493,6 +521,17 @@ Unit tests cover:
 - `src/wallet/`: keypair, RPC connection, balances, and send/confirm/simulate helpers.
 - `src/xstocks/`: xStock ticker → mint registry and xStock ↔ real ticker mapping.
 - `src/portfolio/db.ts`: holdings, hedge ledger, and price snapshots (SQLite).
+- `src/portfolio/migrations/`, `src/portfolio/migrate.ts`: the database structure, one numbered file per change.
+- `src/alerts.ts`: messages to a user, on the dashboard and Telegram.
+
+**Accounts and hosting**
+- `src/users/context.ts`: whose data the running code may touch.
+- `src/users/users.ts`, `src/users/password.ts`, `src/users/totp.ts`: accounts, sessions, passwords and two-factor sign-in.
+- `src/users/secrets.ts`, `src/users/crypto.ts`: encrypted storage.
+- `src/web/auth.ts`, `src/web/login.html`, `src/web/account.js`: the sign-in and account routes and pages.
+- `src/admin.ts`: the admin commands. `src/backup.ts`, `src/health.ts`, `src/instanceLock.ts`: running it safely.
+- `Dockerfile`, `deploy/`: the image, and a setup for your own server.
+
 - `scripts/backtest.ts`: scores the tape against real gaps.
 - `scripts/fork-e2e.ts`: the mainnet-fork end-to-end check.
 - `scripts/fork-safety.ts`: the mainnet-fork crash recovery and liquidation alert check.

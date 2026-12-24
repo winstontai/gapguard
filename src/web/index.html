@@ -51,7 +51,7 @@
 
   /* Stays on screen, so Stop hedging is always one click away. */
   header { position: sticky; top: 0; z-index: 4; background: var(--bg); }
-  header .wrap { display: flex; align-items: center; gap: 34px; min-height: 66px; }
+  header .wrap { display: flex; align-items: center; gap: 12px; min-height: 66px; }
   .name { font-size: 20px; font-weight: 700; letter-spacing: -.02em; color: var(--text); text-decoration: none; }
   nav { display: flex; gap: 6px; }
   nav a { padding: 7px 16px; text-decoration: none; font-weight: 600; color: var(--soft); }
@@ -75,8 +75,8 @@
   .link-row button { min-height: 32px; padding: 2px 12px; font-size: 14px; border-radius: 10px; }
   .wide { width: 100%; margin-top: 14px; padding-inline: 8px; font-size: 14.5px; } #walletSlot button { width: 100%; }
   .deck { display: grid; grid-template-columns: minmax(280px, 310px) minmax(0, 1fr) minmax(300px, 340px); gap: 18px; align-items: start; min-width: 0; }
-  #guard { grid-column: 3; grid-row: 1 / span 2; } #chart { grid-column: 1 / 3; } #history { grid-column: 1 / -1; }
-  .deck { grid-template-rows: auto 1fr; }
+  #guard { grid-column: 3; grid-row: 1 / span 3; } #chart, #history { grid-column: 1 / 3; } .deck.fresh #history { grid-column: 1 / -1; }
+  .deck { grid-template-rows: auto auto 1fr; }
   .deck.fresh { grid-template-columns: minmax(0, 1fr) minmax(320px, 440px); } .deck.fresh #guard, .deck.fresh #stocksSection { display: none; } .deck.fresh h1.words { max-width: 8.2em; font-size: clamp(15px, 5cqw, 23px); }
   #middle { display: grid; gap: 14px; }
 
@@ -93,7 +93,7 @@
   .steps li::before { content: counter(step); position: absolute; left: 0; top: -2px; width: 32px; height: 32px; display: grid; place-content: center; background: var(--raised); border-radius: 50%; font-weight: 600; }
   .steps li.done::before { content: "✓"; background: var(--gain); color: #0f2419; } .steps .actions { margin-top: 10px; }
 
-  .trade { grid-template-columns: minmax(0, 1fr) 130px 120px 130px; } .trade b { font-size: 16px; } .trade .result { font-size: 18px; font-weight: 600; }
+  .trade { grid-template-columns: minmax(0, 1fr) 105px 80px 90px; } .trade b { font-size: 16px; } .trade .result { font-size: 18px; font-weight: 600; }
   .tag { display: inline-block; margin-left: 6px; padding: 1px 9px; border-radius: 9px; background: var(--raised); font-size: 13px; color: var(--soft); } .tag.real { background: var(--red); color: #fff; }
   #historyTotal b { font-size: 21px; }
   details { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; } summary { cursor: pointer; font-weight: 600; } details > div { margin-top: 10px; }
@@ -120,6 +120,7 @@
   /* The question */
   #ask { display: grid; gap: 14px; }
   .ask { background: #29261f; border-radius: 16px; padding: 18px; }
+  .ask.agreed { background: var(--raised); } .ask.agreed .quiet { background: #323c4d; }
   .ask h2 { font-size: 20px; } .ask p { margin-top: 8px; }
   .outcomes { margin: 14px 0 0; border-top: 1px solid #413a2c; }
   .outcomes div { font-size: 14.5px; display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px solid #413a2c; }
@@ -169,15 +170,15 @@
   #toast:popover-open { animation: fade .3s var(--ease); } #toast.bad { background: #5a2a25; }
   footer { padding: 40px 0; }
 
-  nav { display: none; } #pauseBtn { margin-left: auto; }
+  nav { display: none; } .name { margin-right: auto; } header button { white-space: nowrap; }
   section, #guard { scroll-margin-top: 82px; }
   @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
   @media (max-width: 1420px) {
-    .deck { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); } #middle { grid-column: 1; } #guard { grid-column: 2; grid-row: 1 / span 2; } #chart { grid-column: 1 / -1; } .deck:not(.fresh) #core { width: min(100%, 320px); } #core text { font-size: 20px; } .deck.fresh #middle { grid-column: 1; }
+    .deck { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); } #middle { grid-column: 1; } .deck { grid-template-rows: auto 1fr; } #guard { grid-column: 2; grid-row: 1 / span 2; } #chart, #history { grid-column: 1 / -1; } .deck:not(.fresh) #core { width: min(100%, 320px); } #core text { font-size: 20px; } .deck.fresh #middle { grid-column: 1; }
     #stocksSection { grid-column: 1; grid-row: 2; } #middle { grid-row: 1; }
   }
   @media (max-width: 980px) {
-    .wrap { padding: 0 16px; } header .wrap { min-height: 58px; }
+    .wrap { padding: 0 16px; } header .wrap { min-height: 58px; gap: 8px; } header button { padding-inline: 12px; font-size: 14.5px; }
     nav { position: fixed; z-index: 4; display: flex; inset: auto 0 0 0; justify-content: space-around; background: #151a23; padding-bottom: env(safe-area-inset-bottom); }
     nav a { display: flex; align-items: center; min-height: 54px; padding: 0 12px; } #toast { bottom: 72px; } footer { padding-bottom: 96px; }
     /* One column in the order people need it: how am I doing, what needs me, my stocks, how it turned out. */
@@ -206,6 +207,7 @@
       <a href="#connections">Connect</a>
     </nav>
     <button id="pauseBtn" class="stop" hidden>Stop hedging</button>
+    <button id="accountBtn" class="quiet" hidden>Account</button>
   </div>
 </header>
 <div class="notice" id="offline" role="alert" hidden><div class="wrap"><span id="offlineText"></span></div></div>
@@ -225,7 +227,7 @@
     <section class="panel" aria-label="Permission">
         <fieldset id="modes" hidden>
           <legend><h2>What Gap Guard may do</h2></legend>
-          <label class="mode"><input type="radio" name="mode" value="approve" />Ask me first<span>It suggests a hedge and waits for your yes.</span></label>
+          <label class="mode"><input type="radio" name="mode" value="approve" />Ask me first<span>It suggests a hedge before the close and waits for your yes.</span></label>
           <label class="mode"><input type="radio" name="mode" value="auto" />Act on its own<span>It opens and closes hedges within your limits, without asking.</span></label>
           <label class="mode"><input type="radio" name="mode" value="off" />Only watch<span>It shows you the moves and never suggests a hedge.</span></label>
         </fieldset>
@@ -239,7 +241,8 @@
               <label>Most per hedge ($)<input name="maxUsdPerHedge" type="number" min="1" step="any" required /></label>
               <label>Most per day ($)<input name="maxDailyUsd" type="number" min="1" step="any" required /></label>
               <label>Most open at once ($)<input name="maxOpenUsd" type="number" min="1" step="any" required /></label>
-              <label>Step in after a drop of (%)<input name="gapAlertThresholdPct" type="number" min="0.1" step="any" required /></label>
+              <label>Alert me after a move of (%)<input name="gapAlertThresholdPct" type="number" min="0.1" step="any" required /></label>
+              <label>Nights to hedge<select name="nights"><option value="risky">Riskier than usual (about 1 in 5)</option><option value="every">Every night</option></select></label>
               <label>Share of a holding to hedge (%)<input name="hedgePct" type="number" min="1" max="100" step="any" required /></label>
             </div>
             <button class="main">Save limits</button> <button type="button" class="quiet" id="limitsCancel">Cancel</button>
@@ -289,6 +292,7 @@
       <ul class="list" id="trades"></ul>
       <p class="small soft prose" id="historyNote" style="margin-top:12px" hidden>A hedge gains when its stock falls. When a hedge loses because the stock rose, the shares you own gained. Results are before fees.</p>
       <details><summary>How your stocks opened last time</summary><div id="report"><p class="soft">Loading…</p></div></details>
+      <details id="alertsBox"><summary>Alerts</summary><div id="alerts"><p class="soft">Loading…</p></div></details>
     </section>
   </div>
 </main>
@@ -313,9 +317,12 @@
   <section><h3>Wallet</h3><div id="wallet"></div><div id="walletPanel" hidden></div></section>
 </dialog>
 <dialog id="dialog" aria-labelledby="dialogTitle"></dialog>
+<dialog id="accountDialog" aria-labelledby="accountTitle"></dialog>
+<dialog id="confirmDialog" aria-labelledby="confirmTitle"></dialog>
 <div id="toast" role="status" popover="manual"></div>
 
 <script src="/app.js" defer></script>
+<script src="/account.js" defer></script>
 <script src="/wallet.js" defer></script>
 </body>
 </html>

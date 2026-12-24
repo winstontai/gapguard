@@ -1,11 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { z } from "zod";
+import { logger } from "../logger.js";
+import { deleteSecret, getSecret, setSecret } from "../users/secrets.js";
 import type { BrokerPosition } from "./classify.js";
 
 /**
  * Read-only moomoo connection through moomoo's own web API, which covers every moomoo entity (Malaysia,
- * Singapore, US, ...) without its desktop gateway. The owner signs in on moomoo's page and chooses what
+ * Singapore, US, ...) without its desktop gateway. Each user signs in on moomoo's page and chooses what
  * to allow; a grant that could place orders is refused, and there is no trading call here.
  * Docs: https://open.moomoo.com/api/overview/getting-started
  */
@@ -35,25 +37,37 @@ export interface AuthStore {
   clear(): void;
 }
 
-/** Keeps the sign-in in its own file that only this user account can read, out of the database and .env. */
-export function fileAuthStore(path: string): AuthStore {
+/** Keeps a user's sign-in in the database, encrypted. */
+export function secretAuthStore(userId: number): AuthStore {
   return {
     load() {
-      if (!existsSync(path)) return null;
       try {
-        return authSchema.parse(JSON.parse(readFileSync(path, "utf-8")));
-      } catch {
+        const saved = getSecret(userId, "moomoo");
+        return saved === null ? null : authSchema.parse(JSON.parse(saved));
+      } catch (err) {
+        // Sealed with a key that is gone. Signing in again replaces it.
+        logger.warn({ err, userId }, "the saved moomoo sign-in can't be read");
         return null;
       }
     },
-    save(auth) {
-      const temp = `${path}.tmp`;
-      writeFileSync(temp, JSON.stringify(auth), { mode: 0o600 });
-      chmodSync(temp, 0o600);
-      renameSync(temp, path);
-    },
-    clear: () => rmSync(path, { force: true }),
+    save: (auth) => setSecret(userId, "moomoo", JSON.stringify(auth)),
+    clear: () => deleteSecret(userId, "moomoo"),
   };
+}
+
+/** Versions before accounts kept the owner's sign-in in a plain file. Moves it into the database. */
+export function importAuthFile(path: string, userId: number): boolean {
+  if (!existsSync(path)) return false;
+  let saved: unknown;
+  try {
+    saved = JSON.parse(readFileSync(path, "utf-8"));
+  } catch {
+    return false;
+  }
+  const auth = authSchema.safeParse(saved);
+  if (auth.success && getSecret(userId, "moomoo") === null) secretAuthStore(userId).save(auth.data);
+  rmSync(path);
+  return true;
 }
 
 const accountSchema = z.object({

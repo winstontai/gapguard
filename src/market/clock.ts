@@ -124,6 +124,18 @@ function closeMinute(year: number, month: number, day: number): number {
   return (earlyClose ? 13 : 16) * 60;
 }
 
+/** When a session that opened at `sessionStartTs` closes: 13:00 New York on early-close days, otherwise 16:00. */
+export function sessionCloseTs(sessionStartTs: number): number {
+  const { year, month, day } = nyParts(new Date(sessionStartTs));
+  return sessionStartTs + (closeMinute(year, month, day) - (9 * 60 + 30)) * 60_000;
+}
+
+/** When the session under way at `now` opened. Only meaningful while the market is open. */
+export function sessionOpenTs(now: Date): number {
+  const { hour, minute } = nyParts(now);
+  return Math.floor(now.getTime() / 60_000) * 60_000 - (hour * 60 + minute - (9 * 60 + 30)) * 60_000;
+}
+
 export interface MarketState {
   isOpen: boolean;
   /** The next time the market's open/closed state flips. */
@@ -159,6 +171,27 @@ export function getMarketState(now: Date = new Date()): MarketState {
   }
 
   throw new Error("could not resolve next market transition within 8 days - check holiday calendar logic");
+}
+
+export interface ClosedSession {
+  closeAt: number;
+  reopenAt: number;
+}
+
+const HOUR_MS = 3_600_000;
+
+/** The closed session going on at `now`, or while the market is open the one that starts at the next close. */
+export function closedSession(now: number): ClosedSession {
+  const minute = Math.floor(now / 60_000) * 60_000;
+  const next = (from: number) => getMarketState(new Date(from)).nextTransition.getTime();
+  if (isMarketOpen(new Date(minute))) {
+    const closeAt = next(minute);
+    return { closeAt, reopenAt: next(closeAt) };
+  }
+  // Hour by hour back into the last session, then forward to its exact end.
+  let open = minute - HOUR_MS;
+  while (!isMarketOpen(new Date(open))) open -= HOUR_MS;
+  return { closeAt: next(open), reopenAt: next(minute) };
 }
 
 export function formatCountdown(ms: number): string {

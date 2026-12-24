@@ -4,6 +4,12 @@ dist/
 *.log
 data/*.sqlite
 data/*.sqlite-*
+data/*.sqlite.*
+data/backups/
+data/secret.key
 data/moomoo-auth.json
 wallet*.json
 .surfpool/
+
+# Downloaded price history for research/, rebuilt by npm run research:fetch
+research/cache/

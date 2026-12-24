@@ -1,26 +1,50 @@
-import { Bot } from "grammy";
+import { Bot, GrammyError, type Context } from "grammy";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
+import { OWNER_ID, runAsUser } from "../users/context.js";
+import { findUserByTelegram, getUser, linkTelegram } from "../users/users.js";
+import { health } from "../ops/health.js";
 
-/** Telegram is optional. Without a token the dashboard and monitor still run; alerts just aren't sent. */
-export const telegramEnabled = config.TELEGRAM_BOT_TOKEN !== "" && config.TELEGRAM_OWNER_CHAT_ID !== "";
+/** Telegram is optional. Without a token the dashboard and monitor still run, and alerts only show on the dashboard. */
+export const telegramEnabled = config.TELEGRAM_BOT_TOKEN !== "" && (config.HOSTED || config.TELEGRAM_OWNER_CHAT_ID !== "");
+
+/** A command sent while the app was off is about a moment that has passed, so it isn't carried out late. */
+const MAX_AGE_MS = 60_000;
 
 let cached: Bot | null = null;
+
+/** Whose chat this is. The owner's can also be set in .env. */
+function userOfChat(chatId: string): number | null {
+  const linked = findUserByTelegram(chatId);
+  // A one-person copy has only the owner, even if its database came from a copy that had more people.
+  if (linked && (config.HOSTED || linked.id === OWNER_ID)) return linked.id;
+  return config.TELEGRAM_OWNER_CHAT_ID !== "" && chatId === config.TELEGRAM_OWNER_CHAT_ID ? OWNER_ID : null;
+}
+
+/** "/start CODE" from someone's own chat links it to the account that made the code. */
+async function tryToLink(ctx: Context, chatId: string): Promise<void> {
+  const code = ctx.message?.text?.match(/^\/start(?:@\w+)?\s+(\S+)$/)?.[1];
+  // In a group, everyone in it could trade on the account.
+  if (ctx.chat?.type !== "private" || !code) return void logger.warn({ chatId }, "ignored a message from a chat that isn't linked");
+  const user = linkTelegram(chatId, code);
+  await ctx.reply(user ? "Linked. Gap Guard's alerts for your account now come here. Send /start for the commands." : "That code is wrong, was already used, or has expired. Make a new one on the dashboard.");
+}
 
 export function getBot(): Bot {
   if (!telegramEnabled) {
     throw new Error("Telegram is not configured - set TELEGRAM_BOT_TOKEN and TELEGRAM_OWNER_CHAT_ID");
   }
   if (!cached) {
-    const bot = new Bot(config.TELEGRAM_BOT_TOKEN);
-    // Refuses every update that isn't from the configured owner chat - this bot controls a live wallet.
-    bot.use(async (ctx, next) => {
+    const bot = new Bot(config.TELEGRAM_BOT_TOKEN, { client: { apiRoot: config.TELEGRAM_API_ROOT } });
+    // Every command runs as the account its chat is linked to, and chats that aren't linked get nothing.
+    bot.use((ctx, next) => {
+      if (Date.now() - (ctx.message?.date ?? 0) * 1000 > MAX_AGE_MS) return;
       const chatId = String(ctx.chat?.id ?? "");
-      if (chatId !== config.TELEGRAM_OWNER_CHAT_ID) {
-        logger.warn({ chatId, from: ctx.from?.username }, "rejected message from non-owner chat");
-        return;
-      }
-      await next();
+      const userId = userOfChat(chatId);
+      // Not awaited: the bot reads one message at a time, so /pause would wait behind a hedge that is still running.
+      void Promise.resolve(userId === null ? tryToLink(ctx, chatId) : runAsUser(userId, next)).catch((err) =>
+        logger.error({ err, userId }, "telegram command failed")
+      );
     });
     bot.catch((err) => {
       logger.error({ err: err.error }, "telegram bot error");
@@ -30,17 +54,47 @@ export function getBot(): Bot {
   return cached;
 }
 
+/** The bot's @name, for telling people where to send their code. */
+export async function botName(): Promise<string> {
+  return (await getBot().api.getMe()).username;
+}
+
+export function telegramChatOf(userId: number): string | null {
+  return getUser(userId)?.telegramChatId ?? (userId === OWNER_ID && config.TELEGRAM_OWNER_CHAT_ID ? config.TELEGRAM_OWNER_CHAT_ID : null);
+}
+
 /** False if the message should have been sent and wasn't, so an important alert can be retried. */
-export async function notifyOwner(text: string): Promise<boolean> {
-  if (!telegramEnabled) {
-    logger.info({ alert: text }, "telegram not configured - alert not sent");
-    return true;
-  }
+export async function sendTelegram(userId: number, text: string): Promise<boolean> {
+  const chatId = telegramEnabled ? telegramChatOf(userId) : null;
+  if (!chatId) return true;
   try {
-    await getBot().api.sendMessage(config.TELEGRAM_OWNER_CHAT_ID, text, { parse_mode: "Markdown" });
+    await getBot().api.sendMessage(chatId, text, { parse_mode: "Markdown" });
+    health.ok("telegram");
     return true;
   } catch (err) {
-    logger.error({ err }, "failed to notify owner via telegram");
+    // Someone who blocked the bot is not a breakdown, unless it is the owner.
+    const refused = err instanceof GrammyError && (err.error_code === 400 || err.error_code === 403);
+    if (!refused || userId === OWNER_ID) health.failed("telegram", err);
+    logger.error({ err, userId }, "failed to send a telegram message");
     return false;
+  }
+}
+
+const RESTART_MS = 60_000;
+
+/**
+ * Listens for commands until the process ends. A wrong token, or a second program using the same bot, makes
+ * grammY give up; that must cost the user their chat commands, not the protection of their holdings.
+ */
+export async function listenForCommands(): Promise<void> {
+  for (;;) {
+    try {
+      await getBot().start({ onStart: () => health.ok("telegram") });
+      return; // stopped on purpose
+    } catch (err) {
+      health.failed("telegram", err);
+      logger.error({ err }, "telegram commands stopped, trying again in a minute");
+      await new Promise((resolve) => setTimeout(resolve, RESTART_MS));
+    }
   }
 }

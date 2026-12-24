@@ -3,6 +3,7 @@ import { Keypair } from "@solana/web3.js";
 import bs58 from "bs58";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
+import { currentUserId, OWNER_ID } from "../users/context.js";
 
 let cachedKeypair: Keypair | null = null;
 
@@ -12,6 +13,8 @@ let cachedKeypair: Keypair | null = null;
  * the repo) over WALLET_PRIVATE_KEY in .env where possible.
  */
 export function loadKeypair(): Keypair {
+  // There is one key, and it belongs to whoever installed Gap Guard. It never signs for anyone else.
+  if (currentUserId() !== OWNER_ID) throw new Error("No wallet configured for this account");
   if (cachedKeypair) return cachedKeypair;
 
   if (config.WALLET_KEYPAIR_PATH) {

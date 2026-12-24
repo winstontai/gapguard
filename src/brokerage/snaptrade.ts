@@ -2,8 +2,8 @@ import { createHmac } from "node:crypto";
 import { z } from "zod";
 
 /**
- * Read-only SnapTrade client for a Personal API key, which reaches only its owner's own brokerage
- * accounts. There is no method here that places a trade, and connections are always requested as
+ * Read-only SnapTrade client. A Personal API key reaches only its owner's own brokerage accounts. With a
+ * Commercial one, every request also names the SnapTrade user it is for, and reaches only theirs. There is no method here that places a trade, and connections are always requested as
  * "read", so the brokerage link itself can't trade either.
  */
 
@@ -73,6 +73,19 @@ export interface SnapTradeClient {
   createConnectLink(options?: { reconnect?: string; broker?: string }): Promise<string>;
 }
 
+/** Who a Commercial key acts for. The secret opens that person's brokerage data. */
+export interface SnapTradeUser {
+  userId: string;
+  userSecret: string;
+}
+
+interface SnapTradeKey {
+  clientId: string;
+  consumerKey: string;
+  baseUrl: string;
+  fetchFn?: typeof fetch;
+}
+
 function describeFailure(status: number): string {
   if (status === 401 || status === 403) return "SnapTrade refused the API key. Check SNAPTRADE_CLIENT_ID and SNAPTRADE_CONSUMER_KEY.";
   if (status === 429) return "SnapTrade's rate limit was reached. Try again in a minute.";
@@ -80,18 +93,17 @@ function describeFailure(status: number): string {
   return `SnapTrade request failed (${status}).`;
 }
 
-export function createSnapTradeClient(options: {
-  clientId: string;
-  consumerKey: string;
-  baseUrl: string;
-  fetchFn?: typeof fetch;
-}): SnapTradeClient {
+type Request = <T>(method: "GET" | "POST" | "DELETE", path: string, schema: z.ZodType<T>, body?: object | null) => Promise<T>;
+
+/** `params` go into the signed query string of every request. */
+function requester(options: SnapTradeKey, params: Record<string, string>): Request {
   const fetchFn = options.fetchFn ?? fetch;
 
-  async function request<T>(method: "GET" | "POST", path: string, schema: z.ZodType<T>, body: object | null = null): Promise<T> {
+  return async function request<T>(method: "GET" | "POST" | "DELETE", path: string, schema: z.ZodType<T>, body: object | null = null): Promise<T> {
     const query = new URLSearchParams({
       clientId: options.clientId,
       timestamp: String(Math.floor(Date.now() / 1000)),
+      ...params,
     }).toString();
 
     let res: Response;
@@ -115,7 +127,23 @@ export function createSnapTradeClient(options: {
     const parsed = schema.safeParse(await res.json().catch(() => undefined));
     if (!parsed.success) throw new SnapTradeError("SnapTrade sent a reply Gap Guard doesn't understand.", res.status);
     return parsed.data;
-  }
+  };
+}
+
+/** Commercial keys only: makes a SnapTrade user, whose secret is shown this once. */
+export function registerSnapTradeUser(key: SnapTradeKey, userId: string): Promise<SnapTradeUser> {
+  return requester(key, {})("POST", "/snapTrade/registerUser", z.object({ userId: z.string(), userSecret: z.string().min(1) }), { userId });
+}
+
+/** Commercial keys only: removes the user with all of their brokerage connections. One that is already gone is fine. */
+export async function deleteSnapTradeUser(key: SnapTradeKey, userId: string): Promise<void> {
+  await requester(key, { userId })("DELETE", "/snapTrade/deleteUser", z.unknown()).catch((err: unknown) => {
+    if (!(err instanceof SnapTradeError && err.status === 404)) throw err;
+  });
+}
+
+export function createSnapTradeClient(options: SnapTradeKey & { user?: SnapTradeUser }): SnapTradeClient {
+  const request = requester(options, options.user ? { userId: options.user.userId, userSecret: options.user.userSecret } : {});
 
   return {
     listConnections: () => request("GET", "/authorizations", z.array(connectionSchema)),
