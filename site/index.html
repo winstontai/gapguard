@@ -1,4 +1,22 @@
-<title>Gap Guard</title>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gap Guard: see your overnight and weekend stock gap</title>
+<meta name="description" content="See how far your stocks have moved while your broker is closed. Gap Guard reads tokenized US stocks that trade 24/7. Open source, and free to try with simulated hedges.">
+<link rel="canonical" href="https://winstontai.github.io/gapguard/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Gap Guard">
+<meta property="og:title" content="Your broker is closed 135 hours a week. Solana isn't.">
+<meta property="og:description" content="See how far your stocks have moved while your broker is closed. Gap Guard reads tokenized US stocks that trade 24/7. Open source, and free to try with simulated hedges.">
+<meta property="og:url" content="https://winstontai.github.io/gapguard/">
+<meta property="og:image" content="https://winstontai.github.io/gapguard/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Gap Guard: your broker is closed 135 hours a week. Solana isn't.">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Public+Sans:wght@400;500;700&family=Azeret+Mono:wght@400;500&display=swap">
 <style>
   :root {
@@ -91,7 +109,7 @@
   .row:last-of-type { border-bottom: none; }
   .row > .margin { padding-top: 4px; }
   @media (max-width: 760px) {
-    .row { grid-template-columns: 1fr; gap: 12px; padding-block: 28px; }
+    .row { grid-template-columns: minmax(0, 1fr); gap: 12px; padding-block: 28px; }
   }
 
   /* Asymmetric opener: the claim on the left, its evidence immediately beside it.
@@ -105,7 +123,7 @@
     border-bottom: 1px solid var(--rule-2);
   }
   @media (max-width: 900px) {
-    .hero { grid-template-columns: 1fr; gap: 30px; padding-block: 28px; }
+    .hero { grid-template-columns: minmax(0, 1fr); gap: 30px; padding-block: 28px; }
   }
   .hero > div > .lbl { display: block; margin-bottom: 12px; }
   /* The schedule sits in a narrower column here, so it tightens rather than scrolls. */
@@ -266,6 +284,8 @@
     display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
   }
 </style>
+</head>
+<body>
 
 <div class="sheet">
 
@@ -276,7 +296,7 @@
     </div>
     <div class="right lbl">
       <div>Solana mainnet · xStocks · Kamino</div>
-      <div>MIT · Rev. September 2026</div>
+      <div><a href="https://github.com/winstontai/gapguard">Source on GitHub</a> · MIT</div>
     </div>
   </header>
 
@@ -288,6 +308,10 @@
         Tokenized US equities keep trading while the NYSE is dark. Gap Guard reads that tape, tells
         you what your frozen portfolio is exposed to, and hedges it with a real on-chain short — then
         shows you exactly how right or wrong it was.
+      </p>
+      <p>
+        <a href="#live">See the live gaps</a> &nbsp;·&nbsp;
+        <a href="#run">Run it free on your computer</a>
       </p>
     </div>
 
@@ -305,7 +329,7 @@
       <div class="tally">
         <div><b>32</b><span>hours you can act</span></div>
         <div><b>135</b><span>hours you cannot</span></div>
-        <div><b>81%</b><span>of opens called correctly</span></div>
+        <div><b>81%</b><span>of open directions called</span></div>
         <div><b>248</b><span>windows measured</span></div>
       </div>
     </div>
@@ -522,7 +546,7 @@
     </div>
   </section>
 
-  <section class="row">
+  <section class="row" id="run">
     <div class="margin lbl">Run it</div>
     <div>
       <h2>No account, no key, no money.</h2>
@@ -538,7 +562,7 @@ npm run dev
 npm run backtest</pre>
       <p class="fn">
         Built for the <a href="https://hackathons.solana.com/hackathons/stocklana">Stocklana hackathon</a>.
-        38 unit tests, and the security model is written up in the README — the dashboard holds a hot
+        The code is unit tested, and the security model is written up in the README — the dashboard holds a hot
         wallet, so it's loopback-only behind Host, Origin and custom-header checks that close CSRF and
         DNS rebinding.
       </p>
@@ -547,7 +571,9 @@ npm run backtest</pre>
 
   <footer class="colophon lbl">
     <span>Gap Guard · MIT licensed</span>
-    <span><a href="https://github.com/winstontai/gapguard">github.com/winstontai/gapguard</a></span>
+    <span><a href="https://github.com/winstontai/gapguard">Source code</a> ·
+      <a href="https://github.com/winstontai/gapguard/issues">Report a problem</a> ·
+      <a href="https://github.com/winstontai/gapguard/blob/main/LICENSE">License</a></span>
   </footer>
 
 </div>
@@ -610,6 +636,19 @@ npm run backtest</pre>
       };
     }
 
+    // NYSE shuts at 13:00 ET on July 3, the day after Thanksgiving and Christmas Eve.
+    // Only consulted for dates already known to be trading days.
+    function closeMins(date) {
+      var md = date.slice(5);
+      var dayAfterThanksgiving = md >= "11-23" && md <= "11-29" &&
+        new Date(date + "T12:00:00Z").getUTCDay() === 5;
+      return md === "07-03" || md === "12-24" || dayAfterThanksgiving ? 780 : 960;
+    }
+
+    // The closes refresh every trading day, so the longest normal wait is a holiday
+    // weekend. Older than this and a "gap" would really be days of ordinary trading.
+    var MAX_CLOSE_AGE_MS = 5 * 86400000;
+
     function cell(row, text, cls) {
       var td = document.createElement("td");
       td.textContent = text;
@@ -623,6 +662,13 @@ npm run backtest</pre>
         return r.json();
       })
       .then(function (data) {
+        var age = Date.now() - Date.parse(data.generatedAt);
+        if (!(age <= MAX_CLOSE_AGE_MS)) {
+          setStatus("Closing prices are out of date", "");
+          message("Gaps are hidden until the daily closing prices update, because they would be wrong.");
+          metaEl.textContent = "Closing prices last updated " + String(data.generatedAt).slice(0, 10) + ".";
+          return null;
+        }
         var mints = data.tickers.map(function (t) { return t.mint; });
         return fetch(JUPITER + "?ids=" + encodeURIComponent(mints.join(",")))
           .then(function (r) {
@@ -632,12 +678,13 @@ npm run backtest</pre>
           .then(function (prices) { return { data: data, prices: prices }; });
       })
       .then(function (res) {
+        if (!res) return;
         var data = res.data;
         var prices = res.prices;
 
         var now = etNow(new Date());
         var isTradingDay = (data.tradingDays || []).indexOf(now.date) !== -1;
-        var inSession = now.mins >= 570 && now.mins < 960; // 09:30-16:00 ET
+        var inSession = now.mins >= 570 && now.mins < closeMins(now.date); // from 09:30 ET
         var open = isTradingDay && inSession;
         setStatus(
           open ? "NYSE open — positions are tradeable" : "NYSE closed — this is your frozen exposure",
@@ -678,10 +725,11 @@ npm run backtest</pre>
       .catch(function (err) {
         setStatus("Live data unavailable here", "");
         message(
-          "This copy of the page can't reach the price feed — the hosted version at " +
-          "github.com/winstontai/gapguard runs it live. (" + (err && err.message ? err.message : err) + ")"
+          "The price feed can't be reached right now. Reload the page to try again. (" + (err && err.message ? err.message : err) + ")"
         );
         metaEl.textContent = "";
       });
   })();
 </script>
+</body>
+</html>

@@ -5,6 +5,7 @@ import { getDb } from "./portfolio/db.js";
 import { getBot, notifyOwner, telegramEnabled } from "./telegram/bot.js";
 import { registerCommands } from "./telegram/commands.js";
 import { startGapMonitor } from "./market/monitor.js";
+import { startHedgeSafety } from "./hedge/safety.js";
 import { startWebServer } from "./web/server.js";
 import { Protection, startProtection } from "./protection/engine.js";
 import { startBrokerageSync } from "./brokerage/sync.js";
@@ -20,8 +21,15 @@ async function main() {
   const stopMonitor = startGapMonitor(settingsStore);
   const stopBrokerageSync = startBrokerageSync();
   const protection = new Protection(settingsStore);
-  const stopProtection = startProtection(protection);
-  const stopWeb = startWebServer(settingsStore, protection);
+  // Recovery signs transactions, so it waits until this process holds the dashboard port. A second copy
+  // started by accident fails on the port instead of acting on the first copy's running hedge. The same
+  // goes for automatic protection, so two copies can't both hedge one holding.
+  let stopSafety = () => {};
+  let stopProtection = () => {};
+  const stopWeb = startWebServer(settingsStore, protection, () => {
+    stopSafety = startHedgeSafety(settingsStore);
+    stopProtection = startProtection(protection);
+  });
 
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
@@ -31,6 +39,7 @@ async function main() {
     stopMonitor();
     stopBrokerageSync();
     stopProtection();
+    stopSafety();
     stopWeb();
     if (telegramEnabled) void getBot().stop();
     process.exit(0);

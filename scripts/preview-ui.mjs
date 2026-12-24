@@ -1,6 +1,6 @@
 // Serves the dashboard with made-up holdings and prices, to look at every state without a broker,
 // a wallet or a closed market:  npm run preview:ui  then open http://127.0.0.1:8790/?scene=ask
-// Scenes: ask (default), auto, open, empty, paused, real. Nothing here touches the real app or its data.
+// Scenes: ask (default), auto, open, empty, paused, failed, real. Nothing here touches the real app or its data.
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -18,7 +18,7 @@ const stock = (id, ticker, xstockTicker, shares, refClose, gapPct, account, stat
 
 function makeState(scene) {
   const holdings = scene === "empty" ? [] : [
-    stock(1, "TSLA", "TSLAX", 12, 351.2, -4.6, "Moomoo ****4821", { auto: "protected", real: "protected", open: "watching" }[scene] ?? "proposed", "$100.00 hedged"),
+    stock(1, "TSLA", "TSLAX", 12, 351.2, -4.6, "Moomoo ****4821", { auto: "protected", real: "protected", open: "watching", failed: "watching" }[scene] ?? "proposed", "$100.00 hedged"),
     stock(2, "NVDA", "NVDAX", 20, 182.4, -1.4, "Moomoo ****4821", "watching"),
     stock(3, "SPY", "SPYX", 6, 668.1, -0.5, "Interactive Brokers ****0937", "watching"),
     stock(4, "AAPL", "APPLX", 15, 246.3, 0.7, null, "unavailable", "AAPL can't be hedged, only watched"),
@@ -38,7 +38,8 @@ function makeState(scene) {
         uncovered: [{ symbol: "FXAIX", description: "Fidelity 500 Index Fund", units: 41.2, reason: "Mutual funds don't trade around the clock." }] },
       { id: "b", connectionId: "c2", source: "snaptrade", label: "Interactive Brokers ****0937", status: "reconnect", message: "The broker sign-in expired, so these holdings may be out of date.", asOf: null, uncovered: [] },
     ] },
-    permission: { mode: scene === "auto" ? "auto" : "approve", hedgePct: 50, available: !live, unavailableReason: live ? "Suggested hedges only run in practice mode for now." : null, note: null },
+    permission: { mode: scene === "auto" ? "auto" : "approve", hedgePct: 50, available: !live, unavailableReason: live ? "Suggested hedges only run in practice mode for now." : null, note: null,
+      failure: scene === "failed" ? "The TSLA hedge failed and won't be tried again. Check your open hedges. The price service didn't answer." : null },
     proposals: scene === "ask" || scene === "paused" ? [proposal] : [],
     shorts: scene === "auto" ? { kind: "simulated", positions: [{ ticker: "TSLAX", qty: 0.2925, usd: 98, pnlUsd: 2 }] }
       : live ? { kind: "live", collateralUsd: 415, debtUsd: 166, ltv: 0.66, liquidationLtv: 0.75, risk: { level: "warn", bufferPct: 13.6 }, positions: [{ ticker: "TSLAX", qty: 0.2925, usd: 98 }] }

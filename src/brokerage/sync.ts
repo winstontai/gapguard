@@ -1,14 +1,27 @@
+import { dirname, join } from "node:path";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
 import { resolveXStockFor } from "../xstocks/underlying.js";
 import { classifyPositions } from "./classify.js";
+import { createMoomooClient, fileAuthStore, MoomooError, type MoomooClient } from "./moomoo.js";
 import { createSnapTradeClient, type SnapTradeClient } from "./snaptrade.js";
-import { saveAccounts, type AccountUpdate } from "./store.js";
+import { markSignInExpired, saveAccounts, type AccountUpdate } from "./store.js";
 
-export const brokerageEnabled = Boolean(config.SNAPTRADE_CLIENT_ID && config.SNAPTRADE_CONSUMER_KEY);
+export const snapTradeEnabled = Boolean(config.SNAPTRADE_CLIENT_ID && config.SNAPTRADE_CONSUMER_KEY);
 
-/** Reads every connected account and stores what it holds. Throws, changing nothing, if the accounts can't be listed. */
-export async function syncBrokerage(client: SnapTradeClient): Promise<{ accounts: number; failed: number }> {
+export interface SyncResult {
+  accounts: number;
+  failed: number;
+}
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const summarize = (updates: AccountUpdate[]): SyncResult => ({
+  accounts: updates.length,
+  failed: updates.filter((u) => u.status === "error").length,
+});
+
+/** Reads every account connected through SnapTrade. Throws, changing nothing, if they can't be listed. */
+export async function syncSnapTrade(client: SnapTradeClient): Promise<SyncResult> {
   const [connections, allAccounts] = await Promise.all([client.listConnections(), client.listAccounts()]);
   const byId = new Map(connections.map((c) => [c.id, c]));
   const accounts = allAccounts.filter((a) => a.kind === "investment" && !a.is_paper);
@@ -26,47 +39,99 @@ export async function syncBrokerage(client: SnapTradeClient): Promise<{ accounts
         const { positions, asOf } = await client.listPositions(account.id);
         // An account that has never synced reads as empty, which must not look like "owns nothing".
         if (positions.length === 0 && !account.sync_status?.positions) {
-          return { ...base, status: "pending", message: "SnapTrade is still loading this account.", positions: null };
+          return {
+            ...base,
+            status: "pending",
+            message: "Still loading. Interactive Brokers can take 1 to 3 days the first time.",
+            positions: null,
+          };
         }
         const classified = { ...classifyPositions(positions, resolveXStockFor), asOf };
         return connection?.disabled
           ? { ...base, status: "reconnect", message: "The broker sign-in expired, so these holdings may be out of date.", positions: classified }
           : { ...base, status: "ok", message: null, positions: classified };
       } catch (err) {
-        return { ...base, status: "error", message: err instanceof Error ? err.message : String(err), positions: null };
+        return { ...base, status: "error", message: message(err), positions: null };
       }
     })
   );
 
-  saveAccounts(updates);
-  return { accounts: updates.length, failed: updates.filter((u) => u.status === "error").length };
+  saveAccounts("snaptrade", updates);
+  return summarize(updates);
 }
 
-let cachedClient: SnapTradeClient | null = null;
+/** Reads every moomoo account the owner allowed. Same rule: if they can't be listed, nothing changes. */
+export async function syncMoomoo(client: MoomooClient): Promise<SyncResult> {
+  try {
+    const accounts = await client.listAccounts();
+    const updates = await Promise.all(
+      accounts.map(async (account): Promise<AccountUpdate> => {
+        const base = { id: account.id, connectionId: "moomoo", label: account.label };
+        try {
+          const positions = await client.listPositions(account);
+          return {
+            ...base,
+            status: "ok",
+            message: null,
+            positions: { ...classifyPositions(positions, resolveXStockFor), asOf: new Date().toISOString() },
+          };
+        } catch (err) {
+          const signIn = err instanceof MoomooError && err.kind === "signin";
+          return { ...base, status: signIn ? "reconnect" : "error", message: message(err), positions: null };
+        }
+      })
+    );
+    // Disconnected while reading: don't bring the accounts back.
+    if (!client.isConnected()) return { accounts: 0, failed: 0 };
+    saveAccounts("moomoo", updates);
+    return summarize(updates);
+  } catch (err) {
+    if (err instanceof MoomooError && err.kind === "signin") markSignInExpired("moomoo", err.message);
+    throw err;
+  }
+}
 
-function getClient(): SnapTradeClient {
-  if (!brokerageEnabled) throw new Error("Brokerage accounts aren't set up: add SNAPTRADE_CLIENT_ID and SNAPTRADE_CONSUMER_KEY to .env.");
-  cachedClient ??= createSnapTradeClient({
+let snapTradeClient: SnapTradeClient | null = null;
+
+function getSnapTrade(): SnapTradeClient {
+  if (!snapTradeEnabled) throw new Error("This broker needs a SnapTrade key: add SNAPTRADE_CLIENT_ID and SNAPTRADE_CONSUMER_KEY to .env.");
+  snapTradeClient ??= createSnapTradeClient({
     clientId: config.SNAPTRADE_CLIENT_ID,
     consumerKey: config.SNAPTRADE_CONSUMER_KEY,
     baseUrl: config.SNAPTRADE_BASE_URL,
   });
-  return cachedClient;
+  return snapTradeClient;
 }
 
-let running: Promise<{ accounts: number; failed: number }> | null = null;
+export const MOOMOO_CALLBACK_PATH = "/api/brokerage/moomoo/callback";
+
+const moomoo = createMoomooClient({
+  baseUrl: config.MOOMOO_BASE_URL,
+  // "localhost", as in moomoo's own examples.
+  redirectUri: `http://localhost:${config.WEB_PORT}${MOOMOO_CALLBACK_PATH}`,
+  store: fileAuthStore(join(dirname(config.DATABASE_PATH), "moomoo-auth.json")),
+});
+
+let running: Promise<SyncResult> | null = null;
 let lastError: string | null = null;
 
-/** Syncs now, or joins the sync already in progress. */
-export function syncNow(): Promise<{ accounts: number; failed: number }> {
+/** Syncs every connection now, or joins the sync in progress. One failing doesn't stop the other. */
+export function syncNow(): Promise<SyncResult> {
   running ??= (async () => {
     try {
-      const result = await syncBrokerage(getClient());
-      lastError = null;
-      return result;
-    } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
-      throw err;
+      const jobs: Promise<SyncResult>[] = [];
+      if (snapTradeEnabled) jobs.push(syncSnapTrade(getSnapTrade()));
+      if (moomoo.isConnected()) jobs.push(syncMoomoo(moomoo));
+      const results = await Promise.allSettled(jobs);
+
+      const errors = results.flatMap((r) => (r.status === "rejected" ? [message(r.reason)] : []));
+      lastError = errors.length ? errors.join(" ") : null;
+      if (errors.length) logger.warn({ errors }, "brokerage sync failed; keeping the last known holdings");
+      if (jobs.length > 0 && errors.length === jobs.length) throw (results[0] as PromiseRejectedResult).reason;
+      return results.reduce(
+        (sum, r) => (r.status === "fulfilled" ? { accounts: sum.accounts + r.value.accounts, failed: sum.failed + r.value.failed } : sum),
+        { accounts: 0, failed: 0 }
+      );
     } finally {
       running = null;
     }
@@ -74,23 +139,31 @@ export function syncNow(): Promise<{ accounts: number; failed: number }> {
   return running;
 }
 
-/** Why the last sync failed outright, or null if it didn't. */
-export function lastSyncError(): string | null {
-  return lastError;
+/** Which connections are set up, and why the last sync failed, if it did. */
+export function brokerageStatus(): { enabled: boolean; moomooConnected: boolean; error: string | null } {
+  return { enabled: snapTradeEnabled, moomooConnected: moomoo.isConnected(), error: lastError };
 }
 
-export function createConnectLink(reconnectId?: string): Promise<string> {
-  return getClient().createConnectLink(reconnectId);
+export async function createConnectLink(options: { reconnect?: string; broker?: string }): Promise<string> {
+  return getSnapTrade().createConnectLink(options);
+}
+
+export const startMoomooSignIn = (): Promise<string> => moomoo.startSignIn();
+
+export async function finishMoomooSignIn(params: { code: string | null; state: string | null }): Promise<void> {
+  await moomoo.finishSignIn(params);
+  // A sync that started before this sign-in doesn't include it.
+  await running?.catch(() => {});
+  await syncNow().catch(() => {});
+}
+
+export function disconnectMoomoo(): void {
+  moomoo.disconnect();
+  saveAccounts("moomoo", []);
 }
 
 export function startBrokerageSync(): () => void {
-  if (!brokerageEnabled) return () => {};
-  const run = () => {
-    syncNow().then(
-      (result) => logger.info(result, "brokerage holdings synced"),
-      (err) => logger.warn({ err }, "brokerage sync failed; keeping the last known holdings")
-    );
-  };
+  const run = () => void syncNow().catch(() => {}); // already logged
   run();
   const timer = setInterval(run, config.BROKERAGE_SYNC_MINUTES * 60_000);
   return () => clearInterval(timer);

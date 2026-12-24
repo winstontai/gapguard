@@ -64,6 +64,7 @@
   header button { margin-left: auto; }
 
   .notice { padding: 14px 0; background: #fdecea; color: #7d1810; }
+  .notice + .notice:not([hidden]) { border-top: 1px solid #f2c4be; }
   .notice .wrap { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
 
   /* The band */
@@ -193,6 +194,7 @@
   </div>
 </header>
 <div class="notice" id="offline" role="alert" hidden><div class="wrap"><span id="offlineText"></span></div></div>
+<div class="notice" id="failed" role="alert" hidden><div class="wrap"><span id="failedText"></span></div></div>
 <div class="notice" id="paused" hidden>
   <div class="wrap"><span id="pausedText"></span><button id="resumeBtn" class="stop">Resume hedging</button></div>
 </div>
@@ -378,6 +380,11 @@ function render() {
   $("paused").hidden = !s.limits.paused;
   $("pausedText").textContent = `Hedging is stopped. Nothing new will open${s.shorts.positions.length ? ", and open hedges stay open until you resume" : ""}.`;
 
+  // A hedge that broke off may have left a half-finished position, so it shows on every page and in every mode.
+  const failure = s.permission?.failure ?? null;
+  $("failed").hidden = !failure;
+  $("failedText").textContent = failure ?? "";
+
   renderBand(s, stocks, total);
   renderStocks(s, stocks);
   renderOpenHedges(s);
@@ -498,7 +505,7 @@ function renderPermission(s) {
       input.disabled = p.available === false && input.value !== "off";
     }
   }
-  const note = p && (p.available === false ? p.unavailableReason : p.note);
+  const note = p && (p.available === false ? p.unavailableReason : p.failure ? null : p.note);
   $("modeNote").hidden = !note;
   $("modeNote").textContent = note ?? "";
   put($("limitsView"), `<dl>

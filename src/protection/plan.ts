@@ -1,3 +1,4 @@
+import type { BrokerAccount } from "../brokerage/store.js";
 import type { GapReading } from "../market/gap.js";
 import type { HedgeFill, Holding } from "../portfolio/db.js";
 import type { Settings } from "../settings.js";
@@ -23,6 +24,18 @@ export interface Position {
   shares: number;
   /** Accounts whose share count may be out of date. */
   staleAccounts: string[];
+}
+
+// Some brokers report once per business day, so a long weekend has to pass without counting as old.
+const MAX_ACCOUNT_AGE_MS = 5 * 24 * 60 * 60_000;
+
+/**
+ * Accounts whose share counts shouldn't be acted on without a person. A sync that fails outright leaves
+ * every account's own status as it was, so that failure counts against all of them.
+ */
+export function staleAccountLabels(accounts: BrokerAccount[], syncFailed: boolean, now: number): Set<string> {
+  const isFresh = (a: BrokerAccount) => !syncFailed && a.status === "ok" && a.asOf !== null && now - Date.parse(a.asOf) <= MAX_ACCOUNT_AGE_MS;
+  return new Set(accounts.filter((a) => !isFresh(a)).map((a) => a.label));
 }
 
 export function groupHoldings(holdings: Holding[], staleLabels: Set<string>): Position[] {

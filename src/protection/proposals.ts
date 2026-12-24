@@ -1,6 +1,6 @@
 import { getDb } from "../portfolio/db.js";
 
-export type ProposalStatus = "pending" | "executing" | "executed" | "declined" | "expired" | "withdrawn";
+export type ProposalStatus = "pending" | "executing" | "executed" | "failed" | "declined" | "expired" | "withdrawn";
 
 export interface Proposal {
   id: number;
@@ -61,6 +61,11 @@ export function listPendingProposals(): Proposal[] {
   return getDb().prepare(`SELECT ${COLUMNS} FROM hedge_proposals WHERE status = 'pending' ORDER BY id ASC`).all() as Proposal[];
 }
 
+/** Hedges that broke off in a closed session that hasn't ended yet. */
+export function listFailedProposals(now: number): Proposal[] {
+  return getDb().prepare(`SELECT ${COLUMNS} FROM hedge_proposals WHERE status = 'failed' AND session_end > ? ORDER BY id ASC`).all(now) as Proposal[];
+}
+
 /** The latest proposal for a holding in this closed session, ignoring ones withdrawn because the price recovered. */
 export function findSessionProposal(xstockTicker: string, sessionEnd: number): Proposal | undefined {
   return getDb()
@@ -86,7 +91,7 @@ export function setBlockedReason(id: number, reason: string | null): void {
 /** When the market reopens after the latest session protection acted in for this holding. */
 export function lastSessionEnd(xstockTicker: string): number | null {
   const row = getDb()
-    .prepare(`SELECT MAX(session_end) AS ts FROM hedge_proposals WHERE xstock_ticker = ? AND status IN ('executing', 'executed', 'expired')`)
+    .prepare(`SELECT MAX(session_end) AS ts FROM hedge_proposals WHERE xstock_ticker = ? AND status IN ('executing', 'executed', 'failed')`)
     .get(xstockTicker) as { ts: number | null };
   return row.ts;
 }
@@ -96,7 +101,7 @@ export function expireProposals(now: number): void {
   getDb().prepare(`UPDATE hedge_proposals SET status = 'expired', decided_ts = ? WHERE status = 'pending' AND session_end <= ?`).run(now, now);
 }
 
-/** A proposal caught mid-hedge by a crash. Whether it ran is in the ledger, so it isn't offered again. */
+/** A proposal caught mid-hedge by a crash. It may have gone through, so it is never retried. */
 export function closeInterruptedProposals(now: number): number {
-  return getDb().prepare(`UPDATE hedge_proposals SET status = 'expired', decided_ts = ? WHERE status = 'executing'`).run(now).changes;
+  return getDb().prepare(`UPDATE hedge_proposals SET status = 'failed', blocked_reason = 'Gapguard stopped in the middle of this hedge.', decided_ts = ? WHERE status = 'executing'`).run(now).changes;
 }

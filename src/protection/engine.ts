@@ -1,5 +1,6 @@
 import { config, isLiveMode } from "../config.js";
 import { listBrokerAccounts } from "../brokerage/store.js";
+import { brokerageStatus } from "../brokerage/sync.js";
 import { recordHedge, type HedgeOutcome } from "../hedge/executor.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
 import { logger } from "../logger.js";
@@ -8,8 +9,8 @@ import { getGapReading, type GapReading } from "../market/gap.js";
 import { getRollingHedgeUsd, listHedgedTickers, listHedgeFillsBetween, listHoldings } from "../portfolio/db.js";
 import type { Settings, SettingsStore } from "../settings.js";
 import { notifyOwner } from "../telegram/bot.js";
-import { pct, usd } from "../telegram/format.js";
-import { groupHoldings, planHedge, protectionShortShares, SHORTABLE, type Plan, type Position } from "./plan.js";
+import { escapeMd, pct, usd } from "../telegram/format.js";
+import { groupHoldings, planHedge, protectionShortShares, SHORTABLE, staleAccountLabels, type Plan, type Position } from "./plan.js";
 import {
   closeInterruptedProposals,
   expireProposals,
@@ -17,6 +18,7 @@ import {
   getProposal,
   insertProposal,
   lastSessionEnd,
+  listFailedProposals,
   listPendingProposals,
   moveProposal,
   refreshProposal,
@@ -38,7 +40,7 @@ export interface ProtectionDeps {
   market: () => MarketState;
   gap: (xstockTicker: string) => Promise<GapReading>;
   execute: typeof recordHedge;
-  /** Labels of brokerage accounts whose last read failed or has expired. */
+  /** Labels of brokerage accounts whose share counts may be out of date. */
   staleAccounts: () => Set<string>;
   notify: (text: string) => Promise<unknown>;
   /** False switches everything off, whatever the settings say. */
@@ -50,7 +52,7 @@ const defaultDeps: ProtectionDeps = {
   market: () => getMarketState(),
   gap: getGapReading,
   execute: recordHedge,
-  staleAccounts: () => new Set(listBrokerAccounts().filter((a) => a.status !== "ok").map((a) => a.label)),
+  staleAccounts: () => staleAccountLabels(listBrokerAccounts(), brokerageStatus().error !== null, Date.now()),
   notify: notifyOwner,
   // Simulation only for now. Hedging real money unattended needs more than this: see README.
   available: !isLiveMode,
@@ -133,6 +135,7 @@ export class Protection {
       available: this.deps.available,
       unavailableReason: this.deps.available ? null : "Automatic protection only works in simulation for now.",
       note: this.note(),
+      failure: this.failure(),
     };
   }
 
@@ -166,10 +169,20 @@ export class Protection {
     return { status: "watching", note: "Watched whenever the market is closed" };
   }
 
+  /** A hedge that broke off needs a person whatever the mode, and even while paused. */
+  private failure(): string | null {
+    if (!this.deps.available) return null;
+    const failed = listFailedProposals(this.deps.now());
+    if (failed.length === 0) return null;
+    return `The ${failed.map((p) => p.ticker).join(" and ")} hedge failed and won't be tried again. Check your open hedges. ${failed.at(-1)?.blockedReason ?? ""}`.trim();
+  }
+
   private note(): string | null {
     const s = this.settingsStore.get();
     if (!this.deps.available) return null;
     if (s.paused) return "Paused. Nothing will be opened or closed, and hedges already open stay open.";
+    const failure = this.failure();
+    if (failure) return failure;
     if (s.protectionMode === "off") return "Off. You get alerts, but no hedges are proposed.";
     if (this.deps.market().isOpen) return "The market is open. Protection starts when it closes.";
     return null;
@@ -251,7 +264,7 @@ export class Protection {
     try {
       const outcome = await this.run(id, "auto");
       await this.deps.notify(
-        `*${outcome.live ? "" : "[simulated] "}Hedged ${position.ticker} automatically*\nShorted ${usd(outcome.usdAmount)} at ${usd(outcome.priceUsd)}. It closes when the market reopens.`
+        `*${outcome.live ? "" : "Simulated: "}hedged ${position.ticker} automatically*\nShorted ${usd(outcome.usdAmount)} at ${usd(outcome.priceUsd)}. It closes when the market reopens.`
       );
     } catch (err) {
       // Stays pending with the reason shown, and is tried again on the next check.
@@ -288,8 +301,17 @@ export class Protection {
       moveProposal(id, "executing", "executed", this.deps.now(), by);
       return outcome;
     } catch (err) {
-      moveProposal(id, "executing", "pending", this.deps.now());
-      setBlockedReason(id, sentence(err instanceof Error ? err.message : String(err)));
+      const reason = sentence(err instanceof Error ? err.message : String(err));
+      setBlockedReason(id, reason);
+      if (err instanceof RiskLimitError) {
+        // Refused before anything was sent, so it can wait for the limit to clear.
+        moveProposal(id, "executing", "pending", this.deps.now());
+      } else {
+        // Anything else may have sent a transaction. Trying again could borrow twice, so it ends here.
+        moveProposal(id, "executing", "failed", this.deps.now());
+        logger.error({ err, id, ticker: proposal.ticker }, "hedge broke off, not retrying");
+        await this.deps.notify(`*The ${proposal.ticker} hedge failed*\n${escapeMd(reason)}\nIt won't be tried again. Check your open hedges before doing anything else.`);
+      }
       throw err;
     }
   }
@@ -308,7 +330,7 @@ export class Protection {
         const amount = total - protection < 1e-6 ? "all" : protection * livePrice;
         const outcome = await this.deps.execute("unwind", xstockTicker, amount, settings, "auto:reopen");
         logger.info({ xstockTicker, usdAmount: outcome.usdAmount }, "hedge closed after the reopening");
-        await this.deps.notify(`*${outcome.live ? "" : "[simulated] "}Closed the ${underlyingTicker} hedge*\nThe market has reopened. Bought back ${usd(outcome.usdAmount)} at ${usd(outcome.priceUsd)}.`);
+        await this.deps.notify(`*${outcome.live ? "" : "Simulated: "}closed the ${underlyingTicker} hedge*\nThe market has reopened. Bought back ${usd(outcome.usdAmount)} at ${usd(outcome.priceUsd)}.`);
       } catch (err) {
         logger.error({ err, xstockTicker }, "closing a hedge failed, will retry on the next check");
       }
@@ -344,10 +366,11 @@ function sentence(text: string): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}${text.endsWith(".") ? "" : "."}`;
 }
 
-export function describeProposal(id: number, p: Pick<Proposal, "ticker" | "usdAmount" | "gapPct" | "reason">): string {
+export function describeProposal(id: number, p: Pick<Proposal, "ticker" | "usdAmount" | "gapPct" | "reason" | "blockedReason">): string {
   return [
     `*Hedge ${p.ticker}?* (${pct(p.gapPct)})`,
-    p.reason,
+    // Broker account labels contain asterisks, which would break the message.
+    escapeMd([p.reason, p.blockedReason].filter(Boolean).join(" ")),
     `Yes shorts ${usd(p.usdAmount)} now and closes it when the market reopens. It loses money if the price bounces back.`,
     `/approve ${id} or /decline ${id}`,
   ].join("\n");

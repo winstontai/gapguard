@@ -17,9 +17,10 @@ CREATE TABLE IF NOT EXISTS holdings (
 );
 CREATE INDEX IF NOT EXISTS idx_holdings_ticker ON holdings (ticker, removed_ts);
 
--- Brokerage accounts connected through SnapTrade (read-only), as of the last sync.
+-- Connected brokerage accounts (read-only), as of the last sync.
 CREATE TABLE IF NOT EXISTS brokerage_accounts (
-  id TEXT PRIMARY KEY,           -- SnapTrade account id
+  id TEXT PRIMARY KEY,           -- the source's account id
+  source TEXT NOT NULL CHECK (source IN ('snaptrade', 'moomoo')),
   connection_id TEXT NOT NULL,
   label TEXT NOT NULL,           -- e.g. "Fidelity ****1234"
   status TEXT NOT NULL CHECK (status IN ('ok', 'reconnect', 'pending', 'error')),
@@ -59,14 +60,32 @@ CREATE TABLE IF NOT EXISTS hedge_proposals (
   ref_close REAL NOT NULL,
   gap_pct REAL NOT NULL,
   reason TEXT NOT NULL,
+  -- failed = it broke off and may have moved funds, so it is never retried and a person has to look
   -- withdrawn = the price recovered or the holding was sold before anyone decided
-  status TEXT NOT NULL CHECK (status IN ('pending', 'executing', 'executed', 'declined', 'expired', 'withdrawn')),
+  status TEXT NOT NULL CHECK (status IN ('pending', 'executing', 'executed', 'failed', 'declined', 'expired', 'withdrawn')),
   blocked_reason TEXT,           -- why it couldn't run yet
   decided_by TEXT CHECK (decided_by IN ('user', 'auto')),
   created_ts INTEGER NOT NULL,
   decided_ts INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_hedge_proposals_session ON hedge_proposals (session_end, xstock_ticker);
+
+-- One row per transaction of a live hedge, written before it is sent. This is what lets a hedge
+-- that was cut off midway (crash, power loss, dropped RPC) be recovered: see src/hedge/recovery.ts.
+CREATE TABLE IF NOT EXISTS hedge_steps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  hedge_id INTEGER NOT NULL REFERENCES hedge_ledger (id),
+  step TEXT NOT NULL CHECK (step IN ('borrow', 'sell', 'buyback', 'repay', 'withdraw')),
+  -- started = nothing signed yet, sent = signed and possibly on-chain, then confirmed or failed
+  status TEXT NOT NULL CHECK (status IN ('started', 'sent', 'confirmed', 'failed')),
+  signature TEXT,
+  last_valid_block_height INTEGER,
+  data TEXT NOT NULL,            -- JSON: the amounts needed to finish or check this step
+  error TEXT,
+  started_ts INTEGER NOT NULL,
+  updated_ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_hedge_steps_hedge ON hedge_steps (hedge_id, id);
 
 -- Periodic gap readings, kept so /status and the Monday reconciliation can show
 -- "here's what happened while the market was closed" instead of just the instant value.

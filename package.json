@@ -14,6 +14,7 @@
     "preview:ui": "node scripts/preview-ui.mjs",
     "test": "vitest run test",
     "fork:e2e": "tsx scripts/fork-e2e.ts",
+    "fork:safety": "tsx scripts/fork-safety.ts",
     "backtest": "tsx scripts/backtest.ts",
     "backtest:protection": "tsx scripts/backtest-protection.ts",
     "demo": "tsx scripts/demo.ts"

@@ -1,4 +1,5 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
   Object.assign(process.env, {
@@ -13,15 +14,16 @@ vi.hoisted(() => {
   });
 });
 
-import { classifyPositions } from "../src/brokerage/classify.js";
-import { createSnapTradeClient, signRequest, type SnapTradeClient, type SnapTradePosition } from "../src/brokerage/snaptrade.js";
+import { classifyPositions, type BrokerPosition } from "../src/brokerage/classify.js";
+import { createMoomooClient, type AuthStore } from "../src/brokerage/moomoo.js";
+import { createSnapTradeClient, signRequest, type SnapTradeClient } from "../src/brokerage/snaptrade.js";
 import { listBrokerAccounts } from "../src/brokerage/store.js";
-import { syncBrokerage } from "../src/brokerage/sync.js";
+import { syncMoomoo, syncSnapTrade } from "../src/brokerage/sync.js";
 import { addHolding, clearHoldings, getDb, listHoldings, removeHolding } from "../src/portfolio/db.js";
 import { createTrackedPriceFeed, type LivePrice } from "../src/market/priceFeed.js";
 import { resolveXStockFor } from "../src/xstocks/underlying.js";
 
-function pos(symbol: string, units: string | null, kind = "stock", currency: string | null = "USD"): SnapTradePosition {
+function pos(symbol: string, units: string | null, kind = "stock", currency: string | null = "USD"): BrokerPosition {
   return { instrument: { kind, symbol, description: null, currency }, units };
 }
 
@@ -53,6 +55,11 @@ describe("SnapTrade client", () => {
     const { client, fetchFn } = make({ redirectURI: "https://app.snaptrade.com/x" });
     await client.createConnectLink();
     expect(JSON.parse((fetchFn.mock.calls[0] as [string, RequestInit])[1].body as string)).toEqual({ connectionType: "read" });
+    await client.createConnectLink({ broker: "INTERACTIVE-BROKERS-FLEX" });
+    expect(JSON.parse((fetchFn.mock.calls[1] as [string, RequestInit])[1].body as string)).toEqual({
+      connectionType: "read",
+      broker: "INTERACTIVE-BROKERS-FLEX",
+    });
   });
 
   it("refuses a connection link that isn't SnapTrade's", async () => {
@@ -106,7 +113,7 @@ describe("classifying positions", () => {
 });
 
 describe("syncing accounts", () => {
-  let accounts: Array<{ id: string; positions: SnapTradePosition[] | Error; synced?: boolean; kind?: string; paper?: boolean }>;
+  let accounts: Array<{ id: string; positions: BrokerPosition[] | Error; synced?: boolean; kind?: string; paper?: boolean }>;
   let disabled = false;
 
   const client: SnapTradeClient = {
@@ -134,75 +141,236 @@ describe("syncing accounts", () => {
     disabled = false;
     accounts = [{ id: "1", positions: [pos("AAPL", "10"), pos("VTI", "4", "etf")] }];
   });
-  afterAll(() => getDb().close());
 
   it("loads holdings beside hand-entered ones, and follows later changes without duplicating", async () => {
     addHolding("KO", "KOX", 7);
-    await syncBrokerage(client);
+    await syncSnapTrade(client);
     const firstId = listHoldings().find((h) => h.ticker === "AAPL")!.id;
     expect(held()).toEqual([["KO", 7, null], ["AAPL", 10, "Fidelity ****1"]]);
     expect(listBrokerAccounts()[0]!.uncovered.map((u) => u.symbol)).toEqual(["VTI"]);
 
     accounts[0]!.positions = [pos("AAPL", "6"), pos("TSLA", "1")];
-    await syncBrokerage(client);
+    await syncSnapTrade(client);
     expect(held()).toEqual([["KO", 7, null], ["AAPL", 6, "Fidelity ****1"], ["TSLA", 1, "Fidelity ****1"]]);
     expect(listHoldings().find((h) => h.ticker === "AAPL")!.id).toBe(firstId);
     expect(listBrokerAccounts()[0]!.uncovered).toEqual([]);
 
     accounts[0]!.positions = [];
-    await syncBrokerage(client);
+    await syncSnapTrade(client);
     expect(held()).toEqual([["KO", 7, null]]);
   });
 
   it("keeps the last known holdings when an account can't be read", async () => {
     accounts.push({ id: "2", positions: [pos("TSLA", "3")] });
-    await syncBrokerage(client);
+    await syncSnapTrade(client);
     accounts[0]!.positions = new Error("busy");
     accounts[1]!.positions = [pos("TSLA", "4")];
-    expect(await syncBrokerage(client)).toEqual({ accounts: 2, failed: 1 });
+    expect(await syncSnapTrade(client)).toEqual({ accounts: 2, failed: 1 });
     expect(held()).toEqual([["AAPL", 10, "Fidelity ****1"], ["TSLA", 4, "Fidelity ****2"]]);
     expect(listBrokerAccounts().map((a) => a.status)).toEqual(["error", "ok"]);
   });
 
   it("changes nothing when the account list can't be read", async () => {
-    await syncBrokerage(client);
-    await expect(syncBrokerage({ ...client, listAccounts: async () => Promise.reject(new Error("down")) })).rejects.toThrow("down");
+    await syncSnapTrade(client);
+    await expect(syncSnapTrade({ ...client, listAccounts: async () => Promise.reject(new Error("down")) })).rejects.toThrow("down");
     expect(held()).toEqual([["AAPL", 10, "Fidelity ****1"]]);
   });
 
   it("doesn't take an account that is still loading for an empty one", async () => {
     accounts[0]!.synced = false;
     accounts[0]!.positions = [];
-    await syncBrokerage(client);
+    await syncSnapTrade(client);
     expect(listBrokerAccounts()[0]!.status).toBe("pending");
   });
 
   it("flags an expired sign-in but keeps its holdings", async () => {
     disabled = true;
-    await syncBrokerage(client);
+    await syncSnapTrade(client);
     expect(listBrokerAccounts()[0]!.status).toBe("reconnect");
     expect(held()).toHaveLength(1);
   });
 
   it("drops holdings of a disconnected account, and ignores bank and paper accounts", async () => {
-    await syncBrokerage(client);
+    await syncSnapTrade(client);
     accounts = [
       { id: "3", positions: [pos("AAPL", "1")], kind: "deposit" },
       { id: "4", positions: [pos("AAPL", "1")], paper: true },
     ];
-    await syncBrokerage(client);
+    await syncSnapTrade(client);
     expect(held()).toEqual([]);
     expect(listBrokerAccounts()).toEqual([]);
   });
 
   it("only lets hand-entered holdings be removed by hand", async () => {
     const manual = addHolding("KO", "KOX", 7);
-    await syncBrokerage(client);
+    await syncSnapTrade(client);
     expect(removeHolding(listHoldings().find((h) => h.account)!.id)).toBe(false);
     expect(removeHolding(manual)).toBe(true);
     addHolding("KO", "KOX", 7);
     expect(clearHoldings()).toBe(1);
     expect(held()).toHaveLength(1);
+  });
+});
+
+describe("moomoo connection", () => {
+  const redirectUri = "http://localhost:8788/api/brokerage/moomoo/callback";
+  let auth: ReturnType<AuthStore["load"]>;
+  let scope: string;
+  let clock: number;
+  let refreshStatus: number;
+  let validTokens: Set<string>;
+  let positions: unknown;
+  let challenge: string | null;
+  const requests: string[] = [];
+
+  const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+
+  // Behaves as moomoo documents: PKCE checked, 2-hour access tokens, and a refresh token that isn't rotated.
+  const fetchFn = (async (input: string, init: RequestInit = {}) => {
+    const url = new URL(input);
+    requests.push(`${init.method ?? "GET"} ${url.pathname}`);
+    if (url.pathname === "/oauth2/register") return reply(200, { client_id: "client-1" });
+    if (url.pathname === "/oauth2/token") {
+      const form = new URLSearchParams(init.body as string);
+      const token = `access-${requests.length}`;
+      if (form.get("grant_type") === "refresh_token") {
+        if (refreshStatus !== 200) return reply(refreshStatus, { error: "invalid_grant" });
+        validTokens = new Set([token]);
+        return reply(200, { access_token: token, expires_in: 7200, scope });
+      }
+      const sent = createHash("sha256").update(form.get("code_verifier")!).digest("base64url");
+      if (form.get("code") !== "good" || sent !== challenge || form.get("redirect_uri") !== redirectUri) return reply(400, {});
+      validTokens = new Set([token]);
+      return reply(200, { access_token: token, refresh_token: "refresh-1", expires_in: 7200, scope });
+    }
+    const bearer = (init.headers as Record<string, string>).Authorization?.replace("Bearer ", "") ?? "";
+    if (!validTokens.has(bearer)) return reply(401, { s: "error", errcode: -12102 });
+    if (url.pathname.endsWith("/authorized_trd_accs")) {
+      return reply(200, {
+        s: "ok",
+        d: {
+          accounts: [
+            { account_id_str: "281756479194114175", security_firm: "FUTUMY", enable_market: [2, 11], acc_type: "margin", account_card_number: "1001317823161276" },
+            { account_id_str: "9", security_firm: "FUTUMY", enable_market: [5], acc_type: "margin", account_card_number: "1" },
+          ],
+        },
+      });
+    }
+    return reply(200, positions);
+  }) as unknown as typeof fetch;
+
+  const make = () =>
+    createMoomooClient({
+      baseUrl: "https://webapi.moomoo.com",
+      redirectUri,
+      fetchFn,
+      now: () => clock,
+      store: { load: () => auth, save: (a) => void (auth = a), clear: () => void (auth = null) },
+    });
+
+  async function signIn(client = make(), code: string | null = "good") {
+    const url = new URL(await client.startSignIn());
+    challenge = url.searchParams.get("code_challenge");
+    await client.finishSignIn({ code, state: url.searchParams.get("state") });
+    return client;
+  }
+
+  beforeEach(() => {
+    getDb().exec("DELETE FROM holdings; DELETE FROM brokerage_accounts;");
+    auth = null;
+    scope = "trade:read accid:1";
+    clock = 0;
+    refreshStatus = 200;
+    validTokens = new Set();
+    requests.length = 0;
+    positions = {
+      s: "ok",
+      d: [
+        { position_side: "LONG", code: "US.AAPL", stock_name: "Apple", qty: "12.5", currency: "USD", security_type: "STOCK" },
+        { position_side: "SHORT", code: "US.TSLA", stock_name: "Tesla", qty: "3", currency: "USD", security_type: "STOCK" },
+        { position_side: "LONG", code: "MY.1155", stock_name: "Maybank", qty: "1000", currency: "MYR", security_type: "STOCK" },
+        { position_side: "LONG", code: "US.AAPL270115C200000", stock_name: "AAPL call", qty: "1", currency: "USD", security_type: "OPTION" },
+      ],
+    };
+  });
+
+  it("signs in and loads a Malaysian account's US shares, listing the rest", async () => {
+    const client = await signIn();
+    expect(await syncMoomoo(client)).toEqual({ accounts: 1, failed: 0 });
+    expect(listHoldings().map((h) => [h.ticker, h.shares, h.account])).toEqual([["AAPL", 12.5, "Moomoo Malaysia ****1276"]]);
+    expect(listBrokerAccounts()[0]!.uncovered.map((u) => [u.symbol, u.reason])).toEqual([
+      ["MY.1155", "No matching xStock"],
+      ["AAPL270115C200000", "Not a stock or ETF (option)"],
+      ["TSLA", "Short position"],
+    ]);
+  });
+
+  it("refuses and doesn't store a sign-in that could place orders, or can't read", async () => {
+    scope = "trade:read trade:write";
+    await expect(signIn()).rejects.toThrow("place orders");
+    scope = "quote:read";
+    await expect(signIn()).rejects.toThrow("trade:read");
+    expect(auth).toBeNull();
+  });
+
+  it("only accepts the callback of its own latest sign-in, once, within ten minutes", async () => {
+    const client = make();
+    await expect(client.finishSignIn({ code: "good", state: null })).rejects.toThrow("wasn't started");
+    const url = new URL(await client.startSignIn());
+    challenge = url.searchParams.get("code_challenge");
+    const state = url.searchParams.get("state");
+    await expect(client.finishSignIn({ code: "good", state: "forged" })).rejects.toThrow("wasn't started");
+    clock = 11 * 60_000;
+    await expect(client.finishSignIn({ code: "good", state })).rejects.toThrow("old");
+    clock = 0;
+    await client.finishSignIn({ code: "good", state });
+    await expect(client.finishSignIn({ code: "good", state })).rejects.toThrow("wasn't started");
+  });
+
+  it("keeps a working connection when a new sign-in is cancelled", async () => {
+    const client = await signIn();
+    await expect(signIn(client, null)).rejects.toThrow("cancelled");
+    expect(client.isConnected()).toBe(true);
+  });
+
+  it("renews access after a restart and when moomoo drops a token early", async () => {
+    await signIn();
+    const restarted = make();
+    await syncMoomoo(restarted);
+    validTokens = new Set();
+    expect(await syncMoomoo(restarted)).toEqual({ accounts: 1, failed: 0 });
+  });
+
+  it("keeps holdings when the sign-in expires, and asks to reconnect", async () => {
+    const client = await signIn();
+    await syncMoomoo(client);
+    clock = 3 * 3600_000;
+    refreshStatus = 400;
+    await expect(syncMoomoo(client)).rejects.toThrow("expired");
+    expect(listBrokerAccounts()[0]!.status).toBe("reconnect");
+    expect(listHoldings()).toHaveLength(1);
+  });
+
+  it("keeps holdings when moomoo has a passing problem or an unreadable reply", async () => {
+    const client = await signIn();
+    await syncMoomoo(client);
+    positions = { s: "ok", d: { surprise: true } };
+    expect(await syncMoomoo(client)).toEqual({ accounts: 1, failed: 1 });
+    positions = { s: "error", errcode: -12301 };
+    await syncMoomoo(client);
+    expect(listBrokerAccounts()[0]!.status).toBe("error");
+    expect(listHoldings()).toHaveLength(1);
+  });
+
+  it("leaves accounts from the other connection alone", async () => {
+    await syncMoomoo(await signIn());
+    await syncSnapTrade({ listConnections: async () => [], listAccounts: async () => [], listPositions: vi.fn(), createConnectLink: vi.fn() });
+    expect(listHoldings()).toHaveLength(1);
+  });
+
+  it("only ever reads", async () => {
+    await syncMoomoo(await signIn());
+    expect(requests.filter((r) => !r.startsWith("GET ")).sort()).toEqual(["POST /oauth2/register", "POST /oauth2/token"]);
   });
 });
 
