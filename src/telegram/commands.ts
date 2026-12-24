@@ -2,6 +2,7 @@ import type { CommandContext, Context } from "grammy";
 import { getBot } from "./bot.js";
 import { config, isLiveMode } from "../config.js";
 import type { SettingsStore } from "../settings.js";
+import type { Protection } from "../protection/engine.js";
 import {
   addHolding,
   clearHoldings,
@@ -73,7 +74,7 @@ async function shortLines(): Promise<string[]> {
   return lines;
 }
 
-export function registerCommands(settingsStore: SettingsStore): void {
+export function registerCommands(settingsStore: SettingsStore, protection: Protection): void {
   const bot = getBot();
 
   bot.command("start", (ctx) =>
@@ -86,6 +87,7 @@ export function registerCommands(settingsStore: SettingsStore): void {
         "/holdings — tell it what you own",
         "/status — live gap, exposure, and open shorts",
         "/hedge, /unwind — short an xStock through Kamino (real in mainnet-live, simulated otherwise)",
+        "/protect — ask before each hedge, hedge automatically, or off",
         "/report — what happened across the last close → open",
         "/wallet — hot wallet address and balances",
       ].join("\n"),
@@ -198,6 +200,42 @@ export function registerCommands(settingsStore: SettingsStore): void {
       await ctx.reply(`Refused: ${errMessage(err)}`);
     }
   }
+
+  bot.command("protect", async (ctx) => {
+    const modes = { ask: "approve", auto: "auto", off: "off" } as const;
+    const word = ctx.match.trim().toLowerCase();
+    if (word === "ask" || word === "auto" || word === "off") protection.setMode(modes[word]);
+    else if (word) return ctx.reply("Usage: /protect ask | auto | off");
+    const s = settingsStore.get();
+    const meaning = {
+      approve: "Asking first. When a holding falls while the market is closed, I propose a hedge and wait for your yes.",
+      auto: "Automatic. When a holding falls while the market is closed, I hedge it without asking.",
+      off: "Off. You get alerts only.",
+    }[s.protectionMode];
+    return ctx.reply(
+      `${meaning}\nTriggers at ${s.gapAlertThresholdPct}% down, hedges ${s.hedgePct}% of the holding, at most ${usd(s.maxUsdPerHedge)} each and ${usd(s.maxDailyUsd)} a day.` +
+        (isLiveMode ? "\nIt only works in simulation for now, so it is inactive in live mode." : "")
+    );
+  });
+
+  async function decide(ctx: CommandContext<Context>, yes: boolean): Promise<void> {
+    const id = Number(ctx.match.trim());
+    if (!ctx.match.trim() || !Number.isInteger(id)) {
+      await ctx.reply(`Usage: /${yes ? "approve" : "decline"} <id>`);
+      return;
+    }
+    try {
+      if (yes) await ctx.reply(describeHedge(await protection.approve(id)));
+      else {
+        protection.decline(id);
+        await ctx.reply("Declined. I won't ask about it again until the market has opened and closed.");
+      }
+    } catch (err) {
+      await ctx.reply(errMessage(err));
+    }
+  }
+  bot.command("approve", (ctx) => decide(ctx, true));
+  bot.command("decline", (ctx) => decide(ctx, false));
 
   bot.command("hedge", (ctx) => handleHedge(ctx, "open"));
   bot.command("unwind", (ctx) => handleHedge(ctx, "unwind"));

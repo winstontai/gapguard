@@ -6,6 +6,7 @@ import { getBot, notifyOwner, telegramEnabled } from "./telegram/bot.js";
 import { registerCommands } from "./telegram/commands.js";
 import { startGapMonitor } from "./market/monitor.js";
 import { startWebServer } from "./web/server.js";
+import { Protection, startProtection } from "./protection/engine.js";
 import { startBrokerageSync } from "./brokerage/sync.js";
 import { getMarketState, formatCountdown } from "./market/clock.js";
 
@@ -18,7 +19,9 @@ async function main() {
   const settingsStore = new SettingsStore();
   const stopMonitor = startGapMonitor(settingsStore);
   const stopBrokerageSync = startBrokerageSync();
-  const stopWeb = startWebServer(settingsStore);
+  const protection = new Protection(settingsStore);
+  const stopProtection = startProtection(protection);
+  const stopWeb = startWebServer(settingsStore, protection);
 
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
@@ -27,6 +30,7 @@ async function main() {
     logger.info("shutting down");
     stopMonitor();
     stopBrokerageSync();
+    stopProtection();
     stopWeb();
     if (telegramEnabled) void getBot().stop();
     process.exit(0);
@@ -42,7 +46,7 @@ async function main() {
     return;
   }
 
-  registerCommands(settingsStore);
+  registerCommands(settingsStore, protection);
   await notifyOwner(
     [
       `Gap Guard started in *${config.RUN_MODE}* mode.`,

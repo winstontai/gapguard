@@ -13,7 +13,9 @@
     "dev": "tsx src/index.ts",
     "test": "vitest run test",
     "fork:e2e": "tsx scripts/fork-e2e.ts",
-    "backtest": "tsx scripts/backtest.ts"
+    "backtest": "tsx scripts/backtest.ts",
+    "backtest:protection": "tsx scripts/backtest-protection.ts",
+    "demo": "tsx scripts/demo.ts"
   },
   "dependencies": {
     "@kamino-finance/klend-sdk": "^12.0.0",

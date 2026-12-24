@@ -125,6 +125,7 @@ export interface HedgeFill {
   usdAmount: number;
   priceUsd: number;
   status: "confirmed" | "dry-run";
+  triggeredBy: string | null;
 }
 
 /** Executed (or dry-run) hedges for one xStock with ts in [fromTs, toTs), oldest first. Failed attempts excluded. */
@@ -132,10 +133,10 @@ export function listHedgeFillsBetween(xstockTicker: string, fromTs: number, toTs
   const db = getDb();
   return db
     .prepare(
-      `SELECT side, usd_amount AS usdAmount, price_usd AS priceUsd, status
+      `SELECT side, usd_amount AS usdAmount, price_usd AS priceUsd, status, triggered_by AS triggeredBy
        FROM hedge_ledger
        WHERE xstock_ticker = ? AND status IN ('confirmed', 'dry-run') AND ts >= ? AND ts < ?
-       ORDER BY ts ASC`
+       ORDER BY ts ASC, id ASC`
     )
     .all(xstockTicker, fromTs, toTs) as HedgeFill[];
 }
@@ -149,6 +150,7 @@ export interface HedgeLogEntry {
   status: string;
   txSignature: string | null;
   notes: string | null;
+  triggeredBy: string | null;
 }
 
 /** Most recent hedge attempts, newest first - including failures, which the dashboard shows. */
@@ -157,7 +159,7 @@ export function listRecentHedges(limit: number): HedgeLogEntry[] {
   return db
     .prepare(
       `SELECT ts, xstock_ticker AS xstockTicker, side, usd_amount AS usdAmount, price_usd AS priceUsd,
-              status, tx_signature AS txSignature, notes
+              status, tx_signature AS txSignature, notes, triggered_by AS triggeredBy
        FROM hedge_ledger ORDER BY ts DESC LIMIT ?`
     )
     .all(limit) as HedgeLogEntry[];

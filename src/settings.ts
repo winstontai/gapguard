@@ -13,7 +13,14 @@ export const settingsSchema = z.object({
   minSecondsBetweenHedges: z.number().nonnegative(),
   gapAlertThresholdPct: z.number().nonnegative(),
   paused: z.boolean().default(false),
+  /** off = alerts only, approve = propose each hedge and wait for a yes, auto = hedge without asking. */
+  protectionMode: z.enum(["off", "approve", "auto"]).default("approve"),
+  /** Share of a holding's value that automatic protection hedges. */
+  hedgePct: z.number().positive().max(100).default(50),
 });
+
+/** A setting the user asked for that can't be accepted, with a message meant for them. */
+export class InvalidSettingError extends Error {}
 
 export type Settings = z.infer<typeof settingsSchema>;
 
@@ -48,5 +55,13 @@ export class SettingsStore {
     const updated = settingsSchema.parse({ ...this.current, [key]: value });
     this.current = updated;
     setSettingOverride(key, value);
+  }
+
+  /** Changes several settings together, or none of them if any value is invalid. */
+  update(changes: Partial<Settings>): void {
+    const updated = settingsSchema.parse({ ...this.current, ...changes });
+    if (updated.maxUsdPerHedge > updated.maxDailyUsd) throw new InvalidSettingError("The per-hedge limit can't be above the daily limit.");
+    this.current = updated;
+    for (const [key, value] of Object.entries(changes)) setSettingOverride(key, value);
   }
 }

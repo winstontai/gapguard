@@ -2,12 +2,8 @@
  * NYSE regular-session market clock (9:30-16:00 America/New_York, Mon-Fri,
  * minus federal-market holidays). Holidays are computed algorithmically
  * (nth-weekday-of-month / Easter) rather than hardcoded per year, so this
- * doesn't silently go stale in 2027+.
- *
- * Known simplification: does not model early-close half days (day before
- * July 4th, day after Thanksgiving, Christmas Eve when on a weekday) - those
- * are treated as full sessions. Fine for a gap-risk demo, worth fixing before
- * anything that trades on the close print.
+ * doesn't silently go stale in 2027+. Half days (July 3, the day after
+ * Thanksgiving, Christmas Eve) close at 13:00.
  */
 
 const NY_TZ = "America/New_York";
@@ -121,6 +117,13 @@ function isMarketHoliday(year: number, month: number, day: number): boolean {
   return marketHolidaysForYear(year).has(ymdKey(year, month, day));
 }
 
+/** Session end in minutes since midnight, New York time. Callers have already ruled out weekends and holidays. */
+function closeMinute(year: number, month: number, day: number): number {
+  const thanksgiving = nthWeekdayOfMonth(year, 11, 4, 4).getUTCDate();
+  const earlyClose = (month === 7 && day === 3) || (month === 11 && day === thanksgiving + 1) || (month === 12 && day === 24);
+  return (earlyClose ? 13 : 16) * 60;
+}
+
 export interface MarketState {
   isOpen: boolean;
   /** The next time the market's open/closed state flips. */
@@ -134,7 +137,7 @@ export function isMarketOpen(now: Date = new Date()): boolean {
   if (p.weekday === 0 || p.weekday === 6) return false;
   if (isMarketHoliday(p.year, p.month, p.day)) return false;
   const minutesSinceMidnight = p.hour * 60 + p.minute;
-  return minutesSinceMidnight >= 9 * 60 + 30 && minutesSinceMidnight < 16 * 60;
+  return minutesSinceMidnight >= 9 * 60 + 30 && minutesSinceMidnight < closeMinute(p.year, p.month, p.day);
 }
 
 const MAX_LOOKAHEAD_MINUTES = 8 * 24 * 60; // 8 days - covers even a holiday-adjacent long weekend
