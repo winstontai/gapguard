@@ -1,6 +1,7 @@
 import { listAllHeldTickers, listHoldings, insertGapSnapshot } from "../portfolio/db.js";
 import { getGapReading, type GapReading } from "./gap.js";
-import { getMarketState, formatCountdown, type MarketState } from "./clock.js";
+import { getMarketState, formatCountdown, sessionOpenTs, type MarketState } from "./clock.js";
+import { markNoticed, wasNoticed } from "./notices.js";
 import { reconcile } from "./reconcile.js";
 import { notifyUser } from "../alerts.js";
 import { formatReconciliation, pct, usd } from "../telegram/format.js";
@@ -26,21 +27,21 @@ const defaultDeps: MonitorDeps = { market: () => getMarketState(), gap: getGapRe
 /**
  * One pass over every stock anyone holds, then over every user. Each price is read and recorded once
  * (the raw material for /report) and shared. While the real market is closed, a user is alerted once
- * per ticker per closed session when the gap crosses their own threshold. When it reopens, that starts
- * over, and each user gets their reconciliation report as soon as the official open has printed.
+ * per ticker per closed session when the gap crosses their own threshold. When it reopens, each user gets
+ * one reconciliation report as soon as the official open has printed. What was sent is kept in the
+ * database, so a restart in between changes neither.
  */
 export function createGapMonitor(settingsStore: SettingsStore, deps: MonitorDeps = defaultDeps): () => Promise<void> {
-  const alertedThisClosedSession = new Set<string>();
-  /** Users still owed a report for the last reopening, and how many more times to try. */
-  const reportsDue = new Map<number, number>();
-  let wasOpen: boolean | null = null;
+  /** Tries at each user's report for one reopening. */
+  const reportTries = new Map<string, number>();
 
-  async function sendGapAlerts(userId: number, tickers: string[], market: MarketState, readings: Map<string, GapReading>): Promise<void> {
+  async function sendGapAlerts(tickers: string[], market: MarketState, readings: Map<string, GapReading>): Promise<void> {
+    const reopenTs = Math.floor(market.nextTransition.getTime() / 60_000) * 60_000;
     const threshold = settingsStore.get().gapAlertThresholdPct;
     for (const ticker of tickers) {
       const gap = readings.get(ticker);
-      const key = `${userId}:${ticker}`;
-      if (!gap || Math.abs(gap.gapPct) < threshold || alertedThisClosedSession.has(key)) continue;
+      const notice = `gap:${ticker}`;
+      if (!gap || Math.abs(gap.gapPct) < threshold || wasNoticed(reopenTs, notice)) continue;
       const delivered = await deps.notify(
         [
           `*Gap alert: ${gap.xstockTicker}*`,
@@ -48,36 +49,31 @@ export function createGapMonitor(settingsStore: SettingsStore, deps: MonitorDeps
           `Market reopens in ${formatCountdown(market.msUntilNextTransition)}.`,
           `/hedge ${gap.underlyingTicker} <USD> to hedge it.`,
         ].join("\n"),
-        `gap:${ticker}`
+        notice
       );
       // Not counted as sent until it is, so an alert lost to a Telegram outage goes out on a later check.
-      if (delivered) alertedThisClosedSession.add(key);
+      if (delivered) markNoticed(reopenTs, notice);
     }
   }
 
-  async function sendReport(userId: number, tickers: string[]): Promise<void> {
-    const left = reportsDue.get(userId);
-    if (left === undefined || tickers.length === 0) return;
-    if (left <= 1) reportsDue.delete(userId);
-    else reportsDue.set(userId, left - 1);
+  /** `tickers` are the stocks held since before the reopening at `reopenTs`: there is nothing to report on the others. */
+  async function sendReport(userId: number, tickers: string[], reopenTs: number): Promise<void> {
+    const key = `${userId}:${reopenTs}`;
+    const tries = reportTries.get(key) ?? 0;
+    if (tickers.length === 0 || tries >= REPORT_ATTEMPTS || wasNoticed(reopenTs, "report")) return;
+    reportTries.set(key, tries + 1);
     try {
       const reports = await Promise.all(tickers.map((t) => deps.report(t)));
       if (await deps.notify(["*Market's open — here's what happened while it was closed*", ...reports.map(formatReconciliation)].join("\n\n"), "report")) {
-        reportsDue.delete(userId);
+        markNoticed(reopenTs, "report");
       }
     } catch (err) {
-      logger.warn({ err, userId, attemptsLeft: left - 1 }, "reconciliation report not ready, will retry");
+      logger.warn({ err, userId, attemptsLeft: REPORT_ATTEMPTS - tries - 1 }, "reconciliation report not ready, will retry");
     }
   }
 
   return async function tick() {
     const market = deps.market();
-    if (wasOpen === false && market.isOpen) {
-      alertedThisClosedSession.clear();
-      await forEachUser("queueing a report", async (userId) => reportsDue.set(userId, REPORT_ATTEMPTS));
-      logger.info("market reopened - alert cooldown reset, reconciliation reports queued");
-    }
-    wasOpen = market.isOpen;
 
     // Per-ticker try/catch: one ticker's API failure shouldn't skip the rest this tick.
     const readings = new Map<string, GapReading>();
@@ -92,9 +88,11 @@ export function createGapMonitor(settingsStore: SettingsStore, deps: MonitorDeps
     }
 
     await forEachUser("gap check", async (userId) => {
-      const tickers = [...new Set(listHoldings().map((h) => h.xstockTicker))];
-      if (!market.isOpen) await sendGapAlerts(userId, tickers, market, readings);
-      await sendReport(userId, tickers);
+      const holdings = listHoldings();
+      const tickersOf = (held: typeof holdings) => [...new Set(held.map((h) => h.xstockTicker))];
+      if (!market.isOpen) return sendGapAlerts(tickersOf(holdings), market, readings);
+      const reopenTs = sessionOpenTs(new Date());
+      await sendReport(userId, tickersOf(holdings.filter((h) => h.addedTs < reopenTs)), reopenTs);
     });
   };
 }

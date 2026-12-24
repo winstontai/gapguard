@@ -18,7 +18,7 @@ NODE_ENV=production npm start
 one stops with "the dashboard can't start".
 
 Settings are read from `.env` at startup, so restart after changing it. Limits, pause and the protection mode are kept
-in the database and survive a restart.
+in the database and survive a restart. So does the record of which gap alerts and reopening reports went out.
 
 ## Is it working?
 
