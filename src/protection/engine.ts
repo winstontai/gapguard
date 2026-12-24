@@ -5,6 +5,7 @@ import { recordHedge, type HedgeOutcome } from "../hedge/executor.js";
 import { simulatedOpenUsd } from "../hedge/openShorts.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
 import { logger } from "../logger.js";
+import { health } from "../ops/health.js";
 import { getMarketState, type MarketState } from "../market/clock.js";
 import { getGapReading, type GapReading } from "../market/gap.js";
 import { getRollingHedgeUsd, listHedgedTickers, listHedgeFillsBetween, listHoldings } from "../portfolio/db.js";
@@ -385,7 +386,11 @@ export function startProtection(protection: Protection): () => void {
     running = true;
     protection
       .tick()
-      .catch((err) => logger.error({ err }, "protection check failed"))
+      .then(() => health.ok("protection"))
+      .catch((err) => {
+        health.failed("protection", err);
+        logger.error({ err }, "protection check failed");
+      })
       .finally(() => {
         running = false;
       });

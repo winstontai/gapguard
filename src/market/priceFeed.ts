@@ -1,6 +1,7 @@
-import { fetchWithTimeout } from "./http.js";
+import { fetchPatiently } from "./http.js";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
+import { health } from "../ops/health.js";
 
 export interface LivePrice {
   mint: string;
@@ -19,14 +20,24 @@ type PriceV3Response = Record<string, PriceV3Entry>;
 /** Live on-chain USD price for one or more mints, from Jupiter's Price API v3. */
 export async function getLivePrices(mints: string[]): Promise<Map<string, LivePrice>> {
   if (mints.length === 0) return new Map();
+  try {
+    const prices = await fetchLivePrices(mints);
+    health.ok("prices");
+    return prices;
+  } catch (err) {
+    health.failed("prices", err);
+    throw err;
+  }
+}
 
+async function fetchLivePrices(mints: string[]): Promise<Map<string, LivePrice>> {
   const url = new URL(config.JUPITER_PRICE_BASE_URL);
   url.searchParams.set("ids", mints.join(","));
 
   const headers: Record<string, string> = {};
   if (config.JUPITER_API_KEY) headers["x-api-key"] = config.JUPITER_API_KEY;
 
-  const res = await fetchWithTimeout(url, { headers });
+  const res = await fetchPatiently(url, { headers });
   if (!res.ok) {
     throw new Error(`Jupiter price API returned ${res.status}: ${await res.text()}`);
   }

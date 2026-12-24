@@ -5,6 +5,7 @@ import { reconcile } from "./reconcile.js";
 import { notifyOwner } from "../telegram/bot.js";
 import { formatReconciliation, pct, usd } from "../telegram/format.js";
 import { logger } from "../logger.js";
+import { health } from "../ops/health.js";
 import type { SettingsStore } from "../settings.js";
 import { config } from "../config.js";
 
@@ -43,8 +44,7 @@ export function startGapMonitor(settingsStore: SettingsStore): () => void {
         insertGapSnapshot(gap);
 
         if (!market.isOpen && Math.abs(gap.gapPct) >= threshold && !alertedThisClosedSession.has(ticker)) {
-          alertedThisClosedSession.add(ticker);
-          await notifyOwner(
+          const delivered = await notifyOwner(
             [
               `*Gap alert: ${gap.xstockTicker}*`,
               `${gap.underlyingTicker} last close ${usd(gap.referenceClose)}, live ${usd(gap.livePrice)} (${pct(gap.gapPct)})`,
@@ -52,6 +52,8 @@ export function startGapMonitor(settingsStore: SettingsStore): () => void {
               `/hedge ${gap.underlyingTicker} <USD> to hedge it.`,
             ].join("\n")
           );
+          // Not counted as sent until it is, so an alert lost to a Telegram outage goes out on a later check.
+          if (delivered) alertedThisClosedSession.add(ticker);
         }
       } catch (err) {
         logger.error({ err, ticker }, "gap check failed");
@@ -62,19 +64,33 @@ export function startGapMonitor(settingsStore: SettingsStore): () => void {
       reportAttemptsLeft--;
       try {
         const reports = await Promise.all(tickers.map((t) => reconcile(t)));
-        await notifyOwner(
+        const delivered = await notifyOwner(
           ["*Market's open — here's what happened while it was closed*", ...reports.map(formatReconciliation)].join("\n\n")
         );
-        reportAttemptsLeft = 0;
+        if (delivered) reportAttemptsLeft = 0;
       } catch (err) {
         logger.warn({ err, attemptsLeft: reportAttemptsLeft }, "reconciliation report not ready, will retry");
       }
     }
   }
 
-  const timer = setInterval(() => {
-    tick().catch((err) => logger.error({ err }, "gap monitor tick failed"));
-  }, intervalMs);
+  let running = false;
+  const run = () => {
+    // A slow price service must not stack checks up, or the same alert goes out twice.
+    if (running) return;
+    running = true;
+    tick()
+      .then(() => health.ok("checks"))
+      .catch((err) => {
+        health.failed("checks", err);
+        logger.error({ err }, "gap monitor tick failed");
+      })
+      .finally(() => {
+        running = false;
+      });
+  };
+  run();
+  const timer = setInterval(run, intervalMs);
 
   return () => clearInterval(timer);
 }

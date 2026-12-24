@@ -124,6 +124,12 @@ function closeMinute(year: number, month: number, day: number): number {
   return (earlyClose ? 13 : 16) * 60;
 }
 
+/** When a session that opened at `sessionStartTs` closes: 13:00 New York on early-close days, otherwise 16:00. */
+export function sessionCloseTs(sessionStartTs: number): number {
+  const { year, month, day } = nyParts(new Date(sessionStartTs));
+  return sessionStartTs + (closeMinute(year, month, day) - (9 * 60 + 30)) * 60_000;
+}
+
 export interface MarketState {
   isOpen: boolean;
   /** The next time the market's open/closed state flips. */

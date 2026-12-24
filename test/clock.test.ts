@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMarketOpen, formatCountdown } from "../src/market/clock.js";
+import { isMarketOpen, formatCountdown, sessionCloseTs } from "../src/market/clock.js";
 
 // All instants below are given in UTC but chosen to land unambiguously in
 // America/New_York's local day - EDT is UTC-4 in these months.
@@ -57,5 +57,13 @@ describe("formatCountdown", () => {
 
   it("formats days, hours, and minutes", () => {
     expect(formatCountdown(2 * 24 * 60 * 60_000 + 60 * 60_000 + 2 * 60_000)).toBe("2d 1h 2m");
+  });
+});
+
+describe("sessionCloseTs", () => {
+  it("is 13:00 New York on an early-close day and 16:00 otherwise", () => {
+    expect(sessionCloseTs(Date.parse("2026-12-24T14:30:00Z"))).toBe(Date.parse("2026-12-24T18:00:00Z"));
+    expect(sessionCloseTs(Date.parse("2026-12-23T14:30:00Z"))).toBe(Date.parse("2026-12-23T21:00:00Z"));
+    expect(sessionCloseTs(Date.parse("2026-07-01T13:30:00Z"))).toBe(Date.parse("2026-07-01T20:00:00Z"));
   });
 });
