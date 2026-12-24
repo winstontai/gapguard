@@ -302,7 +302,7 @@ Only xStocks with a **confidently verified** mapping to a real, publicly listed 
 (see the `_comment` in `data/underlying-map.json`).
 
 **Supported now:** AAPL, TSLA, NVDA, GOOGL, AMZN, META, MSFT, SPY, QQQ, GLD, COIN, HOOD, PLTR, MSTR,
-GME, MCD, KO, INTC. Shorting additionally depends on Kamino lending the xStock (see "How a hedge works").
+GME, MCD, KO, INTC, CRCL. Shorting additionally depends on Kamino lending the xStock (see "How a hedge works").
 
 **Deliberately excluded:**
 - BRKX, SPCXX, STRCX: the mapping isn't verified.

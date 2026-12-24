@@ -258,11 +258,19 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
   });
 
   bot.command("wallet", async (ctx) => {
-    const owner = loadKeypair().publicKey;
-    const [sol, usdcRaw] = await Promise.all([getSolBalance(owner), getRawTokenBalance(owner, USDC_MINT)]);
-    return ctx.reply(
-      [`Hot wallet: ${owner.toBase58()}`, `SOL: ${sol.toFixed(4)}`, `USDC: ${usd(Number(usdcRaw) / 1e6)}`, `Mode: ${config.RUN_MODE}`].join("\n")
-    );
+    if (!config.WALLET_PRIVATE_KEY && !config.WALLET_KEYPAIR_PATH) {
+      return ctx.reply(`No hot wallet is set up, and none is needed while hedges are simulated. Mode: ${config.RUN_MODE}`);
+    }
+    try {
+      const owner = loadKeypair().publicKey;
+      const [sol, usdcRaw] = await Promise.all([getSolBalance(owner), getRawTokenBalance(owner, USDC_MINT)]);
+      return await ctx.reply(
+        [`Hot wallet: ${owner.toBase58()}`, `SOL: ${sol.toFixed(4)}`, `USDC: ${usd(Number(usdcRaw) / 1e6)}`, `Mode: ${config.RUN_MODE}`].join("\n")
+      );
+    } catch (err) {
+      logger.warn({ err }, "wallet command failed");
+      return ctx.reply("The wallet couldn't be read just now. The log has the reason.");
+    }
   });
 
   bot.command("pause", async (ctx) => {
