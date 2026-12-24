@@ -149,6 +149,17 @@ describe("backups", () => {
     after.getDb().close();
   });
 
+  it("drops copies from old upgrades and restores, and nothing else", async () => {
+    const app = await start();
+    app.getDb();
+    const now = Date.now(), old = now - 4 * 86_400_000;
+    const names = [`before-upgrade-${old}`, `replaced-${old}`, `before-upgrade-${now}`, `mine-${old}`];
+    for (const name of names) writeFileSync(`${path}.${name}`, "");
+    app.dropOldCopies(now);
+    expect(names.map((name) => existsSync(`${path}.${name}`))).toEqual([false, false, true, true]);
+    app.getDb().close();
+  });
+
   it("refuses a file that isn't a backup, leaving the database alone", async () => {
     const app = await start();
     app.addHolding("TSLA", "TSLAX", 1);

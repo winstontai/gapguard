@@ -58,7 +58,7 @@ export interface SafetyChecker {
 }
 
 /** One pass of the live-hedge safety checks: recover interrupted hedges, then look at liquidation risk. */
-export function createSafetyChecker(settingsStore: SettingsStore, notify: (text: string) => Promise<boolean> = notifyUser): SafetyChecker {
+export function createSafetyChecker(settingsStore: SettingsStore, notify: (text: string, retryKey?: string) => Promise<boolean> = notifyUser): SafetyChecker {
   // One per wallet, because each has its own loan.
   const alerters = new Map<string, LiquidationAlerter>();
   const alerterFor = (address: string) => {
@@ -88,7 +88,7 @@ export function createSafetyChecker(settingsStore: SettingsStore, notify: (text:
 
       const tickers = xstocks.filter((x) => account.debts.has(x.mint)).map((x) => x.ticker);
       logger.warn({ risk, tickers }, "short is near liquidation");
-      if (await notify(describeLiquidationRisk(risk, tickers))) alerterFor(address).markSent(risk, now);
+      if (await notify(describeLiquidationRisk(risk, tickers), `liquidation:${address}`)) alerterFor(address).markSent(risk, now);
     }
   }
 

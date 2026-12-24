@@ -18,7 +18,7 @@ import { recordHedge } from "../src/hedge/executor.js";
 import { getShortContext } from "../src/hedge/kamino.js";
 import { USDC_MINT } from "../src/hedge/jupiter.js";
 import { SettingsStore } from "../src/settings.js";
-import { resolveTicker } from "../src/xstocks/resolver.js";
+import { resolveTicker, type XStockEntry } from "../src/xstocks/resolver.js";
 import { getRawTokenBalance, getSolBalance } from "../src/wallet/balances.js";
 import { loadKeypair } from "../src/wallet/keypair.js";
 import { listHedgeFillsBetween } from "../src/portfolio/db.js";
@@ -33,8 +33,9 @@ const SIZE_USD = Number(process.env.FORK_SIZE ?? 50);
 const FUND_USDC = Number(process.env.FORK_USDC ?? 500);
 
 const owner = loadKeypair().publicKey;
-const xstock = resolveTicker(TICKER);
-if (!xstock) throw new Error(`unknown xStock ticker: ${TICKER}`);
+const found = resolveTicker(TICKER);
+if (!found) throw new Error(`unknown xStock ticker: ${TICKER}`);
+const xstock: XStockEntry = found;
 const settings = new SettingsStore().get();
 
 /** surfpool cheatcode: give the wallet fake USDC. */

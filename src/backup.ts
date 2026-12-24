@@ -1,5 +1,5 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import { config } from "./config.js";
 import { holdInstanceLock } from "./instanceLock.js";
@@ -59,10 +59,21 @@ export function restore(from: string, now = Date.now()): string | null {
   return replaced;
 }
 
+/** Copies made around upgrades and restores hold people's data too, so they go when daily backups that old would have. */
+export function dropOldCopies(now = Date.now()): void {
+  const folder = dirname(config.DATABASE_PATH);
+  const start = basename(config.DATABASE_PATH);
+  for (const name of readdirSync(folder)) {
+    const made = name.startsWith(start) ? /^\.(?:before-upgrade|replaced)-(\d+)$/.exec(name.slice(start.length))?.[1] : undefined;
+    if (made && now - Number(made) > config.BACKUPS_KEPT * DAY_MS) rmSync(join(folder, name));
+  }
+}
+
 /** Makes a backup a day while the app runs, starting now if the last one is older than that. BACKUPS_KEPT=0 turns it off. */
 export function startBackups(): () => void {
   if (config.BACKUPS_KEPT === 0 || config.DATABASE_PATH === ":memory:") return () => {};
   const run = () => {
+    dropOldCopies();
     const newest = listBackups().at(-1);
     if (newest && Date.now() - statSync(join(backupDir(), newest)).mtimeMs < DAY_MS) return;
     backUp().then(

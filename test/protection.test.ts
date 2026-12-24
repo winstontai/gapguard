@@ -49,7 +49,8 @@ const gap = async (x: string): Promise<GapReading> => ({
 });
 
 /** Same checks and ledger writes as the real simulated path, minus the network. */
-const execute: typeof recordHedge = async (side, ticker, amount, settings, triggeredBy) => {
+const execute: typeof recordHedge = async (side, ticker, amount, settingsNow, triggeredBy) => {
+  const settings = typeof settingsNow === "function" ? settingsNow() : settingsNow;
   const priceUsd = (await gap(ticker)).livePrice;
   if (side === "open") assertHedgeAllowed({ usdAmount: amount as number, ticker, triggeredBy }, settings, now);
   else assertUnwindAllowed(settings);

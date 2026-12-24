@@ -3,9 +3,9 @@ import { getGapReading, type GapReading } from "./gap.js";
 import { getMarketState, formatCountdown, type MarketState } from "./clock.js";
 import { reconcile } from "./reconcile.js";
 import { notifyUser } from "../alerts.js";
-import { beat } from "../health.js";
 import { formatReconciliation, pct, usd } from "../telegram/format.js";
 import { logger } from "../logger.js";
+import { health } from "../ops/health.js";
 import type { SettingsStore } from "../settings.js";
 import { config } from "../config.js";
 import { forEachUser } from "../users/users.js";
@@ -17,7 +17,8 @@ export interface MonitorDeps {
   market: () => MarketState;
   gap: (xstockTicker: string) => Promise<GapReading>;
   report: typeof reconcile;
-  notify: (text: string) => Promise<unknown>;
+  /** `retryKey` marks a message that is sent again until it arrives. False: it didn't. */
+  notify: (text: string, retryKey?: string) => Promise<boolean>;
 }
 
 const defaultDeps: MonitorDeps = { market: () => getMarketState(), gap: getGapReading, report: reconcile, notify: notifyUser };
@@ -40,15 +41,17 @@ export function createGapMonitor(settingsStore: SettingsStore, deps: MonitorDeps
       const gap = readings.get(ticker);
       const key = `${userId}:${ticker}`;
       if (!gap || Math.abs(gap.gapPct) < threshold || alertedThisClosedSession.has(key)) continue;
-      alertedThisClosedSession.add(key);
-      await deps.notify(
+      const delivered = await deps.notify(
         [
           `*Gap alert: ${gap.xstockTicker}*`,
           `${gap.underlyingTicker} last close ${usd(gap.referenceClose)}, live ${usd(gap.livePrice)} (${pct(gap.gapPct)})`,
           `Market reopens in ${formatCountdown(market.msUntilNextTransition)}.`,
           `/hedge ${gap.underlyingTicker} <USD> to hedge it.`,
-        ].join("\n")
+        ].join("\n"),
+        `gap:${ticker}`
       );
+      // Not counted as sent until it is, so an alert lost to a Telegram outage goes out on a later check.
+      if (delivered) alertedThisClosedSession.add(key);
     }
   }
 
@@ -59,8 +62,9 @@ export function createGapMonitor(settingsStore: SettingsStore, deps: MonitorDeps
     else reportsDue.set(userId, left - 1);
     try {
       const reports = await Promise.all(tickers.map((t) => deps.report(t)));
-      reportsDue.delete(userId);
-      await deps.notify(["*Market's open — here's what happened while it was closed*", ...reports.map(formatReconciliation)].join("\n\n"));
+      if (await deps.notify(["*Market's open — here's what happened while it was closed*", ...reports.map(formatReconciliation)].join("\n\n"), "report")) {
+        reportsDue.delete(userId);
+      }
     } catch (err) {
       logger.warn({ err, userId, attemptsLeft: left - 1 }, "reconciliation report not ready, will retry");
     }
@@ -98,16 +102,22 @@ export function createGapMonitor(settingsStore: SettingsStore, deps: MonitorDeps
 export function startGapMonitor(settingsStore: SettingsStore): () => void {
   const tick = createGapMonitor(settingsStore);
   let running = false;
-  const timer = setInterval(() => {
-    // With many users a pass can outlast the interval, and overlapping passes would alert twice.
+  const run = () => {
+    // A slow price service must not stack checks up, or the same alert goes out twice.
     if (running) return;
     running = true;
     tick()
-      .then(() => beat("monitor"))
-      .catch((err) => logger.error({ err }, "gap monitor tick failed"))
+      .then(() => health.ok("checks"))
+      .catch((err) => {
+        health.failed("checks", err);
+        logger.error({ err }, "gap monitor tick failed");
+      })
       .finally(() => {
         running = false;
       });
-  }, config.GAP_POLL_INTERVAL_SECONDS * 1000);
+  };
+  run();
+  const timer = setInterval(run, config.GAP_POLL_INTERVAL_SECONDS * 1000);
+
   return () => clearInterval(timer);
 }

@@ -28,8 +28,9 @@ export function deleteSecret(userId: number, name: string): void {
 
 /** Throws if stored secrets need another key than the one configured, before anything is saved with the wrong one. */
 export function assertSecretsReadable(): void {
-  const row = getDb().prepare(`SELECT user_id AS userId, name FROM secrets LIMIT 1`).get() as { userId: number; name: string } | undefined;
-  if (row) getSecret(row.userId, row.name);
+  // One for each key in use: a sealed value starts with "v1.", its key's id and a dot.
+  const rows = getDb().prepare(`SELECT user_id AS userId, name FROM secrets GROUP BY substr(value, 1, 12)`).all() as { userId: number; name: string }[];
+  for (const { userId, name } of rows) getSecret(userId, name);
 }
 
 /** Seals every secret again with the current key, after ENCRYPTION_KEY was changed. */

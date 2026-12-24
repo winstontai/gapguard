@@ -1,7 +1,7 @@
 import { TransactionMessage, VersionedTransaction, type Connection, type PublicKey } from "@solana/web3.js";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
-import { fetchWithTimeout } from "../market/http.js";
+import { fetchPatiently } from "../market/http.js";
 import { getConnection } from "../wallet/connection.js";
 import { buildFor, loadTables, sendBuilt, withMoreCompute, type BuiltTx, type HedgeWallet } from "../wallet/hedgeWallet.js";
 import type { OnSigned } from "../wallet/send.js";
@@ -59,7 +59,7 @@ export async function getQuote(
   url.searchParams.set("amount", amountAtomic.toString());
   url.searchParams.set("slippageBps", String(slippageBps));
 
-  const res = await fetchWithTimeout(url, { headers: jupiterHeaders() });
+  const res = await fetchPatiently(url, { headers: jupiterHeaders() });
   if (!res.ok) {
     throw new Error(`Jupiter quote failed (${res.status}): ${await res.text()}`);
   }
@@ -90,7 +90,8 @@ export async function getQuote(
 
 /** Has Jupiter build the swap, and refuses it unless it contains that swap and nothing else. */
 async function fetchSwap(connection: Connection, owner: PublicKey, quote: JupiterQuote) {
-  const res = await fetchWithTimeout(`${config.JUPITER_SWAP_BASE_URL}/swap`, {
+  // Safe to ask again: this only builds a transaction. Nothing is signed or sent here.
+  const res = await fetchPatiently(`${config.JUPITER_SWAP_BASE_URL}/swap`, {
     method: "POST",
     headers: jupiterHeaders(),
     body: JSON.stringify({

@@ -1,8 +1,9 @@
-import { Bot, type Context } from "grammy";
+import { Bot, GrammyError, type Context } from "grammy";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
 import { OWNER_ID, runAsUser } from "../users/context.js";
 import { findUserByTelegram, getUser, linkTelegram } from "../users/users.js";
+import { health } from "../ops/health.js";
 
 /** Telegram is optional. Without a token the dashboard and monitor still run, and alerts only show on the dashboard. */
 export const telegramEnabled = config.TELEGRAM_BOT_TOKEN !== "" && (config.HOSTED || config.TELEGRAM_OWNER_CHAT_ID !== "");
@@ -33,7 +34,7 @@ export function getBot(): Bot {
     throw new Error("Telegram is not configured - set TELEGRAM_BOT_TOKEN and TELEGRAM_OWNER_CHAT_ID");
   }
   if (!cached) {
-    const bot = new Bot(config.TELEGRAM_BOT_TOKEN);
+    const bot = new Bot(config.TELEGRAM_BOT_TOKEN, { client: { apiRoot: config.TELEGRAM_API_ROOT } });
     // Every command runs as the account its chat is linked to, and chats that aren't linked get nothing.
     bot.use((ctx, next) => {
       if (Date.now() - (ctx.message?.date ?? 0) * 1000 > MAX_AGE_MS) return;
@@ -67,9 +68,32 @@ export async function sendTelegram(userId: number, text: string): Promise<boolea
   if (!chatId) return true;
   try {
     await getBot().api.sendMessage(chatId, text, { parse_mode: "Markdown" });
+    health.ok("telegram");
     return true;
   } catch (err) {
+    // Someone who blocked the bot is not a breakdown, unless it is the owner.
+    const refused = err instanceof GrammyError && (err.error_code === 400 || err.error_code === 403);
+    if (!refused || userId === OWNER_ID) health.failed("telegram", err);
     logger.error({ err, userId }, "failed to send a telegram message");
     return false;
+  }
+}
+
+const RESTART_MS = 60_000;
+
+/**
+ * Listens for commands until the process ends. A wrong token, or a second program using the same bot, makes
+ * grammY give up; that must cost the user their chat commands, not the protection of their holdings.
+ */
+export async function listenForCommands(): Promise<void> {
+  for (;;) {
+    try {
+      await getBot().start({ onStart: () => health.ok("telegram") });
+      return; // stopped on purpose
+    } catch (err) {
+      health.failed("telegram", err);
+      logger.error({ err }, "telegram commands stopped, trying again in a minute");
+      await new Promise((resolve) => setTimeout(resolve, RESTART_MS));
+    }
   }
 }

@@ -5,6 +5,7 @@ import { logger } from "../logger.js";
 import { currentUserId, OWNER_ID } from "../users/context.js";
 import { deleteSecret, getSecret, setSecret } from "../users/secrets.js";
 import { forEachUser } from "../users/users.js";
+import { health } from "../ops/health.js";
 import { resolveXStockFor } from "../xstocks/underlying.js";
 import { classifyPositions } from "./classify.js";
 import { createMoomooClient, importAuthFile, MoomooError, secretAuthStore, type MoomooClient } from "./moomoo.js";
@@ -164,6 +165,11 @@ export function syncNow(): Promise<SyncResult> {
 
       const errors = results.flatMap((r) => (r.status === "rejected" ? [message(r.reason)] : []));
       mine.lastError = errors.length ? errors.join(" ") : null;
+      // One person's expired sign-in isn't a breakdown of the whole app, so only the owner's counts as one.
+      if (currentUserId() === OWNER_ID) {
+        if (mine.lastError) health.failed("broker", mine.lastError);
+        else if (jobs.length) health.ok("broker");
+      }
       if (errors.length) logger.warn({ errors, userId: currentUserId() }, "brokerage sync failed; keeping the last known holdings");
       if (jobs.length > 0 && errors.length === jobs.length) throw (results[0] as PromiseRejectedResult).reason;
       return results.reduce(

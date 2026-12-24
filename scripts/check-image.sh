@@ -12,7 +12,7 @@ trap 'docker logs "$name" 2>&1 | tail -30; docker rm -f "$name" >/dev/null 2>&1;
 start() { docker run -d --name "$name" -v "$name:/data" -p 18788:8788 "${settings[@]}" "$image" >/dev/null; }
 once() { docker run --rm -v "$name:/data" "${settings[@]}" "$image" "$@"; }
 healthy() {
-  for _ in $(seq 30); do curl -fs localhost:18788/healthz >/dev/null && return; sleep 1; done
+  for _ in $(seq 30); do curl -fs localhost:18788/livez >/dev/null && return; sleep 1; done
   echo "never became healthy"; return 1
 }
 expect() { [ "$2" = "$3" ] || { echo "$1: expected $2, got $3"; return 1; }; }

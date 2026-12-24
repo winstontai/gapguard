@@ -12,12 +12,12 @@
  * would be, and early-close days use the usual 4 PM close.
  */
 import { getHourlyPrices } from "../src/market/priceHistory.js";
+import { sessionCloseTs } from "../src/market/clock.js";
 import { getDailyBars } from "../src/market/referenceClose.js";
 import { resolveTicker } from "../src/xstocks/resolver.js";
 import { resolveXStockFor } from "../src/xstocks/underlying.js";
 
 const HOUR_MS = 3_600_000;
-const SESSION_MS = 6.5 * HOUR_MS;
 const LAST_ENTRY_MS = 15 * 60_000;
 const THRESHOLDS = [1, 1.5, 2, 3];
 const RANGE = process.env.BACKTEST_RANGE ?? "3mo";
@@ -43,7 +43,7 @@ for (const ticker of tickers) {
 
   for (let i = 1; i < bars.length; i++) {
     const closePrice = bars[i - 1]?.close;
-    const closeTs = (bars[i - 1]?.sessionStartTs ?? 0) + SESSION_MS;
+    const closeTs = sessionCloseTs(bars[i - 1]?.sessionStartTs ?? 0);
     const reopened = bars[i];
     if (!closePrice || !reopened?.open) continue;
     const reopenTs = reopened.sessionStartTs;

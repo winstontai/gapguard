@@ -7,6 +7,7 @@ import {
   addHolding,
   clearHoldings,
   getRollingHedgeUsd,
+  HoldingError,
   listHedgedTickers,
   listHedgeFillsBetween,
   listHoldings,
@@ -90,7 +91,7 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
         "/hedge, /unwind — short an xStock through Kamino (real in mainnet-live, simulated otherwise)",
         "/protect — ask before each hedge, hedge automatically, or off",
         "/report — what happened across the last close → open",
-        "/wallet — hot wallet address and balances",
+        "/wallet — the wallet that pays for hedges, and its balances",
       ].join("\n"),
       { parse_mode: "Markdown" }
     )
@@ -109,7 +110,12 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
       if (!xstockTicker) {
         return ctx.reply(`No verified xStock mapping for ${ticker}. Supported: ${listSupportedUnderlyingTickers().join(", ")}`);
       }
-      addHolding(ticker, xstockTicker, shares);
+      try {
+        addHolding(ticker, xstockTicker, shares);
+      } catch (err) {
+        if (err instanceof HoldingError) return ctx.reply(err.message);
+        throw err;
+      }
       return ctx.reply(`Added: ${shares} sh ${ticker} (tracked via ${xstockTicker}).`);
     }
 
@@ -259,12 +265,19 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
 
   bot.command("wallet", async (ctx) => {
     const address = hedgeAddresses()[0];
-    if (!address) return ctx.reply(isLiveMode ? "No wallet is set up to pay for hedges yet. Connect one on the dashboard." : "Hedges are simulated, so no wallet pays for them.");
-    const owner = new PublicKey(address);
-    const [sol, usdcRaw] = await Promise.all([getSolBalance(owner), getRawTokenBalance(owner, USDC_MINT)]);
-    return ctx.reply(
-      [`Pays for hedges: ${owner.toBase58()}`, `SOL: ${sol.toFixed(4)}`, `USDC: ${usd(Number(usdcRaw) / 1e6)}`, `Mode: ${config.RUN_MODE}`].join("\n")
-    );
+    if (!address) {
+      return ctx.reply(isLiveMode ? "No wallet is set up to pay for hedges yet. Connect one on the dashboard." : `No wallet pays for hedges while they are simulated. Mode: ${config.RUN_MODE}`);
+    }
+    try {
+      const owner = new PublicKey(address);
+      const [sol, usdcRaw] = await Promise.all([getSolBalance(owner), getRawTokenBalance(owner, USDC_MINT)]);
+      return await ctx.reply(
+        [`Pays for hedges: ${address}`, `SOL: ${sol.toFixed(4)}`, `USDC: ${usd(Number(usdcRaw) / 1e6)}`, `Mode: ${config.RUN_MODE}`].join("\n")
+      );
+    } catch (err) {
+      logger.warn({ err }, "wallet command failed");
+      return ctx.reply("The wallet couldn't be read just now. The log has the reason.");
+    }
   });
 
   bot.command("pause", async (ctx) => {

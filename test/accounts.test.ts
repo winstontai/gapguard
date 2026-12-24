@@ -28,15 +28,14 @@ const keys = vi.hoisted(() => {
 import { listAlerts, notifyUser, plainText } from "../src/alerts.js";
 import { createConnectLink, forgetConnections } from "../src/brokerage/sync.js";
 import { signRequest } from "../src/brokerage/snaptrade.js";
-import { beat, isHealthy } from "../src/health.js";
 import { getDb } from "../src/portfolio/db.js";
 import { runAsUser } from "../src/users/context.js";
 import { seal, unseal } from "../src/users/crypto.js";
 import { checkPassword, hashPassword } from "../src/users/password.js";
-import { deleteSecret, getSecret, setSecret } from "../src/users/secrets.js";
+import { assertSecretsReadable, deleteSecret, getSecret, setSecret } from "../src/users/secrets.js";
 import { base32, checkTwoFactor, codeAt, finishTwoFactor, hasTwoFactor, startTwoFactor } from "../src/users/totp.js";
 import { confirmSession, findUserByTelegram, issueCode, linkTelegram, readSession, redeemCode, resetPassword, setPassword, signUp, startSession, unlinkTelegram, checkLogin } from "../src/users/users.js";
-import { clientAddress } from "../src/web/auth.js";
+import { clientAddress, visitorOf } from "../src/web/auth.js";
 import { checkRequest } from "../src/web/guard.js";
 import { RateLimit } from "../src/web/rateLimit.js";
 
@@ -70,6 +69,16 @@ describe("stored secrets", () => {
     expect(() => getSecret(b, "moomoo")).toThrow();
     expect(getSecret(a, "moomoo")).toBe("a's token");
     for (const id of [a, b]) deleteSecret(id, "moomoo");
+  });
+
+  it("stop the app at startup if any of them needs a key it doesn't have", async () => {
+    const [a, b] = [await newUser(), await newUser()];
+    setSecret(a, "x", "1");
+    setSecret(b, "x", "2");
+    assertSecretsReadable();
+    getDb().prepare("UPDATE secrets SET value = 'v1.00000000.' || substr(value, 13) WHERE user_id = ?").run(b);
+    expect(assertSecretsReadable).toThrow("different ENCRYPTION_KEY");
+    for (const id of [a, b]) deleteSecret(id, "x");
   });
 
   it("survive a change of key, and need the old one until sealed again", async () => {
@@ -111,9 +120,14 @@ describe("passwords", () => {
     const user = await newUser();
     const [here, there] = [startSession(user), startSession(user)];
     const link = issueCode("reset", user, DAY);
+    linkTelegram("77", issueCode("telegram", user, DAY));
+    const spare = issueCode("telegram", user, DAY);
     await setPassword(user, "an entirely new password", here);
     expect(readSession(here)?.userId).toBe(user);
     expect(readSession(there)).toBeNull();
+    // Someone who got in may have linked their own chat.
+    expect(findUserByTelegram("77")).toBeUndefined();
+    expect(linkTelegram("77", spare)).toBeNull();
     await expect(resetPassword(link, "yet another password")).rejects.toThrow("already used");
   });
 });
@@ -193,6 +207,29 @@ describe("alerts", () => {
     expect(plainText("*Gap alert: BRK\\_B*\nfell 3%\n/hedge X 5 to hedge it.")).toBe("Gap alert: BRK_B\nfell 3%");
   });
 
+  it("tried again after Telegram was down show once on the dashboard", async () => {
+    vi.resetModules();
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "1:token");
+    let down = true;
+    vi.stubGlobal("fetch", async () => (down ? Promise.reject(new Error("down")) : Response.json({ ok: true, result: {} })));
+    const [alerts, bot, context, db, users] = await Promise.all([import("../src/alerts.js"), import("../src/telegram/bot.js"), import("../src/users/context.js"), import("../src/portfolio/db.js"), import("../src/users/users.js")]);
+    vi.spyOn(bot.getBot().api, "sendMessage").mockImplementation((async () => { if (down) throw new Error("down"); return {}; }) as never);
+    users.linkTelegram("9", users.issueCode("telegram", 1, DAY));
+    await context.runAsUser(1, async () => {
+      expect(await alerts.notifyUser("*TSLA* down 3%", "gap:TSLA")).toBe(false);
+      expect(await alerts.notifyUser("*QQQ* down 3%", "gap:QQQ")).toBe(false);
+      expect(await alerts.notifyUser("*TSLA* down 4%", "gap:TSLA")).toBe(false);
+      down = false;
+      expect(await alerts.notifyUser("*TSLA* down 5%", "gap:TSLA")).toBe(true);
+      expect(alerts.listAlerts().map((a) => a.text)).toEqual(["QQQ down 3%", "TSLA down 5%"]);
+      expect(await alerts.notifyUser("*TSLA* down 6%", "gap:TSLA")).toBe(true);
+      expect(alerts.listAlerts()).toHaveLength(3);
+    });
+    db.getDb().close();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
   it("keep the latest 200", async () => {
     const user = await newUser();
     await runAsUser(user, async () => {
@@ -251,19 +288,21 @@ describe("the hosted server's edges", () => {
     expect(clientAddress(req(), 1)).toBe("10.0.0.1");
   });
 
+  it("counts a whole IPv6 network as one visitor", () => {
+    const one = visitorOf("2001:db8:1:2::1");
+    for (const same of ["2001:db8:1:2:ffff::9", "2001:0DB8:0001:0002:0:0:0:3", "2001:db8:1:2:3:4:5:6"]) expect(visitorOf(same)).toBe(one);
+    for (const other of ["2001:db8:1:3::1", "2001:db8::1", "::1", "2001:db8:1::2"]) expect(visitorOf(other)).not.toBe(one);
+    expect(visitorOf("::ffff:203.0.113.5")).toBe("203.0.113.5");
+    expect(visitorOf("fe80::1%en0")).toBe(visitorOf("fe80::2"));
+    for (const plain of ["203.0.113.5", "unknown", "made up"]) expect(visitorOf(plain)).toBe(plain);
+  });
+
   it("counts tries per window", () => {
     let now = 0;
     const limit = new RateLimit(2, 1000, () => now);
     expect([limit.allow("a"), limit.allow("a"), limit.allow("a"), limit.allow("b")]).toEqual([true, true, false, true]);
     now = 1001;
     expect(limit.allow("a")).toBe(true);
-  });
-
-  it("reports unhealthy when a background loop stalls", () => {
-    const now = Date.now();
-    beat("test", now);
-    expect(isHealthy(now + 60_000)).toBe(true);
-    expect(isHealthy(now + 60 * 60_000)).toBe(false);
   });
 
   it.each([

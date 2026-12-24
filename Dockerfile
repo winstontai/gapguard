@@ -1,5 +1,6 @@
 # Gap Guard for a server. Setup steps: docs/hosting.md
-FROM node:24-bookworm-slim AS build
+# The full image, because the SQLite package is compiled here.
+FROM node:24-bookworm AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -20,6 +21,6 @@ COPY --chmod=755 deploy/run.sh /usr/local/bin/gapguard
 VOLUME /data
 EXPOSE 8788
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
-  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.WEB_PORT || process.env.PORT}/healthz`).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.WEB_PORT || process.env.PORT}/livez`).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 ENTRYPOINT ["gapguard"]
 CMD ["start"]
