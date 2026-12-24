@@ -482,7 +482,7 @@
         <li>
           <div>
             <h3>You enter what you actually hold</h3>
-            <p>A ticker and a share count. No brokerage API, no account linking, no credentials — nothing of yours is connected to anything.</p>
+            <p>Type in a ticker and a share count, or connect a brokerage account read-only. Gap Guard never sees your broker password.</p>
           </div>
         </li>
         <li>
@@ -538,7 +538,8 @@
       <h2>What it doesn't do.</h2>
       <ul class="lim">
         <li><b>The signal is directional, not a magnitude.</b> Sizing a hedge off the raw predicted move would over-hedge.</li>
-        <li><b>Holdings are manual entry.</b> A ticker and a share count — there's no brokerage integration.</li>
+        <li><b>Brokerage import is new.</b> It hasn't been run against a real account yet. Typing in holdings works without it.</li>
+        <li><b>xStocks aren't available everywhere.</b> Kraken, for one, <a href="https://support.kraken.com/articles/xstocks-availability">doesn't offer them</a> in the US, UK, Canada or Australia. The gap reading still works there; hedging may not be open to you.</li>
         <li><b>A short's legs aren't atomic.</b> Each failure path leaves you flat rather than half-hedged, and says how to finish it.</li>
         <li><b>Kamino's weekend oracle can stall</b> on a large move, exactly when a hedge is most wanted. Gap Guard explains that rather than surfacing a raw program error.</li>
         <li><b>Only SPYx, QQQx, NVDAx and TSLAx are shortable</b> today. Everything else is collateral-only.</li>
