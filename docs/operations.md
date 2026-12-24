@@ -113,6 +113,9 @@ A one-person copy opens without one. To ask for one, which `mainnet-live` needs 
 Forgot it? Run step 2 again. Lost the phone too? `npm run admin -- reset-2fa <your email>`. Whoever can run commands as
 you on this computer can do the same, so the password protects the dashboard, not the computer.
 
+Browsers send the sign-in cookie for `127.0.0.1` to every port on it. While signed in, don't open another local web server
+you don't trust in the same browser: it would receive the cookie and could act as you.
+
 The dashboard still answers only this computer. In `mainnet-live`, Telegram can pause, lower limits and close hedges, but
 not open them, resume or raise limits.
 
