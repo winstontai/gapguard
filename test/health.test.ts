@@ -68,6 +68,7 @@ describe("Health", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain("stopped running");
     expect(health.view().parts).toEqual({ checks: "broken", broker: "ok" });
+    expect(health.stalled()).toBe(true);
   });
 });
 

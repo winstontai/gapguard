@@ -8,6 +8,20 @@ export function fetchWithTimeout(url: string | URL, init: RequestInit = {}): Pro
   return fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
 }
 
+/** Remembers answers by key for a while, so users asking for the same thing make one request. Failures aren't remembered. */
+export function shareFor<T>(ms: number, now: () => number = Date.now): (key: string, load: () => Promise<T>) => Promise<T> {
+  const answers = new Map<string, { at: number; value: Promise<T> }>();
+  return (key, load) => {
+    for (const [k, a] of answers) if (now() - a.at >= ms) answers.delete(k);
+    const known = answers.get(key);
+    if (known) return known.value;
+    const entry = { at: now(), value: load() };
+    answers.set(key, entry);
+    entry.value.catch(() => answers.get(key) === entry && answers.delete(key));
+    return entry.value;
+  };
+}
+
 /**
  * For requests that change nothing, so repeating one is harmless: asks again when the service is busy, so one refused request doesn't leave a hedge half
  * done. Jupiter's free tier in particular allows only a handful of price requests every 10 seconds.

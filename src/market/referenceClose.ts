@@ -1,4 +1,4 @@
-import { fetchPatiently } from "./http.js";
+import { fetchPatiently, shareFor } from "./http.js";
 import { logger } from "../logger.js";
 import { health } from "../ops/health.js";
 import { isMarketOpen } from "./clock.js";
@@ -124,7 +124,14 @@ export async function getReferenceClose(ticker: string): Promise<ReferenceClose>
  * close is still moving while that session is open; its open is final once
  * printed.
  */
-export async function getDailyBars(ticker: string, range = "10d"): Promise<DailyBar[]> {
+export function getDailyBars(ticker: string, range = "10d"): Promise<DailyBar[]> {
+  return dailyBars(`${ticker}:${range}`, () => fetchDailyBars(ticker, range));
+}
+
+// Everyone's report is written at the open, and most people hold the same few stocks.
+const dailyBars = shareFor<DailyBar[]>(60_000);
+
+async function fetchDailyBars(ticker: string, range: string): Promise<DailyBar[]> {
   const result = await fetchDailyChart(ticker, range);
   const quote = result.indicators?.quote?.[0];
   return (result.timestamp ?? []).map((t, i) => ({

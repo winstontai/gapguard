@@ -5,7 +5,7 @@ import { getSettingsOverrides, setSettingOverride } from "./portfolio/db.js";
 /**
  * Tunable operating parameters, distinct from config.ts (secrets/env plumbing).
  * Adjustable at runtime via Telegram /limits commands; persisted overrides
- * live in portfolio/db.ts and are merged over these defaults at boot.
+ * live in portfolio/db.ts and are merged over these defaults.
  */
 export const settingsSchema = z.object({
   maxUsdPerHedge: z.number().positive(),
@@ -41,34 +41,24 @@ export function defaultSettings(): Settings {
 }
 
 /**
- * Merges persisted overrides on top of defaults, and exposes a mutator that
- * both updates the in-memory value and persists it, so a restart doesn't
- * silently revert a /limits change or a /pause.
+ * The current user's settings: their own changes on top of the defaults. Read from the database each
+ * time, so one store serves every user and a change counts everywhere at once.
  */
 export class SettingsStore {
-  private current: Settings;
-
-  constructor() {
-    const overrides = getSettingsOverrides();
-    this.current = settingsSchema.parse({ ...defaultSettings(), ...overrides });
-  }
-
   get(): Settings {
-    return this.current;
+    return settingsSchema.parse({ ...defaultSettings(), ...getSettingsOverrides() });
   }
 
   set<K extends keyof Settings>(key: K, value: Settings[K]): void {
-    const updated = settingsSchema.parse({ ...this.current, [key]: value });
-    this.current = updated;
+    settingsSchema.parse({ ...this.get(), [key]: value });
     setSettingOverride(key, value);
   }
 
   /** Changes several settings together, or none of them if any value is invalid. */
   update(changes: Partial<Settings>): void {
-    const updated = settingsSchema.parse({ ...this.current, ...changes });
+    const updated = settingsSchema.parse({ ...this.get(), ...changes });
     if (updated.maxUsdPerHedge > updated.maxDailyUsd) throw new InvalidSettingError("The per-hedge limit can't be above the daily limit.");
     if (updated.maxUsdPerHedge > openLimitUsd(updated)) throw new InvalidSettingError("The per-hedge limit can't be above the limit on all open hedges.");
-    this.current = updated;
     for (const [key, value] of Object.entries(changes)) setSettingOverride(key, value);
   }
 }

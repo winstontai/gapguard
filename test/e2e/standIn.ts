@@ -54,6 +54,8 @@ export class StandIn {
 
   private updates: Record<string, unknown>[] = [];
   private nextUpdate = 1;
+  /** How far the app's clock is from the real one, so messages carry the time the app thinks it is. */
+  clockOffsetMs = 0;
   private readonly server = createServer((req, res) => {
     this.handle(req, res).catch((err: unknown) => this.send(res, 500, { error: String(err) }));
   });
@@ -69,13 +71,13 @@ export class StandIn {
   }
 
   /** The user types something to the bot. */
-  say(text: string, chatId = OWNER_CHAT): void {
+  say(text: string, chatId = OWNER_CHAT, sentAgoMs = 0): void {
     const command = text.split(/\s/)[0]!;
     this.updates.push({
       update_id: this.nextUpdate++,
       message: {
         message_id: this.nextUpdate,
-        date: 0,
+        date: Math.floor((Date.now() + this.clockOffsetMs - sentAgoMs) / 1000),
         chat: { id: chatId, type: "private", first_name: "Owner" },
         from: { id: chatId, is_bot: false, first_name: "Owner" },
         text,

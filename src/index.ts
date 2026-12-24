@@ -1,13 +1,18 @@
-import { config } from "./config.js";
+import { appUrl, config } from "./config.js";
+import { notifyUser } from "./alerts.js";
+import { startBackups } from "./backup.js";
+import { holdInstanceLock } from "./instanceLock.js";
 import { logger } from "./logger.js";
 import { SettingsStore } from "./settings.js";
 import { getDb } from "./portfolio/db.js";
-import { getBot, listenForCommands, notifyOwner, telegramEnabled } from "./telegram/bot.js";
+import { getBot, listenForCommands, telegramEnabled } from "./telegram/bot.js";
 import { registerCommands } from "./telegram/commands.js";
 import { startGapMonitor } from "./market/monitor.js";
 import { startHedgeSafety } from "./hedge/safety.js";
 import { startWebServer } from "./web/server.js";
-import { Protection, startProtection } from "./protection/engine.js";
+import { protectionPerUser, startProtection } from "./protection/engine.js";
+import { OWNER_ID, runAsUser } from "./users/context.js";
+import { assertSecretsReadable } from "./users/secrets.js";
 import { startBrokerageSync } from "./brokerage/sync.js";
 import { startHealthAlerts } from "./ops/health.js";
 import { getMarketState, formatCountdown } from "./market/clock.js";
@@ -15,21 +20,28 @@ import { getMarketState, formatCountdown } from "./market/clock.js";
 async function main() {
   logger.info({ mode: config.RUN_MODE, telegram: telegramEnabled }, "starting gapguard");
 
-  // Initializes the schema on first run.
+  // Everything this app writes is private to the account running it.
+  process.umask(0o077);
+  holdInstanceLock();
+  // Creates or upgrades the tables.
   getDb();
+  if (config.HOSTED) assertSecretsReadable();
 
   const settingsStore = new SettingsStore();
   const stopMonitor = startGapMonitor(settingsStore);
   const stopBrokerageSync = startBrokerageSync();
-  const stopHealthAlerts = startHealthAlerts(notifyOwner);
-  const protection = new Protection(settingsStore);
+  const stopBackups = startBackups();
+  // The title stays the same while a message is retried, which its reason may not.
+  const stopHealthAlerts = startHealthAlerts((text) => runAsUser(OWNER_ID, () => notifyUser(text, text.split("\n")[0])));
+  const protection = protectionPerUser(settingsStore);
   // Recovery signs transactions, so it waits until this process holds the dashboard port. A second copy
   // started by accident fails on the port instead of acting on the first copy's running hedge. The same
   // goes for automatic protection, so two copies can't both hedge one holding.
   let stopSafety = () => {};
   let stopProtection = () => {};
   const stopWeb = startWebServer(settingsStore, protection, () => {
-    stopSafety = startHedgeSafety(settingsStore);
+    // Only the owner can have live hedges.
+    stopSafety = runAsUser(OWNER_ID, () => startHedgeSafety(settingsStore));
     stopProtection = startProtection(protection);
   });
 
@@ -41,6 +53,7 @@ async function main() {
     stopMonitor();
     stopHealthAlerts();
     stopBrokerageSync();
+    stopBackups();
     stopProtection();
     stopSafety();
     stopWeb();
@@ -54,18 +67,20 @@ async function main() {
     : `Market is closed (reopens in ${formatCountdown(market.msUntilNextTransition)}).`;
 
   if (!telegramEnabled) {
-    logger.warn(`Telegram not configured - running dashboard only on http://127.0.0.1:${config.WEB_PORT}. ${status}`);
+    logger.warn(`Telegram not configured - running dashboard only on ${appUrl}. ${status}`);
     return;
   }
 
   registerCommands(settingsStore, protection);
-  await notifyOwner(
-    [
-      `Gap Guard started in *${config.RUN_MODE}* mode.`,
-      status,
-      `Dashboard: http://127.0.0.1:${config.WEB_PORT}`,
-      "Add holdings with /holdings add <TICKER> <SHARES>.",
-    ].join("\n")
+  await runAsUser(OWNER_ID, () =>
+    notifyUser(
+      [
+        `Gap Guard started in *${config.RUN_MODE}* mode.`,
+        status,
+        `Dashboard: ${appUrl}`,
+        "Add holdings with /holdings add <TICKER> <SHARES>.",
+      ].join("\n")
+    )
   );
   await listenForCommands();
 }

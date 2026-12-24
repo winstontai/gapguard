@@ -1,12 +1,13 @@
 import type { CommandContext, Context } from "grammy";
 import { getBot } from "./bot.js";
-import { config, isLiveMode } from "../config.js";
+import { appUrl, config, isLiveMode } from "../config.js";
 import { openLimitUsd, type Settings, type SettingsStore } from "../settings.js";
 import type { Protection } from "../protection/engine.js";
 import {
   addHolding,
   clearHoldings,
   getRollingHedgeUsd,
+  HoldingError,
   listHedgedTickers,
   listHedgeFillsBetween,
   listHoldings,
@@ -75,7 +76,7 @@ async function shortLines(): Promise<string[]> {
   return lines;
 }
 
-export function registerCommands(settingsStore: SettingsStore, protection: Protection): void {
+export function registerCommands(settingsStore: SettingsStore, protection: () => Protection): void {
   const bot = getBot();
 
   bot.command("start", (ctx) =>
@@ -83,7 +84,7 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
       [
         "*Gap Guard* — protects your real stock portfolio during the hours your broker is closed but the xStock market isn't.",
         `Mode: ${config.RUN_MODE}`,
-        `Dashboard: http://127.0.0.1:${config.WEB_PORT}`,
+        `Dashboard: ${appUrl}`,
         "",
         "/holdings — tell it what you own",
         "/status — live gap, exposure, and open shorts",
@@ -109,7 +110,12 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
       if (!xstockTicker) {
         return ctx.reply(`No verified xStock mapping for ${ticker}. Supported: ${listSupportedUnderlyingTickers().join(", ")}`);
       }
-      addHolding(ticker, xstockTicker, shares);
+      try {
+        addHolding(ticker, xstockTicker, shares);
+      } catch (err) {
+        if (err instanceof HoldingError) return ctx.reply(err.message);
+        throw err;
+      }
       return ctx.reply(`Added: ${shares} sh ${ticker} (tracked via ${xstockTicker}).`);
     }
 
@@ -205,7 +211,7 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
   bot.command("protect", async (ctx) => {
     const modes = { ask: "approve", auto: "auto", off: "off" } as const;
     const word = ctx.match.trim().toLowerCase();
-    if (word === "ask" || word === "auto" || word === "off") protection.setMode(modes[word]);
+    if (word === "ask" || word === "auto" || word === "off") protection().setMode(modes[word]);
     else if (word) return ctx.reply("Usage: /protect ask | auto | off");
     const s = settingsStore.get();
     const meaning = {
@@ -226,9 +232,9 @@ export function registerCommands(settingsStore: SettingsStore, protection: Prote
       return;
     }
     try {
-      if (yes) await ctx.reply(describeHedge(await protection.approve(id)));
+      if (yes) await ctx.reply(describeHedge(await protection().approve(id)));
       else {
-        protection.decline(id);
+        protection().decline(id);
         await ctx.reply("Declined. I won't ask about it again until the market has opened and closed.");
       }
     } catch (err) {

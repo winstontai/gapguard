@@ -238,8 +238,8 @@ describe("full trust", () => {
     expect(messages).toHaveLength(1);
 
     getDb().exec("DELETE FROM hedge_proposals; DELETE FROM holdings");
-    getDb().exec(`INSERT INTO brokerage_accounts (id, source, connection_id, label, status) VALUES ('a', 'moomoo', 'c', 'Moomoo ****1', 'error');
-      INSERT INTO holdings (ticker, xstock_ticker, shares, added_ts, account_id) VALUES ('TSLA', 'TSLAX', 10, 1, 'a')`);
+    getDb().exec(`INSERT INTO brokerage_accounts (user_id, id, source, connection_id, label, status) VALUES (1, 'a', 'moomoo', 'c', 'Moomoo ****1', 'error');
+      INSERT INTO holdings (user_id, ticker, xstock_ticker, shares, added_ts, account_id) VALUES (1, 'TSLA', 'TSLAX', 10, 1, 'a')`);
     gapPct.TSLAX = -3;
     stale = new Set(["Moomoo ****1"]);
     await tick(5);
