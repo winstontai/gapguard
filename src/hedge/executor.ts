@@ -3,7 +3,8 @@ import { logger } from "../logger.js";
 import { resolveTicker, type XStockEntry } from "../xstocks/resolver.js";
 import { getGapReading } from "../market/gap.js";
 import { hedgePnlAt } from "../market/reconcileMath.js";
-import { assertHedgeAllowed, assertLtvAllowed, assertUnwindAllowed, RiskLimitError } from "./riskLimits.js";
+import { assertNothingHalfFinished, simulatedOpenUsd } from "./openShorts.js";
+import { assertHedgeAllowed, assertLtvAllowed, assertOpenTotalAllowed, assertUnwindAllowed, RiskLimitError } from "./riskLimits.js";
 import type { Settings } from "../settings.js";
 import { finishHedge, insertHedge, listHedgeFillsBetween, listPendingHedges } from "../portfolio/db.js";
 import { executeSwap, getQuote, precheckSwap, USDC_MINT, type JupiterQuote } from "./jupiter.js";
@@ -83,6 +84,7 @@ async function openShort(
   xstock: XStockEntry,
   usdAmount: number,
   livePrice: number,
+  settings: () => Settings,
   beforeSend: () => void
 ): Promise<LiveResult> {
   const owner = loadKeypair().publicKey;
@@ -90,6 +92,9 @@ async function openShort(
   if (!ctx.borrowable) {
     throw new RiskLimitError(`${ctx.notBorrowableReason} - hedge that exposure through SPY or QQQ instead`);
   }
+
+  // Kamino's own total, so interest, price rises and loans taken outside this app count too.
+  assertOpenTotalAllowed(ctx.account.debtUsd, usdAmount, settings());
 
   const qty = usdAmount / openingPrice(livePrice, ctx.oraclePriceUsd);
   if (qty > ctx.availableQty) {
@@ -300,10 +305,12 @@ export async function recordHedge(
   if (!xstock) throw new Error(`unknown xStock ticker: ${upperTicker}`);
 
   const current = typeof settings === "function" ? settings : () => settings;
-  const assertAllowed = () => {
+  const assertAllowed = (price?: number) => {
     if (side === "open") {
       if (amount === "all") throw new Error("a hedge needs a USD amount");
       assertHedgeAllowed({ usdAmount: amount, ticker: upperTicker, triggeredBy }, current());
+      // Live hedges are held to this in openShort, against the real loan.
+      if (!isLiveMode) assertOpenTotalAllowed(simulatedOpenUsd(price ? { ticker: upperTicker, price } : undefined), amount, current());
     } else {
       assertUnwindAllowed(current());
     }
@@ -315,7 +322,7 @@ export async function recordHedge(
   const entry = { xstockTicker: upperTicker, mint: xstock.mint, side, gapPctAtHedge: gap.gapPct, triggeredBy };
 
   if (!isLiveMode) {
-    assertAllowed();
+    assertAllowed(gap.livePrice);
     const usdAmount = amount === "all" ? simulatedShortUsd(upperTicker, gap.livePrice) : amount;
     insertHedge({ ...entry, ts: Date.now(), usdAmount, priceUsd: gap.livePrice, txSignature: null, status: "dry-run", notes: null });
     logger.info({ side, ticker: upperTicker, usdAmount }, "dry-run hedge recorded, nothing signed");
@@ -326,6 +333,7 @@ export async function recordHedge(
     if (listPendingHedges().length > 0) {
       throw new RiskLimitError("an earlier hedge was interrupted and is still being recovered - try again once that is settled");
     }
+    if (side === "open") await assertNothingHalfFinished();
 
     assertAllowed();
 
@@ -344,7 +352,7 @@ export async function recordHedge(
     try {
       const r =
         side === "open" && amount !== "all"
-          ? await openShort(hedgeId, xstock, amount, gap.livePrice, notPaused)
+          ? await openShort(hedgeId, xstock, amount, gap.livePrice, current, notPaused)
           : await closeShort(hedgeId, xstock, amount, gap.livePrice, undefined, notPaused);
       finishHedge(hedgeId, {
         usdAmount: r.usdAmount,

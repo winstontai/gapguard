@@ -80,6 +80,8 @@ function borrowFactorFor(market: KaminoMarket, reserve: KaminoReserve): number {
 export interface KaminoAccount {
   obligationExists: boolean;
   collateralUsd: number;
+  /** Everything borrowed, in plain dollars. */
+  debtUsd: number;
   debtUsdBorrowFactorAdjusted: number;
   ltv: number;
   liquidationLtv: number;
@@ -100,7 +102,7 @@ export interface DebtPricing {
 async function readAccount(market: KaminoMarket, owner: string, xstockMints: string[]): Promise<KaminoAccount> {
   const obligation = await market.getObligationByWallet(address(owner), new VanillaObligation(PROGRAM_ID));
   if (!obligation) {
-    return { obligationExists: false, collateralUsd: 0, debtUsdBorrowFactorAdjusted: 0, ltv: 0, liquidationLtv: 0, debts: new Map(), debtPricing: [] };
+    return { obligationExists: false, collateralUsd: 0, debtUsd: 0, debtUsdBorrowFactorAdjusted: 0, ltv: 0, liquidationLtv: 0, debts: new Map(), debtPricing: [] };
   }
 
   const debts = new Map<string, number>();
@@ -124,6 +126,7 @@ async function readAccount(market: KaminoMarket, owner: string, xstockMints: str
   return {
     obligationExists: true,
     collateralUsd: s.userTotalCollateralDeposit.toNumber(),
+    debtUsd: s.userTotalBorrow.toNumber(),
     debtUsdBorrowFactorAdjusted: s.userTotalBorrowBorrowFactorAdjusted.toNumber(),
     ltv: s.loanToValue.toNumber(),
     liquidationLtv: s.liquidationLtv.toNumber(),

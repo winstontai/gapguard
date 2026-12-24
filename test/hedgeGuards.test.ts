@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Settings } from "../src/settings.js";
 import type { OnSigned } from "../src/wallet/send.js";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -12,10 +13,11 @@ const s = vi.hoisted(() => ({
   /** What Jupiter actually trades at. */
   market: 100,
   debt: 0n,
+  loanUsd: 0,
   ops: [] as string[],
   borrowed: 0n,
   spentUsdc: 0n,
-  settings: { maxUsdPerHedge: 100, maxDailyUsd: 500, minSecondsBetweenHedges: 0, gapAlertThresholdPct: 2, paused: false },
+  settings: { maxUsdPerHedge: 100, maxDailyUsd: 500, minSecondsBetweenHedges: 0, gapAlertThresholdPct: 2, paused: false } as Settings,
   onPrice: null as (() => void) | null,
   onSign: null as (() => void) | null,
   precheckFails: false,
@@ -60,7 +62,7 @@ vi.mock("../src/hedge/kamino.js", () => ({
     availableQty: 1e6,
     borrowFactor: 1.66,
     oraclePriceUsd: s.oracle,
-    account: { collateralUsd: 0, debtUsdBorrowFactorAdjusted: 0, debts: s.debt > 0n ? new Map([[mint, Number(s.debt) / 1e8]]) : new Map() },
+    account: { collateralUsd: 0, debtUsd: s.loanUsd, debtUsdBorrowFactorAdjusted: 0, debts: s.debt > 0n ? new Map([[mint, Number(s.debt) / 1e8]]) : new Map() },
   }),
   executeKaminoOp: async (op: { kind: string; qtyBase: bigint }, onSigned?: OnSigned) => {
     const signature = send(op.kind, onSigned);
@@ -97,8 +99,8 @@ beforeEach(() => {
     LOG_LEVEL: "silent",
     DATABASE_PATH: join(mkdtempSync(join(tmpdir(), "gapguard-")), "test.sqlite"),
   });
-  Object.assign(s, { live: 100, oracle: 100, market: 100, debt: 0n, ops: [], borrowed: 0n, spentUsdc: 0n, onPrice: null, onSign: null, precheckFails: false });
-  s.settings = { maxUsdPerHedge: 100, maxDailyUsd: 500, minSecondsBetweenHedges: 0, gapAlertThresholdPct: 2, paused: false };
+  Object.assign(s, { live: 100, oracle: 100, market: 100, debt: 0n, loanUsd: 0, ops: [], borrowed: 0n, spentUsdc: 0n, onPrice: null, onSign: null, precheckFails: false });
+  s.settings = { maxUsdPerHedge: 100, maxDailyUsd: 500, minSecondsBetweenHedges: 0, gapAlertThresholdPct: 2, paused: false } as Settings;
 });
 
 describe("limits", () => {
@@ -113,6 +115,31 @@ describe("limits", () => {
     const app = await boot("mainnet-dry-run");
     const results = await Promise.allSettled(Array.from({ length: 12 }, () => app.hedge("open", 100)));
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(5);
+  });
+
+  it("cap everything open at once, though the daily limit has room again", async () => {
+    s.loanUsd = 460;
+    const app = await boot("mainnet-live");
+    await app.expectRefused(app.hedge("open", 50), /limit on all open hedges/);
+    await app.hedge("open", 40);
+  });
+
+  it("cap simulated hedges too, at today's price, and free up when one closes", async () => {
+    s.settings = { ...s.settings, maxDailyUsd: 10_000, maxOpenUsd: 150 };
+    const app = await boot("mainnet-dry-run");
+    await app.hedge("open", 100);
+    s.live = 130;
+    await app.expectRefused(app.hedge("open", 30), /\$130.00 is hedged already/);
+    await app.hedge("open", 20);
+    await app.hedge("unwind", "all");
+    await app.hedge("open", 100);
+  });
+
+  it("hold the open cap when simulated hedges overlap", async () => {
+    s.settings = { ...s.settings, maxDailyUsd: 10_000, maxOpenUsd: 300 };
+    const app = await boot("mainnet-dry-run");
+    const results = await Promise.allSettled(Array.from({ length: 8 }, () => app.hedge("open", 100)));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(3);
   });
 
   it("keep the wait between hedges when they overlap", async () => {

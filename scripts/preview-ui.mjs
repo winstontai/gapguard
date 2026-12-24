@@ -84,7 +84,7 @@ function makeState(scene) {
       : live ? { kind: "live", collateralUsd: 415, debtUsd: 166, ltv: 0.66, liquidationLtv: 0.75, risk: { level: "warn", bufferPct: 13.6 }, positions: [{ ticker: "TSLAX", qty: 0.2925, usd: 98 }] }
       : { kind: "simulated", positions: [] },
     wallet: live ? { address: "SampLeWa11etForPreview1111111111", sol: 0.42, usdc: 512.4 } : null,
-    limits: { maxUsdPerHedge: 100, maxDailyUsd: 500, hedged24h: scene === "auto" ? 100 : 0, gapAlertThresholdPct: 2, paused: scene === "paused" },
+    limits: { maxUsdPerHedge: 100, maxDailyUsd: 500, maxOpenUsd: 500, hedged24h: scene === "auto" ? 100 : 0, gapAlertThresholdPct: 2, paused: scene === "paused" },
     hedges: scene === "auto" ? [hedge] : [], supportedTickers: ["AAPL", "NVDA", "QQQ", "SPY", "TSLA"],
   };
 }
