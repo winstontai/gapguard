@@ -53,7 +53,7 @@
       <ul class="list" style="margin-top:14px">
         ${row("Two-factor sign-in", account.twoFactor ? "On. Signing in needs a code from your phone." : "Off. Turn it on so a stolen password isn't enough.", account.twoFactor ? `<button data-do="twoFactorOff">Turn off</button>` : `<button data-do="twoFactor">Turn on</button>`)}
         ${telegram}
-        ${row("Password", "Changing it signs you out everywhere else.", `<button data-do="password">Change</button>`)}
+        ${row("Password", "Changing it signs you out everywhere else and unlinks Telegram.", `<button data-do="password">Change</button>`)}
       </ul>
       <div class="choices"><button data-do="signOut">Sign out</button>${account.owner ? "" : `<button class="stop" data-do="remove">Delete account</button>`}</div>`;
   }
@@ -74,8 +74,8 @@
       step(`<h2>Change your password</h2><label>New password (at least 12 characters)<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required autofocus /></label>
         <div class="choices"><button class="main">Save password</button>${back}</div>`).onsubmit = submit(async (f) => {
         await api("/api/account/password", { password: f.password.value });
-        say("Password changed. Other devices were signed out.");
-        render();
+        say("Password changed. Other devices were signed out, and Telegram was unlinked.");
+        await reload();
       });
     },
     async twoFactor() {
@@ -107,7 +107,7 @@
     async telegramOff() { await api("/api/account/telegram/remove", {}); await reload(); },
     remove() {
       step(`<h2>Delete your account?</h2>
-        <p>This removes your stocks, limits, hedge history and broker connections for good. It can't be undone.</p>
+        <p>This removes your stocks, limits, hedge history and broker connections from the app at once. It can't be undone. Backups keep a copy until newer ones replace it, normally within two weeks.</p>
         <label>Type your email to confirm<input name="email" autocomplete="off" required autofocus /></label>
         <div class="choices"><button class="stop">Delete account</button>${back}</div>`).onsubmit = submit(async (f) => {
         if (f.email.value.trim().toLowerCase() !== account.email) throw new Error("That isn't this account's email.");

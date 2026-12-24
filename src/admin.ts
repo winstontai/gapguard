@@ -9,7 +9,7 @@ import { getDb } from "./portfolio/db.js";
 import { OWNER_ID } from "./users/context.js";
 import { resealSecrets } from "./users/secrets.js";
 import { hasTwoFactor, stopTwoFactor } from "./users/totp.js";
-import { checkedEmail, dropCodes, findUserByEmail, issueCode, listUsers, setDisabled, setEmail, type User } from "./users/users.js";
+import { checkedEmail, dropCodes, findUserByEmail, issueCode, listUsers, setDisabled, setEmail, unlinkTelegram, type User } from "./users/users.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -66,9 +66,13 @@ async function run(command: string | undefined, argument: string | undefined): P
         .join("\n");
     case "reset-link":
       return `Send this link to them. It works once, for a day:\n${resetLink(userWith(argument).id)}`;
-    case "reset-2fa":
-      stopTwoFactor(userWith(argument).id);
-      return "Two-factor sign-in is off for that account.";
+    case "reset-2fa": {
+      const user = userWith(argument);
+      stopTwoFactor(user.id);
+      dropCodes("telegram", user.id);
+      unlinkTelegram(user.id);
+      return "Two-factor sign-in is off for that account, and its Telegram chat is unlinked.";
+    }
     case "disable":
     case "enable": {
       const user = userWith(argument);

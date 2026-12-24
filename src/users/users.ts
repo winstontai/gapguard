@@ -87,13 +87,15 @@ export async function passwordMatches(userId: number | undefined, password: unkn
   return checkPassword(password, stored ?? null);
 }
 
-/** Signs out every session except `keep`, since a changed password usually means the old one leaked. */
+/** Signs out every session except `keep` and unlinks Telegram, since a changed password usually means someone else got in. */
 export async function setPassword(userId: number, password: unknown, keep?: string): Promise<void> {
   const passwordHash = await hashPassword(checkedPassword(password));
   getDb().transaction(() => {
     getDb().prepare(`UPDATE users SET password_hash = ? WHERE id = ?`).run(passwordHash, userId);
     getDb().prepare(`DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`).run(userId, keep ? hash(keep) : "");
     dropCodes("reset", userId);
+    dropCodes("telegram", userId);
+    unlinkTelegram(userId);
   })();
 }
 

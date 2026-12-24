@@ -43,8 +43,18 @@ export interface Holding {
   account: string | null;
 }
 
+/** Every holding costs work on every check and page load, so nobody gets to add them without end. */
+const MAX_HOLDINGS = 200;
+const MAX_SHARES = 1e9;
+
+/** A holding can't be added, with a message meant for the person adding it. */
+export class HoldingError extends Error {}
+
 export function addHolding(ticker: string, xstockTicker: string, shares: number): number {
   const db = getDb();
+  if (!(shares > 0 && shares <= MAX_SHARES)) throw new HoldingError("The number of shares must be above 0 and at most a billion.");
+  const count = db.prepare(`SELECT COUNT(*) FROM holdings WHERE user_id = ? AND account_id IS NULL AND removed_ts IS NULL`).pluck().get(currentUserId()) as number;
+  if (count >= MAX_HOLDINGS) throw new HoldingError(`You can add up to ${MAX_HOLDINGS} holdings by hand. Remove one first.`);
   const stmt = db.prepare(`INSERT INTO holdings (user_id, ticker, xstock_ticker, shares, added_ts) VALUES (?, ?, ?, ?, ?)`);
   const result = stmt.run(currentUserId(), ticker.toUpperCase(), xstockTicker.toUpperCase(), shares, Date.now());
   return Number(result.lastInsertRowid);

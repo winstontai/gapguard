@@ -32,10 +32,10 @@ import { getDb } from "../src/portfolio/db.js";
 import { runAsUser } from "../src/users/context.js";
 import { seal, unseal } from "../src/users/crypto.js";
 import { checkPassword, hashPassword } from "../src/users/password.js";
-import { deleteSecret, getSecret, setSecret } from "../src/users/secrets.js";
+import { assertSecretsReadable, deleteSecret, getSecret, setSecret } from "../src/users/secrets.js";
 import { base32, checkTwoFactor, codeAt, finishTwoFactor, hasTwoFactor, startTwoFactor } from "../src/users/totp.js";
 import { confirmSession, findUserByTelegram, issueCode, linkTelegram, readSession, redeemCode, resetPassword, setPassword, signUp, startSession, unlinkTelegram, checkLogin } from "../src/users/users.js";
-import { clientAddress } from "../src/web/auth.js";
+import { clientAddress, visitorOf } from "../src/web/auth.js";
 import { checkRequest } from "../src/web/guard.js";
 import { RateLimit } from "../src/web/rateLimit.js";
 
@@ -69,6 +69,16 @@ describe("stored secrets", () => {
     expect(() => getSecret(b, "moomoo")).toThrow();
     expect(getSecret(a, "moomoo")).toBe("a's token");
     for (const id of [a, b]) deleteSecret(id, "moomoo");
+  });
+
+  it("stop the app at startup if any of them needs a key it doesn't have", async () => {
+    const [a, b] = [await newUser(), await newUser()];
+    setSecret(a, "x", "1");
+    setSecret(b, "x", "2");
+    assertSecretsReadable();
+    getDb().prepare("UPDATE secrets SET value = 'v1.00000000.' || substr(value, 13) WHERE user_id = ?").run(b);
+    expect(assertSecretsReadable).toThrow("different ENCRYPTION_KEY");
+    for (const id of [a, b]) deleteSecret(id, "x");
   });
 
   it("survive a change of key, and need the old one until sealed again", async () => {
@@ -110,9 +120,14 @@ describe("passwords", () => {
     const user = await newUser();
     const [here, there] = [startSession(user), startSession(user)];
     const link = issueCode("reset", user, DAY);
+    linkTelegram("77", issueCode("telegram", user, DAY));
+    const spare = issueCode("telegram", user, DAY);
     await setPassword(user, "an entirely new password", here);
     expect(readSession(here)?.userId).toBe(user);
     expect(readSession(there)).toBeNull();
+    // Someone who got in may have linked their own chat.
+    expect(findUserByTelegram("77")).toBeUndefined();
+    expect(linkTelegram("77", spare)).toBeNull();
     await expect(resetPassword(link, "yet another password")).rejects.toThrow("already used");
   });
 });
@@ -271,6 +286,15 @@ describe("the hosted server's edges", () => {
     expect(clientAddress(req("6.6.6.6, 203.0.113.5, 10.0.0.2"), 2)).toBe("203.0.113.5");
     expect(clientAddress(req("6.6.6.6"), 0)).toBe("10.0.0.1");
     expect(clientAddress(req(), 1)).toBe("10.0.0.1");
+  });
+
+  it("counts a whole IPv6 network as one visitor", () => {
+    const one = visitorOf("2001:db8:1:2::1");
+    for (const same of ["2001:db8:1:2:ffff::9", "2001:0DB8:0001:0002:0:0:0:3", "2001:db8:1:2:3:4:5:6"]) expect(visitorOf(same)).toBe(one);
+    for (const other of ["2001:db8:1:3::1", "2001:db8::1", "::1", "2001:db8:1::2"]) expect(visitorOf(other)).not.toBe(one);
+    expect(visitorOf("::ffff:203.0.113.5")).toBe("203.0.113.5");
+    expect(visitorOf("fe80::1%en0")).toBe(visitorOf("fe80::2"));
+    for (const plain of ["203.0.113.5", "unknown", "made up"]) expect(visitorOf(plain)).toBe(plain);
   });
 
   it("counts tries per window", () => {

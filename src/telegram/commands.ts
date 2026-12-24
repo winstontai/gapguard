@@ -7,6 +7,7 @@ import {
   addHolding,
   clearHoldings,
   getRollingHedgeUsd,
+  HoldingError,
   listHedgedTickers,
   listHedgeFillsBetween,
   listHoldings,
@@ -109,7 +110,12 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
       if (!xstockTicker) {
         return ctx.reply(`No verified xStock mapping for ${ticker}. Supported: ${listSupportedUnderlyingTickers().join(", ")}`);
       }
-      addHolding(ticker, xstockTicker, shares);
+      try {
+        addHolding(ticker, xstockTicker, shares);
+      } catch (err) {
+        if (err instanceof HoldingError) return ctx.reply(err.message);
+        throw err;
+      }
       return ctx.reply(`Added: ${shares} sh ${ticker} (tracked via ${xstockTicker}).`);
     }
 

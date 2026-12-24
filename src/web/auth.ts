@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { isIPv6 } from "node:net";
 import { appUrl, config } from "../config.js";
 import { forgetConnections } from "../brokerage/sync.js";
 import { logger } from "../logger.js";
 import { botName, telegramChatOf, telegramEnabled } from "../telegram/bot.js";
 import { currentUserId, OWNER_ID } from "../users/context.js";
+import { seal, unseal } from "../users/crypto.js";
 import { checkTwoFactor, finishTwoFactor, hasTwoFactor, startTwoFactor, stopTwoFactor } from "../users/totp.js";
 import {
   AccountError,
@@ -11,6 +14,7 @@ import {
   confirmSession,
   deleteUser,
   endSession,
+  findUserByEmail,
   getUser,
   issueCode,
   passwordMatches,
@@ -23,7 +27,7 @@ import {
   unlinkTelegram,
   type Session,
 } from "../users/users.js";
-import { RateLimit, RequestError } from "./rateLimit.js";
+import { AtOnce, RateLimit, RequestError } from "./rateLimit.js";
 
 type Body = Record<string, unknown>;
 
@@ -35,20 +39,40 @@ const perAddress = new RateLimit(30, 15 * MINUTE);
 const perAddressAndEmail = new RateLimit(8, 15 * MINUTE);
 // Higher, because anyone can use this one up on somebody else's behalf.
 const perEmail = new RateLimit(50, 60 * MINUTE);
+const perDevice = new RateLimit(10, 15 * MINUTE);
 const perUser = new RateLimit(10, 15 * MINUTE);
+/** Checking a password is slow on purpose, so one visitor may not fill the queue for everybody. */
+const passwordsAtOnce = new AtOnce(3);
 
 const secure = appUrl.startsWith("https:");
 // The __Host- prefix makes browsers refuse the cookie unless it is secure and for exactly this host.
 const COOKIE = secure ? "__Host-gapguard" : "gapguard";
+/** Says that this browser has signed in to an account before. It opens nothing by itself. */
+const DEVICE_COOKIE = `${COOKIE}-device`;
+const DEVICE_MS = 365 * 24 * 60 * MINUTE;
 
-function cookie(token: string, maxAgeMs: number): string {
+function cookie(token: string, maxAgeMs: number, name = COOKIE): string {
   // Lax, not Strict: moomoo sends people back here from its own page, and they must still be signed in then.
-  return `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(maxAgeMs / 1000)}${secure ? "; Secure" : ""}`;
+  return `${name}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(maxAgeMs / 1000)}${secure ? "; Secure" : ""}`;
+}
+
+function readCookie(req: IncomingMessage, name: string): string | undefined {
+  const found = (req.headers.cookie ?? "").split(/;\s*/).find((part) => part.startsWith(`${name}=`));
+  return found?.slice(name.length + 1);
 }
 
 export function sessionOf(req: IncomingMessage): Session | null {
-  const found = (req.headers.cookie ?? "").split(/;\s*/).find((part) => part.startsWith(`${COOKIE}=`));
-  return readSession(found?.slice(COOKIE.length + 1));
+  return readSession(readCookie(req, COOKIE));
+}
+
+/** The name of this browser, if it has signed in with this email before. */
+function knownDevice(req: IncomingMessage, email: string): string | null {
+  try {
+    const [userId, device] = unseal(readCookie(req, DEVICE_COOKIE) ?? "", "device").split(":");
+    return device && findUserByEmail(email)?.id === Number(userId) ? device : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The visitor's address. Each trusted proxy appends the address it saw, so anything earlier in the list could be made up. */
@@ -59,28 +83,48 @@ export function clientAddress(req: Pick<IncomingMessage, "headers" | "socket">, 
   return forwarded.at(-trustedProxies) ?? forwarded[0] ?? direct;
 }
 
+/** What a visitor is counted as. Whoever has one IPv6 address has the whole /64 around it, so that counts as one. */
+export function visitorOf(address: string): string {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+  if (mapped) return mapped[1]!;
+  if (!isIPv6(address)) return address;
+  // URL writes every spelling of an address the same way.
+  const [head = "", tail] = new URL(`http://[${address.split("%")[0]}]`).hostname.slice(1, -1).split("::");
+  const groups = head.split(":").filter(Boolean);
+  const after = (tail ?? "").split(":").filter(Boolean);
+  if (tail !== undefined) while (groups.length + after.length < 8) groups.push("0");
+  return `${[...groups, ...after].slice(0, 4).join(":")}::/64`;
+}
+
 const tooMany = () => new RequestError("Too many tries. Wait a few minutes and try again.", 429);
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 /** What someone without a session may do. Undefined if `route` isn't one of these. */
 export async function handleSignedOut(route: string, body: Body, req: IncomingMessage, res: ServerResponse): Promise<unknown> {
+  const address = clientAddress(req);
+  const visitor = visitorOf(address);
   const begin = (userId: number) => {
     // Signing in again in the same browser replaces the session there.
     const old = sessionOf(req);
     if (old) endSession(old.token);
-    res.setHeader("Set-Cookie", cookie(startSession(userId), SESSION_MAX_MS));
+    res.setHeader("Set-Cookie", [
+      cookie(startSession(userId), SESSION_MAX_MS),
+      cookie(seal(`${userId}:${randomUUID()}`, "device"), DEVICE_MS, DEVICE_COOKIE),
+    ]);
     return { signedIn: true };
   };
 
   if (route === "GET /api/auth/options") return { signup: config.SIGNUP };
 
   if (route === "POST /api/auth/login") {
-    const address = clientAddress(req);
     const email = text(body.email).trim().toLowerCase();
-    const both = `${address} ${email}`;
-    if (!perAddress.allow(address) || !perAddressAndEmail.allow(both) || !perEmail.allow(email)) throw tooMany();
+    const both = `${visitor} ${email}`;
+    if (!perAddress.allow(visitor) || !perAddressAndEmail.allow(both)) throw tooMany();
+    // Strangers can use up the limit on an email. A browser that signed in before has its own, so its owner still gets in.
+    const device = knownDevice(req, email);
+    if (!(device ? perDevice.allow(device) : perEmail.allow(email))) throw tooMany();
 
-    const user = await checkLogin(email, body.password);
+    const user = await passwordsAtOnce.run(visitor, () => checkLogin(email, body.password));
     if (!user) throw new RequestError("That email and password don't match an account.", 401);
     if (hasTwoFactor(user.id)) {
       if (!text(body.code)) throw new RequestError("Enter the code from your authenticator app.", 401, { needsCode: true });
@@ -92,15 +136,15 @@ export async function handleSignedOut(route: string, body: Body, req: IncomingMe
   }
 
   if (route === "POST /api/auth/signup") {
-    if (!perAddress.allow(clientAddress(req))) throw tooMany();
-    const userId = await signUp({ email: body.email, password: body.password, invite: body.invite });
+    if (!perAddress.allow(visitor)) throw tooMany();
+    const userId = await passwordsAtOnce.run(visitor, () => signUp({ email: body.email, password: body.password, invite: body.invite }));
     logger.info({ userId }, "account created");
     return begin(userId);
   }
 
   if (route === "POST /api/auth/reset") {
-    if (!perAddress.allow(clientAddress(req))) throw tooMany();
-    await resetPassword(body.code, body.password);
+    if (!perAddress.allow(visitor)) throw tooMany();
+    await passwordsAtOnce.run(visitor, () => resetPassword(body.code, body.password));
     return { reset: true };
   }
   return undefined;
