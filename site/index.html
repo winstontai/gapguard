@@ -139,11 +139,11 @@
       <figcaption>The app in practice mode, with sample holdings and prices.</figcaption>
     </figure>
     <div class="modes">
-      <div><h3>Ask me first</h3><p>Before a night that looks riskier than usual, it suggests a hedge up to five hours ahead of the close and waits for your yes.</p></div>
+      <div><h3>Ask me first</h3><p>Before a night that looks riskier than usual, or when a company is due to report results, it suggests a hedge up to five hours ahead of the close and waits for your yes.</p></div>
       <div><h3>Act on its own</h3><p>It opens those hedges at the close and closes them when the market reopens, inside the dollar limits you set.</p></div>
       <div><h3>Only watch</h3><p>It shows you the moves and never suggests a hedge.</p></div>
     </div>
-    <p style="margin-top:28px">Suggested and automatic hedges run in practice mode only for now, so no money moves.</p>
+    <p style="margin-top:28px">Asking first and acting on its own only work in practice mode for now, so no money moves. With real money turned on, you start each hedge yourself, and your wallet asks you to approve opening it and closing it.</p>
   </section>
 
   <section class="side">
@@ -170,6 +170,7 @@
     <div>
       <h2>Does hedging the night work?</h2>
       <p>As insurance, yes. In a test on token prices since July 2025, it made the worst nights smaller. It also cost money, and no rule we tested is a way to earn.</p>
+      <p>These results are for hedging a whole holding. Gap Guard hedges half unless you change it, inside your dollar limits, so expect about half the effect or less.</p>
       <p>It isn't proven that Gap Guard picks risky nights better than chance. If you want less risk for good, holding less of the stock does the same job without the trading costs.</p>
       <p class="small"><a href="https://github.com/winstontai/gapguard/blob/main/research/README.md">Read the full test and its weaknesses</a></p>
     </div>
@@ -177,21 +178,22 @@
       <div class="scroll" style="margin-top:0"><table>
         <thead><tr><th scope="col">When it hedges</th><th scope="col">Nights hedged</th><th scope="col">Cut from the worst nights</th><th scope="col">Likely range</th></tr></thead>
         <tbody>
-          <tr><td>Risky nights</td><td>21%</td><td>22%</td><td>9 to 34%</td></tr>
+          <tr><td>Risky nights, before results nights were added</td><td>21%</td><td>22%</td><td>9 to 34%</td></tr>
           <tr><td>Every night</td><td>98%</td><td>57%</td><td>46 to 66%</td></tr>
         </tbody>
       </table></div>
       <p class="under">Share of the average loss in the worst 5% of closed sessions, with 95% ranges. 1,418 sessions across SPY, QQQ, NVDA and TSLA, with few very bad nights among them, so the ranges are wide.</p>
+      <p class="under">Gap Guard now also treats nights when a company reports results as risky. A later test with those nights cut 27% (14 to 39%). It was made after the first results were known, so it is weaker evidence. NVIDIA's dates come from its investor calendar. Tesla's are estimated from last year's, so they can be wrong.</p>
       <div class="scroll" style="margin-top:26px"><table>
         <thead><tr><th scope="col">Cost of hedging $1,000</th><th scope="col">One night</th><th scope="col">A year of risky nights</th><th scope="col">A year of every night</th></tr></thead>
         <tbody>
-          <tr><td>TSLA</td><td>$1.01</td><td>$58</td><td>$276</td></tr>
+          <tr><td>TSLA</td><td>$1.01</td><td>$71</td><td>$276</td></tr>
           <tr><td>SPY</td><td>$1.27</td><td>$72</td><td>$342</td></tr>
-          <tr><td>NVDA</td><td>$2.87</td><td>$156</td><td>$745</td></tr>
+          <tr><td>NVDA</td><td>$2.87</td><td>$168</td><td>$745</td></tr>
           <tr><td>QQQ</td><td>$5.71</td><td>$307</td><td>$1,460</td></tr>
         </tbody>
       </table></div>
-      <p class="under">Estimated from quotes on December 24, 2026, not real trades, and before what the hedge itself gains or loses.</p>
+      <p class="under">A year of risky nights includes results nights. Estimated from quotes on December 24, 2026, not real trades, and before what the hedge itself gains or loses.</p>
     </div>
   </section>
 
