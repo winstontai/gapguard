@@ -139,7 +139,7 @@ if (part === "approve" || part === "away") {
     available: true,
     now: () => Date.now() + later,
     session: () => night,
-    risk: async () => ({ sizePct: 2, calmerPct: 95, risky: true }),
+    risk: async () => ({ sizePct: 2, calmerPct: 95, risky: true, results: null }),
     staleAccounts: () => new Set(),
     notify: async (text) => told.push(text),
   });
