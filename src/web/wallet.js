@@ -173,6 +173,7 @@
 
     const label = waitingFor ? `Waiting for ${waitingFor}…` : current ? short(current.address) : "Connect wallet";
     const button = el("button", { type: "button", className: "quiet", onclick: () => (current && !waitingFor ? showPanel() : choose()) }, label);
+    button.style.whiteSpace = "nowrap";
     if (current && !waitingFor) {
       button.prepend(icon(current.wallet) ?? "");
       button.setAttribute("aria-label", `${current.wallet.name} wallet ${short(current.address)}, see details`);
