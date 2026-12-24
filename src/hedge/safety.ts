@@ -27,7 +27,7 @@ export function trackedXStocks(): XStockEntry[] {
 export async function readLiquidationRisk(account: KaminoAccount): Promise<LiquidationRisk | null> {
   const live = new Map<string, number>();
   try {
-    for (const [mint, price] of await getLivePrices(account.debtPricing.map((d) => d.mint))) live.set(mint, price.usdPrice);
+    for (const [mint, price] of await getLivePrices(account.debtPricing.map((d) => d.mint))) live.set(mint, price.token.usd);
   } catch (err) {
     logger.warn({ err }, "no live prices for the liquidation check, using Kamino's prices alone");
   }

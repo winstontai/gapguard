@@ -193,7 +193,7 @@ async function recoverOpen(hedge: PendingHedge, settings: Settings, now: number)
 
   const live = await getLivePrice(xstock.mint);
   if (!live) throw new Error(`no live price for ${xstock.ticker} to check the sale against`);
-  const { priceUsd } = await sellBorrowed(hedge.id, wallet, xstock, qtyBase, live.usdPrice);
+  const { priceUsd } = await sellBorrowed(hedge.id, wallet, xstock, qtyBase, live.token);
   return complete(hedge, fill(priceUsd), `sold the borrowed ${qty.toFixed(6)} ${xstock.ticker}, so the short is open`);
 }
 
@@ -213,7 +213,8 @@ async function recoverUnwind(hedge: PendingHedge, settings: Settings): Promise<R
   const target = BigInt(first?.data.qtyBase ?? "0");
   const targetQty = Number(target) / 10 ** xstock.decimals;
   const priceUsd = first?.data.priceUsd ?? hedge.priceUsd;
-  const fill = { usdAmount: targetQty * priceUsd, priceUsd };
+  const shares = first?.data.shares ?? 1;
+  const fill = { usdAmount: targetQty * shares * priceUsd, priceUsd };
   const closeAll = landed.some((s) => s.data.closeAll);
   const repaid = landed.some((s) => s.step === "repay");
 
@@ -235,13 +236,13 @@ async function recoverUnwind(hedge: PendingHedge, settings: Settings): Promise<R
 
   if (closeAll) {
     const live = await getLivePrice(xstock.mint);
-    const { detail } = await closeShort(hedge.id, wallet, xstock, "all", live?.usdPrice ?? priceUsd, RESUME_BUFFER_BPS);
+    const { detail } = await closeShort(hedge.id, wallet, xstock, "all", live?.token ?? { usd: priceUsd * shares, shares }, RESUME_BUFFER_BPS);
     return complete(hedge, fill, detail);
   }
 
   const held = await getRawTokenBalance(owner, xstock.mint);
   const amount = held < target ? held : target;
   if (amount === 0n) return stop(hedge, "the xStock bought for the repay is no longer in the wallet, so the loan is still open.");
-  await repayLoan(hedge.id, wallet, xstock, { amount, qtyBase: amount, withdraw: false }, priceUsd);
-  return complete(hedge, { usdAmount: (Number(amount) / 10 ** xstock.decimals) * priceUsd, priceUsd }, "repaid the loan with the xStock already bought");
+  await repayLoan(hedge.id, wallet, xstock, { amount, qtyBase: amount, withdraw: false }, { priceUsd, shares });
+  return complete(hedge, { usdAmount: (Number(amount) / 10 ** xstock.decimals) * shares * priceUsd, priceUsd }, "repaid the loan with the xStock already bought");
 }

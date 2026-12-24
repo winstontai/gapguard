@@ -62,9 +62,9 @@ vi.mock("../src/wallet/send.js", async (original) => {
   const actual = await original<typeof import("../src/wallet/send.js")>();
   return { ...actual, TxRejectedError, getTxOutcome: async (_: unknown, sig: string) => chain.outcomes.get(sig) ?? "expired" };
 });
-vi.mock("../src/market/gap.js", () => ({ getGapReading: async () => ({ livePrice: PRICE, gapPct: 1 }) }));
+vi.mock("../src/market/gap.js", () => ({ getGapReading: async () => ({ livePrice: PRICE, token: { usd: PRICE, shares: 1 }, gapPct: 1 }) }));
 vi.mock("../src/market/priceFeed.js", () => ({
-  getLivePrice: async () => ({ usdPrice: PRICE }),
+  getLivePrice: async () => ({ usdPrice: PRICE, token: { usd: PRICE, shares: 1 } }),
   getLivePrices: async () => new Map(),
 }));
 vi.mock("../src/hedge/jupiter.js", () => ({

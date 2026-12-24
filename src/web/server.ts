@@ -148,7 +148,7 @@ async function shortsView(): Promise<{
       for (const xstock of xstocks) {
         const qty = accounts.reduce((sum, a) => sum + (a.debts.get(xstock.mint) ?? 0), 0);
         if (!qty) continue;
-        const price = (await getLivePrice(xstock.mint))?.usdPrice ?? null;
+        const price = (await getLivePrice(xstock.mint))?.token.usd ?? null;
         positions.push({ ticker: xstock.ticker, qty, usd: price === null ? null : qty * price });
       }
       // Each wallet has its own loan. The one closest to being liquidated is the one to show.

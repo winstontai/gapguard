@@ -1,6 +1,6 @@
 import { resolveTicker } from "../xstocks/resolver.js";
 import { listMappedXStockTickers, resolveUnderlying } from "../xstocks/underlying.js";
-import { createTrackedPriceFeed } from "./priceFeed.js";
+import { createTrackedPriceFeed, type TokenPrice } from "./priceFeed.js";
 import { getReferenceClose } from "./referenceClose.js";
 import { isMarketOpen } from "./clock.js";
 
@@ -8,6 +8,8 @@ export interface GapReading {
   xstockTicker: string;
   underlyingTicker: string;
   livePrice: number;
+  /** The same for one raw token, for anything that deals in on-chain amounts. */
+  token: TokenPrice;
   referenceClose: number;
   referenceCloseDate: string;
   /** (livePrice - referenceClose) / referenceClose * 100 - positive means the xStock has run up since the real market's last close. */
@@ -46,6 +48,7 @@ export async function getGapReading(xstockTicker: string): Promise<GapReading> {
     xstockTicker: ticker,
     underlyingTicker,
     livePrice: live.usdPrice,
+    token: live.token,
     referenceClose: ref.closePrice,
     referenceCloseDate: ref.closeDate,
     gapPct,

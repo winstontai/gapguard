@@ -20,7 +20,7 @@ vi.hoisted(() => {
 vi.mock("../src/wallet/keypair.js", () => ({ loadKeypair: () => ({ publicKey: { toBase58: () => "owner" } }) }));
 vi.mock("../src/hedge/recovery.js", () => ({ recoverInterruptedHedges: async () => [] }));
 vi.mock("../src/market/priceFeed.js", () => ({
-  getLivePrices: async (mints: string[]) => new Map(mints.map((m) => [m, { usdPrice: state.livePrice }])),
+  getLivePrices: async (mints: string[]) => new Map(mints.map((m) => [m, { usdPrice: state.livePrice / 2, token: { usd: state.livePrice, shares: 2 } }])),
 }));
 vi.mock("../src/hedge/kamino.js", () => ({
   getKaminoAccount: async (_: string, mints: string[]) => {

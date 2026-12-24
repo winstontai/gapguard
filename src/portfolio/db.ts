@@ -166,7 +166,10 @@ export interface HedgeStepData {
   qtyBase?: string;
   /** Debt on this xStock before the borrow, in whole tokens - evidence of whether the borrow landed. */
   debtBefore?: number;
+  /** Per share, like every recorded price. */
   priceUsd?: number;
+  /** Shares one raw token stood for. Missing means one. */
+  shares?: number;
   /** True when the unwind is closing the whole short, not part of it. */
   closeAll?: boolean;
 }
