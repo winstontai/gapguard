@@ -102,6 +102,9 @@ export class StandIn {
     let text = "";
     for await (const chunk of req) text += String(chunk);
 
+    // As the Solana network: enough to answer what it is, and that it isn't a local copy.
+    if (path === "/" && text.includes('"getVersion"')) return this.send(res, 200, { jsonrpc: "2.0", id: 1, result: { "solana-core": "3.0.0" } });
+
     if (path === "/price/v3") {
       if (this.down.prices) return this.send(res, 503, { error: "stand-in outage" });
       const wanted = new Set((url.searchParams.get("ids") ?? "").split(","));
