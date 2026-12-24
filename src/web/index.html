@@ -56,6 +56,8 @@
   #money b { color: var(--holo); font-weight: 700; }
   #money.real { background: var(--red); color: #fff; border-color: var(--red); } #money.real b { color: #fff; }
 
+  /* Stays on screen, so Stop hedging is always one click away. */
+  header { position: sticky; top: 0; z-index: 4; background: #03101a; border-bottom: 1px solid var(--holo-dim); }
   header .wrap { display: flex; align-items: center; gap: 34px; min-height: 66px; }
   .name { font-size: 25px; font-weight: 700; color: var(--text); text-decoration: none; }
   nav { display: flex; gap: 6px; }
@@ -180,6 +182,7 @@
 
   dialog { border: 0; width: min(480px, calc(100vw - 32px)); padding: 28px; color: var(--text); background: linear-gradient(150deg, #0b3b52, #04182a 70%); box-shadow: 0 0 90px rgba(111, 231, 255, .3); }
   #drawer { margin: 0; height: 100dvh; max-height: none; width: min(540px, 100vw); padding: 24px 28px; overflow-y: auto; } #drawer[open] { animation: slide .28s cubic-bezier(.2, .8, .2, 1); }
+  #drawer > .head { position: sticky; top: 0; z-index: 1; padding: 8px 0; background: #0a3347; }
   #drawer section { margin-top: 26px; } #drawer h3 { margin-bottom: 8px; font-size: 20px; } #drawer .plain { grid-template-columns: minmax(0, 1fr) auto auto; }
   @keyframes slide { from { transform: translateX(-60px); opacity: 0; } }
   dialog::backdrop { background: rgba(2, 10, 18, .8); }
@@ -191,7 +194,7 @@
   footer { padding: 40px 0; }
 
   nav { display: none; } #pauseBtn { margin-left: auto; }
-  section, #guard { scroll-margin-top: 14px; }
+  section, #guard { scroll-margin-top: 82px; }
   @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
   @media (max-width: 1390px) {
     .deck { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); } #middle { grid-column: 1; } #guard { grid-column: 2; grid-row: 1 / span 2; } #chart { grid-column: 1 / -1; } .deck:not(.fresh) #core { width: min(100%, 340px); } .deck.fresh #middle { grid-column: 1; }
@@ -319,7 +322,7 @@
 <footer><div class="wrap small soft"><p class="prose">A hedge can only offset a further fall after it opens, and it loses money if the price climbs back. Prices while the market is closed come from tokenized versions of your stocks that trade around the clock, and can differ from the price your broker opens at.</p></div></footer>
 
 <dialog id="drawer" aria-labelledby="drawerTitle">
-  <div class="head"><h2 id="drawerTitle">Stocks and accounts</h2><button class="quiet" id="drawerClose">Close</button></div>
+  <div class="head"><h2 id="drawerTitle">Stocks and accounts</h2><div class="actions" style="margin:0"><button class="stop" id="drawerStop" hidden>Stop hedging</button><button class="quiet" id="drawerClose">Close</button></div></div>
   <section><h3>Brokerage accounts</h3><div id="brokerage"></div></section>
   <section id="manual"><h3>Stocks added by hand</h3>
     <ul class="list" id="manualList"></ul>
