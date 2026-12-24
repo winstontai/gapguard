@@ -150,13 +150,13 @@ if (part === "approve" || part === "away") {
     await protection.tick();
     const [open] = protection.proposalsView();
     check(open !== undefined && (await loan()).debt === 0, "it asks at the close, and opens nothing by itself");
-    await protection.approve(open!.id);
+    await protection.approve(open!.id as number);
     check(person.asked.length === 1 && (await loan()).debt > 0, "a yes opens it, once the wallet approved");
     later = 18 * 3_600_000;
     await protection.tick();
     const close = protection.proposalsView().find((p) => p.side === "unwind");
     check(close !== undefined && (await loan()).debt > 0, "at the reopening it asks to close, and the hedge stays open until then");
-    await protection.approve(close!.id);
+    await protection.approve(close!.id as number);
     check(person.asked.length === 2, "closing asks the wallet once more");
   } else {
     protection.setMode("auto");
