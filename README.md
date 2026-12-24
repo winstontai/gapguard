@@ -126,7 +126,7 @@ Everything is on one page, and it refreshes every 20 seconds.
   around it fills up as the open gets closer.
 - **Your stocks** lists each holding with its move and whether it is hedged.
 - **What Gap Guard is doing** shows the current step, any hedge waiting for your answer, open hedges and the
-  latest actions with the reason for each.
+  latest actions and who decided each one.
 - **Hedge history** has every hedge with its profit or loss before fees, next to how far the stock itself moved.
   Practice and real results are never added together.
 - **The side panel** has the wallet and broker connections, what Gap Guard may do on its own, and your limits.
@@ -135,7 +135,7 @@ Everything is on one page, and it refreshes every 20 seconds.
 - **Stop hedging** is always in the header. The strip at the very top says whether hedges are practice or real money.
 
 To see every state with sample data, run `npm run preview:ui` and open
-http://127.0.0.1:8790/?scene=ask (also `auto`, `open`, `empty`, `paused`, `failed` and `real`).
+http://127.0.0.1:8790/?scene=ask (also `planned`, `auto`, `open`, `empty`, `paused`, `failed` and `real`).
 
 The server binds to loopback only, and action routes additionally require a loopback client, because
 in `mainnet-live` those buttons sign transactions. Refusals from the risk limits surface in the UI
@@ -478,7 +478,6 @@ documented rather than silently "fixed".
   Jupiter USD price can be off by that multiplier.
 - **`/report` uses current share counts**, not your holdings as they were during the closed session.
   It counts a hedge only in the close → open window where it was placed.
-- **The automatic post-open report lives in memory** — after a restart, run `/report` manually.
 
 ## Tests
 

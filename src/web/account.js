@@ -53,7 +53,7 @@
       <ul class="list" style="margin-top:14px">
         ${row("Two-factor sign-in", account.twoFactor ? "On. Signing in needs a code from your phone." : "Off. Turn it on so a stolen password isn't enough.", account.twoFactor ? `<button data-do="twoFactorOff">Turn off</button>` : `<button data-do="twoFactor">Turn on</button>`)}
         ${telegram}
-        ${row("Password", `Changing it signs you out everywhere else${account.hosted ? " and unlinks Telegram" : ""}.`, `<button data-do="password">Change</button>`)}
+        ${row("Password", `Changing it signs you out everywhere else${account.hosted && account.telegram === "linked" ? " and unlinks Telegram" : ""}.`, `<button data-do="password">Change</button>`)}
       </ul>
       <div class="choices"><button data-do="signOut">Sign out</button>${account.owner ? "" : `<button class="stop" data-do="remove">Delete account</button>`}</div>`;
   }

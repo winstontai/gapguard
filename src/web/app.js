@@ -158,7 +158,7 @@ function askCard(p, s) {
     <div class="choices"><button class="decide" data-approve="${esc(p.id)}"${s.limits.paused ? " disabled" : ""}>Close hedge</button></div>
   </article>`;
   const later = !p.opensNow;
-  if (p.status === "approved") return `<article class="ask">
+  if (p.status === "approved") return `<article class="ask agreed">
     <h2>${esc(p.ticker)} will be hedged at the close</h2>
     <p>You agreed to ${usd(p.usdAmount)}. It opens just before the market closes, ${esc(dayTime(p.opensAt))}, and closes by itself when the market reopens, ${esc(dayTime(p.reopensAt))}.</p>
     ${p.blockedReason ? `<p class="blocked small">${esc(p.blockedReason)}</p>` : ""}
@@ -183,13 +183,13 @@ function renderStocks(s, stocks) {
   $("stocksTotal").textContent = `${usd(s.totalExposure, 0)} at the close`;
   put($("stocks"), stocks.sort((a, b) => (a.change ?? Infinity) - (b.change ?? Infinity)).map((g) => {
     const status = g.protection?.status;
-    const label = (status === "protected" && g.protection.note) || STATUS[status];
     const risk = g.protection?.risk;
+    const label = (status === "protected" && g.protection.note) || (status === "watching" && risk ? "" : STATUS[status]);
     const canHedge = !g.error && status !== "unavailable" && status !== "proposed" && status !== "planned" && !s.limits.paused;
     return `<li class="stock" data-row="${esc(g.ticker)}">
       <div><b>${esc(g.ticker)}</b>${label ? `<div class="small ${status === "protected" ? "gain" : "soft"}">${esc(label)}</div>` : ""}
         <div class="soft small">${shares(g.shares)}${g.exposure ? `, ${usd(g.exposure, 0)}` : ""}</div>
-        ${risk ? `<div class="soft small">${risk.risky ? "Riskier night than usual" : "Usual night"}: often moves ${risk.sizePct.toFixed(1)}% by the open</div>` : ""}</div>
+        ${risk ? `<div class="soft small">${risk.risky ? "Risky" : "Usual"} night, likely within ${risk.sizePct.toFixed(1)}%</div>` : ""}</div>
       <div class="right">${known(g.change) ? `<span class="${tone(g.change)}">${signed(g.change)}</span><div class="soft small">${pct(g.gapPct)}</div>` : `<span class="soft">No price</span>`}</div>
       <div class="right act">${canHedge ? `<button data-hedge="${esc(g.ticker)}" aria-label="Hedge ${esc(g.ticker)}">Hedge</button>` : ""}</div>
       ${g.error ? `<div class="row-note small loss">${esc(g.error)}</div>` : ""}
@@ -325,8 +325,7 @@ function renderGuard(s, stocks) {
   else if (asking.length) {
     now = `Waiting for your answer on ${names(asking.map((p) => p.ticker))}`; stage = 1;
   } else if (proposals.length) {
-    now = `Will hedge ${names(proposals.map((p) => p.ticker))} at the close`; stage = 1;
-    why = `You agreed. It opens just before the close, ${dayTime(proposals[0].opensAt)}.`;
+    now = `Will hedge ${names(proposals.map((p) => p.ticker))} at the close`; stage = 2;
   } else if (s.shorts.error) {
     now = "Can't read your open hedges right now"; why = "It tries again every 20 seconds.";
   } else if (holding.length) {
@@ -354,15 +353,14 @@ function renderGuard(s, stocks) {
   const events = (ledger?.trades ?? []).flatMap((t) => {
     const size = usd(t.usdAmount, 0);
     if (t.status === "failed") return [{ ts: t.openedTs, html: `<span class="loss">The ${size} ${esc(t.ticker)} hedge failed to ${t.failedSide === "unwind" ? "close" : "open"}.</span>` }];
-    const because = known(t.gapPctAtOpen) && t.gapPctAtOpen < 0 ? `, which was down ${Math.abs(t.gapPctAtOpen).toFixed(1)}%` : "";
-    const opened = { ts: t.openedTs, html: `Hedged ${size} of ${esc(t.ticker)}${because}. ${openedBy(t)}.` };
+    const opened = { ts: t.openedTs, html: `Hedged ${size} of ${esc(t.ticker)}. ${openedBy(t)}.` };
     return t.closedTs ? [opened, { ts: t.closedTs, html: `Closed the ${esc(t.ticker)} hedge for <span class="${tone(t.pnlUsd)}">${signed(t.pnlUsd)}</span>${t.closedBy === "auto:reopen" ? " when the market reopened" : ""}.` }] : [opened];
   }).sort((a, b) => b.ts - a.ts).slice(0, 3);
   $("activitySection").hidden = events.length === 0;
   put($("activity"), events.map((e) => `<li>${e.html}<div class="soft small">${esc(when(e.ts))}</div></li>`).join(""));
 }
 
-const MODE_TEXT = { approve: "Ask me first is on: it suggests a hedge before a risky night and waits for your yes.", auto: "Act on its own is on: it hedges within your limits, without asking.", off: "Only watch is on: it never suggests a hedge." };
+const MODE_TEXT = { approve: "Ask me first is on: it suggests a hedge before the close and waits for your yes.", auto: "Act on its own is on: it hedges within your limits, without asking.", off: "Only watch is on: it never suggests a hedge." };
 
 /** A first visit shows three steps in place of empty panels. */
 function renderSetup(s, empty) {

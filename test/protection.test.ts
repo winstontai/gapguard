@@ -44,6 +44,7 @@ const gap = async (x: string): Promise<GapReading> => ({
   xstockTicker: x,
   underlyingTicker: UNDERLYING[x]!,
   livePrice: 100 + (gapPct[x] ?? 0),
+  token: { usd: 100 + (gapPct[x] ?? 0), shares: 1 },
   referenceClose: 100,
   referenceCloseDate: "2027-01-08",
   gapPct: gapPct[x] ?? 0,
