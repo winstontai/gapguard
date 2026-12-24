@@ -181,20 +181,27 @@ const STATUS = { watching: "Watching", proposed: "Waiting for your answer", plan
 
 const resultsTonight = (risk) => risk.risky && (risk.results?.state === "tonight" || risk.results?.state === "likely");
 
+/** One line on the coming night. A results night has a longer note instead, unless the question already says it. */
+function nightLine(risk, asked) {
+  if (resultsTonight(risk)) return asked ? `Risky night, results ${risk.results.state === "tonight" ? "due out" : "likely"}` : "";
+  const size = `ikely within ${risk.sizePct.toFixed(1)}%`;
+  return risk.risky ? `Risky night, l${size}` : risk.results ? `L${size} if no results come out` : `Usual night, l${size}`;
+}
+
 function renderStocks(s, stocks) {
   $("stocksTotal").textContent = `${usd(s.totalExposure, 0)} at the close`;
   put($("stocks"), stocks.sort((a, b) => (a.change ?? Infinity) - (b.change ?? Infinity)).map((g) => {
     const status = g.protection?.status;
-    const risk = g.protection?.risk;
+    const risk = g.protection?.risk, asked = status === "proposed";
     const label = (status === "protected" && g.protection.note) || (status === "watching" && risk ? "" : STATUS[status]);
     const canHedge = !g.error && status !== "unavailable" && status !== "proposed" && status !== "planned" && !s.limits.paused;
     return `<li class="stock" data-row="${esc(g.ticker)}">
       <div><b>${esc(g.ticker)}</b>${label ? `<div class="small ${status === "protected" ? "gain" : "soft"}">${esc(label)}</div>` : ""}
         <div class="soft small">${shares(g.shares)}${g.exposure ? `, ${usd(g.exposure, 0)}` : ""}</div>
-        ${risk ? `<div class="soft small">${resultsTonight(risk) ? `Risky night, ${risk.results.state === "tonight" ? "results are out" : "results are likely"} before the open` : `${risk.risky ? "Risky night" : risk.results ? "Can't rule out a risky night" : "Usual night"}, ${risk.results ? "otherwise " : ""}likely within ${risk.sizePct.toFixed(1)}%`}</div>` : ""}</div>
+        ${risk && nightLine(risk, asked) ? `<div class="soft small">${nightLine(risk, asked)}</div>` : ""}</div>
       <div class="right">${known(g.change) ? `<span class="${tone(g.change)}">${signed(g.change)}</span><div class="soft small">${pct(g.gapPct)}</div>` : `<span class="soft">No price</span>`}</div>
       <div class="right act">${canHedge ? `<button data-hedge="${esc(g.ticker)}" aria-label="Hedge ${esc(g.ticker)}">Hedge</button>` : ""}</div>
-      ${risk?.results && !g.error ? `<div class="row-note small soft">${esc(risk.results.note)}</div>` : ""}
+      ${risk?.results && !g.error && !(asked && resultsTonight(risk)) ? `<div class="row-note small soft">${resultsTonight(risk) ? "Risky night. " : ""}${esc(risk.results.note)}</div>` : ""}
       ${g.error ? `<div class="row-note small loss">${esc(g.error)}</div>` : ""}
     </li>`;
   }).join(""));
