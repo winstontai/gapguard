@@ -111,16 +111,17 @@ reject a frozen fork.
 npm run dev          # then open http://127.0.0.1:8788
 ```
 
-It shows, and refreshes every 20 seconds:
-- **Market state** — open or closed, with a countdown and your total exposure while it's shut.
-- **Holdings** — shares, the real market's last close, exposure, the live xStock price, and the gap
-  between them. Add or remove holdings inline.
-- **Open shorts** — Kamino collateral, borrow-factor-adjusted debt and an LTV bar against the
-  liquidation threshold in `mainnet-live`; net simulated shorts with their P&L otherwise. One-click
-  unwind.
-- **Close → open reconciliation** — the same report the bot posts after the open.
-- **Recent hedges** — the ledger, with Solscan links for real transactions.
-- **Limits** — caps, 24h usage, and the kill switch.
+The top band follows the market: night while it is closed, daylight while it is open. It refreshes
+every 20 seconds.
+- **Overview** has what your stocks have done since the close, any hedge waiting for your answer, each
+  holding, open hedges, and what Gap Guard may do on its own with the limits it stays inside.
+- **Accounts** has connected brokers, holdings Gap Guard can't watch, and stocks added by hand.
+- **History** compares the last close with the next open, and lists every hedge with Solscan links for
+  real transactions.
+- **Stop hedging** is on every page. The strip at the very top says whether hedges are practice or real money.
+
+To see every state with sample data, run `npm run preview:ui` and open
+http://127.0.0.1:8790/?scene=ask (also `auto`, `open`, `empty`, `paused`, `failed` and `real`).
 
 The server binds to loopback only, and action routes additionally require a loopback client, because
 in `mainnet-live` those buttons sign transactions. Refusals from the risk limits surface in the UI

@@ -291,6 +291,7 @@ describe("a hedge that breaks off", () => {
     await expect(protection.approve(1)).rejects.toThrow();
     expect(attempts).toBe(1);
     expect(protection.permissionView().note).toContain("TSLA hedge failed");
+    expect(protection.permissionView().failure).toContain("TSLA hedge failed");
     expect(messages.at(-1)).toContain("won't be tried again");
   });
 

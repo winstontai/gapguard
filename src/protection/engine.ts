@@ -135,6 +135,7 @@ export class Protection {
       available: this.deps.available,
       unavailableReason: this.deps.available ? null : "Automatic protection only works in simulation for now.",
       note: this.note(),
+      failure: this.failure(),
     };
   }
 
@@ -168,14 +169,20 @@ export class Protection {
     return { status: "watching", note: "Watched whenever the market is closed" };
   }
 
+  /** A hedge that broke off needs a person whatever the mode, and even while paused. */
+  private failure(): string | null {
+    if (!this.deps.available) return null;
+    const failed = listFailedProposals(this.deps.now());
+    if (failed.length === 0) return null;
+    return `The ${failed.map((p) => p.ticker).join(" and ")} hedge failed and won't be tried again. Check your open hedges. ${failed.at(-1)?.blockedReason ?? ""}`.trim();
+  }
+
   private note(): string | null {
     const s = this.settingsStore.get();
     if (!this.deps.available) return null;
     if (s.paused) return "Paused. Nothing will be opened or closed, and hedges already open stay open.";
-    const failed = listFailedProposals(this.deps.now());
-    if (failed.length > 0) {
-      return `The ${failed.map((p) => p.ticker).join(" and ")} hedge failed and won't be tried again. Check your open hedges. ${failed.at(-1)?.blockedReason ?? ""}`.trim();
-    }
+    const failure = this.failure();
+    if (failure) return failure;
     if (s.protectionMode === "off") return "Off. You get alerts, but no hedges are proposed.";
     if (this.deps.market().isOpen) return "The market is open. Protection starts when it closes.";
     return null;
