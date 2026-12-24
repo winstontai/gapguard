@@ -270,6 +270,23 @@ export function listRecentHedges(limit: number): HedgeLogEntry[] {
     .all(limit) as HedgeLogEntry[];
 }
 
+export interface LedgerRow extends HedgeLogEntry {
+  status: "pending" | "confirmed" | "failed" | "dry-run";
+  gapPctAtHedge: number | null;
+  triggeredBy: string | null;
+}
+
+/** Every hedge trade, oldest first, for pairing opens with closes. */
+export function listLedger(): LedgerRow[] {
+  return getDb()
+    .prepare(
+      `SELECT ts, xstock_ticker AS xstockTicker, side, usd_amount AS usdAmount, price_usd AS priceUsd,
+              gap_pct_at_hedge AS gapPctAtHedge, status, tx_signature AS txSignature, triggered_by AS triggeredBy, notes
+       FROM hedge_ledger ORDER BY ts ASC, id ASC`
+    )
+    .all() as LedgerRow[];
+}
+
 /** xStock tickers with at least one executed or dry-run hedge. */
 export function listHedgedTickers(): string[] {
   const db = getDb();

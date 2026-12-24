@@ -7,7 +7,7 @@ import { logger } from "../logger.js";
 import { InvalidSettingError, openLimitUsd, type Settings, type SettingsStore } from "../settings.js";
 import { ProtectionError, type Protection } from "../protection/engine.js";
 import { formatCountdown, getMarketState } from "../market/clock.js";
-import { getGapReading } from "../market/gap.js";
+import { getGapReading, getTrackedPrice } from "../market/gap.js";
 import { getLivePrice } from "../market/priceFeed.js";
 import { reconcile, type Reconciliation } from "../market/reconcile.js";
 import { hedgePnlAt } from "../market/reconcileMath.js";
@@ -39,6 +39,7 @@ import { readLiquidationRisk, trackedXStocks } from "../hedge/safety.js";
 import type { LiquidationRisk } from "../hedge/liquidation.js";
 import { checkRequest } from "./guard.js";
 import { buildSession } from "./session.js";
+import { tradesView } from "./trades.js";
 import { USDC_MINT } from "../hedge/jupiter.js";
 import { resolveTicker } from "../xstocks/resolver.js";
 import { listSupportedUnderlyingTickers, resolveXStockFor } from "../xstocks/underlying.js";
@@ -144,11 +145,11 @@ async function shortsView(): Promise<{
     const positions: ShortPositionView[] = [];
     for (const ticker of listHedgedTickers()) {
       const xstock = resolveTicker(ticker);
-      const price = xstock ? (await getLivePrice(xstock.mint))?.usdPrice : undefined;
-      if (!price) continue;
-      const { netShares, pnlUsd } = hedgePnlAt(listHedgeFillsBetween(ticker, 0, Date.now() + 1), price);
+      // An open hedge is always listed, even while its price can't be read.
+      const price = xstock ? (await getTrackedPrice(xstock.mint).catch(() => undefined))?.usdPrice : undefined;
+      const { netShares, pnlUsd } = hedgePnlAt(listHedgeFillsBetween(ticker, 0, Date.now() + 1), price ?? 0);
       if (netShares < -1e-9) {
-        positions.push({ ticker, qty: -netShares, usd: -netShares * price, pnlUsd });
+        positions.push(price ? { ticker, qty: -netShares, usd: -netShares * price, pnlUsd } : { ticker, qty: -netShares, usd: null });
       }
     }
     return { kind: "simulated", positions };
@@ -232,7 +233,7 @@ async function buildReport(): Promise<Array<Reconciliation | { xstockTicker: str
  */
 export function startWebServer(settingsStore: SettingsStore, protection: Protection, onListening: () => void): () => void {
   const page = join(__dirname, "index.html");
-  const walletScript = join(__dirname, "wallet.js");
+  const scripts: Record<string, string> = { "GET /app.js": join(__dirname, "app.js"), "GET /wallet.js": join(__dirname, "wallet.js") };
 
   const server = createServer((req, res) => {
     // No other site may show the dashboard inside its own page, where a disguised click could approve a hedge.
@@ -264,9 +265,10 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
           res.end(readFileSync(page, "utf-8"));
           return;
         }
-        if (route === "GET /wallet.js") {
+        const script = Object.hasOwn(scripts, route) ? scripts[route] : undefined;
+        if (script) {
           res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" });
-          res.end(readFileSync(walletScript, "utf-8"));
+          res.end(readFileSync(script, "utf-8"));
           return;
         }
         if (route === "GET /api/state") return json(res, 200, await buildState(settingsStore, protection));
@@ -286,6 +288,7 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
           return;
         }
         if (route === "GET /api/report") return json(res, 200, await buildReport());
+        if (route === "GET /api/trades") return json(res, 200, await tradesView());
         if (route === "GET /api/session") return json(res, 200, await buildSession());
 
         if (req.method === "POST") {
