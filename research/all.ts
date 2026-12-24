@@ -9,6 +9,8 @@ const steps: Record<string, string[]> = {
   "3-after-a-drop": ["react.ts", "--holdout"],
   "3-after-a-drop-on-chain": ["react.ts", "--holdout", "--chain"],
   "4-qqq-for-other-stocks": ["proxy.ts"],
+  "5-results-nights": ["results.ts"],
+  "5-results-nights-on-chain": ["results.ts", "--chain"],
   "token-tracking": ["tracking.ts"],
   "token-tracking-on-chain": ["tracking.ts", "--chain"],
 };

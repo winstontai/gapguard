@@ -51,3 +51,8 @@ export const RULES: Rule[] = [
   ]),
   { name: "earnings nights", family: "earnings", shares: (s) => s.map((x) => (x.earnings ? 1 : 0)) },
 ];
+
+/** Printed by select.ts. */
+export const CHOSEN = "sized to the 25th percentile (half-life 5, gaps and days)";
+/** Added after the result above it was known: the same forecast as a yes or no, which is easier to ask a person about. */
+export const SHIPPED = "riskiest 20% (half-life 5, gaps and days)";
