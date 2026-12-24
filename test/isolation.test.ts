@@ -33,7 +33,7 @@ const { port } = await vi.hoisted(async () => {
 });
 
 import { notifyUser } from "../src/alerts.js";
-import { listBrokerAccounts, saveAccounts } from "../src/brokerage/store.js";
+import { listBrokerAccounts, removeAccounts, removeMissingAccount, saveAccounts } from "../src/brokerage/store.js";
 import { createGapMonitor } from "../src/market/monitor.js";
 import { addHolding, clearHoldings, finishHedge, getDb, getRollingHedgeUsd, insertHedge, insertHedgeStep, listHedgeSteps, listHoldings, listPendingHedges, removeHolding, settleHedgeStep } from "../src/portfolio/db.js";
 import { protectionPerUser } from "../src/protection/engine.js";
@@ -226,6 +226,9 @@ describe("two people on one copy", () => {
     expect(runAsUser(benId, listHoldings).map((h) => [h.ticker, h.shares])).toContainEqual(["QQQ", 4]);
     expect(runAsUser(anaId, listHoldings).map((h) => h.ticker)).not.toContain("QQQ");
     runAsUser(benId, () => saveAccounts("moomoo", []));
+    expect(runAsUser(anaId, () => removeMissingAccount("joint"))).toBe(false);
+    expect(runAsUser(benId, listBrokerAccounts)).toMatchObject([{ missing: true }]);
+    runAsUser(benId, () => removeAccounts("moomoo"));
   });
 
   it("only the owner can use the owner's personal broker key", async () => {

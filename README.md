@@ -235,7 +235,11 @@ SnapTrade also offers Moomoo, for US and Canadian accounts only. Use one route, 
   is depends on the broker, so each account shows its own "as of" time.
 - **If a read fails**, the last known holdings stay in place and the dashboard says so.
 - **Disconnecting** Moomoo is a button on the dashboard. Other brokers are disconnected in the SnapTrade
-  dashboard, and their holdings disappear here at the next sync.
+  dashboard, and their holdings disappear here at the next sync, except after the last one (see below).
+- **If the broker's list comes back without an account**, that can be a fault on their side, so its last known
+  holdings stay. The account is marked as possibly out of date, you get one alert, automatic protection asks before
+  acting on it, and a **Remove** button appears. A SnapTrade account goes by itself only when its connection was deleted
+  while others are still listed. If you disconnect your last broker there, press **Remove** here.
 - **Where the moomoo sign-in is kept:** encrypted in the database. The key is in `data/secret.key`, readable only by
   your user account and gitignored, so a copy of the database alone gives nothing away.
 - **With accounts on,** everyone can connect their own moomoo. A SnapTrade Personal key reaches its owner's accounts, so
