@@ -226,7 +226,7 @@
     <section class="panel" aria-label="Permission">
         <fieldset id="modes" hidden>
           <legend><h2>What Gap Guard may do</h2></legend>
-          <label class="mode"><input type="radio" name="mode" value="approve" />Ask me first<span>It suggests a hedge and waits for your yes.</span></label>
+          <label class="mode"><input type="radio" name="mode" value="approve" />Ask me first<span>It suggests a hedge before a risky night and waits for your yes.</span></label>
           <label class="mode"><input type="radio" name="mode" value="auto" />Act on its own<span>It opens and closes hedges within your limits, without asking.</span></label>
           <label class="mode"><input type="radio" name="mode" value="off" />Only watch<span>It shows you the moves and never suggests a hedge.</span></label>
         </fieldset>
@@ -240,7 +240,8 @@
               <label>Most per hedge ($)<input name="maxUsdPerHedge" type="number" min="1" step="any" required /></label>
               <label>Most per day ($)<input name="maxDailyUsd" type="number" min="1" step="any" required /></label>
               <label>Most open at once ($)<input name="maxOpenUsd" type="number" min="1" step="any" required /></label>
-              <label>Step in after a drop of (%)<input name="gapAlertThresholdPct" type="number" min="0.1" step="any" required /></label>
+              <label>Alert me after a move of (%)<input name="gapAlertThresholdPct" type="number" min="0.1" step="any" required /></label>
+              <label>Nights to hedge<select name="nights"><option value="risky">Riskier than usual (about 1 in 5)</option><option value="every">Every night</option></select></label>
               <label>Share of a holding to hedge (%)<input name="hedgePct" type="number" min="1" max="100" step="any" required /></label>
             </div>
             <button class="main">Save limits</button> <button type="button" class="quiet" id="limitsCancel">Cancel</button>

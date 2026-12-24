@@ -22,7 +22,8 @@
     "fork:wallets": "tsx scripts/fork-wallets.ts",
     "fork:refusals": "tsx scripts/fork-refusals.ts",
     "backtest": "tsx scripts/backtest.ts",
-    "backtest:protection": "tsx scripts/backtest-protection.ts",
+    "research:fetch": "tsx research/fetch.ts",
+    "research": "tsx research/all.ts",
     "demo": "tsx scripts/demo.ts"
   },
   "dependencies": {

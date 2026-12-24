@@ -23,6 +23,8 @@ vi.hoisted(() => {
   });
 });
 
+vi.mock("../src/wallet/localCopy.js", () => ({ isLocalCopy: async () => true, assertLocalCopy: async () => {} }));
+
 import { currentHedgeWallet, hedgeWalletAt, hedgeWalletMode } from "../src/hedge/wallets.js";
 import { addHolding, getDb } from "../src/portfolio/db.js";
 import { OWNER_ID, runAsUser } from "../src/users/context.js";

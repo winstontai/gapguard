@@ -1,18 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { telegramEnv } from "./app.js";
-import { app, world, weekend, reopen, proposal, shorts, SATURDAY, MINUTE } from "./weekend.js";
+import { app, world, weekend, reopen, proposal, shorts, MORNING, EVENING, MINUTE } from "./weekend.js";
 
 describe("Telegram", () => {
   it("delivers the alert, the question, the answer and the closing, and ignores strangers", async () => {
     await weekend(telegramEnv);
-    await app.start(SATURDAY);
+    await app.start(MORNING);
     const heard = (what: RegExp) => app.until(`a message matching ${what}`, () => world.messages.find((m) => what.test(m.text)));
     await heard(/Gap Guard started/);
 
     world.prices.QQQX = 480;
-    await app.setClock(SATURDAY + MINUTE);
+    await app.setClock(EVENING);
     await heard(/Gap alert: QQQX/);
-    const id = /\/approve (\d+)/.exec((await heard(/Hedge QQQ\?/)).text)![1];
+    const id = /\/approve (\d+)/.exec((await heard(/Hedge QQQ until the next open\?/)).text)![1];
 
     world.say(`/approve ${id}`, 666);
     await app.settle();
@@ -41,11 +41,11 @@ describe("Telegram", () => {
 
   it("resends a gap alert that Telegram didn't take", async () => {
     await weekend(telegramEnv);
-    await app.start(SATURDAY);
+    await app.start(MORNING);
     await app.until("the start message", () => world.messages[0]);
     world.down.telegram = true;
     world.prices.QQQX = 480;
-    await app.setClock(SATURDAY + MINUTE);
+    await app.setClock(EVENING);
     await app.settle();
     world.down.telegram = false;
     await app.until("the alert", () => world.messages.find((m) => /Gap alert/.test(m.text)));
@@ -53,11 +53,11 @@ describe("Telegram", () => {
 
   it("keeps protecting when the bot token is wrong", async () => {
     await weekend((w) => ({ ...telegramEnv(w), TELEGRAM_BOT_TOKEN: "1:wrong" }));
-    await app.start(SATURDAY);
+    await app.start(MORNING);
     await app.settle();
     expect(app.exitCode).toBeNull();
     world.prices.QQQX = 480;
-    await app.setClock(SATURDAY + MINUTE);
+    await app.setClock(EVENING);
     await proposal();
   });
 });

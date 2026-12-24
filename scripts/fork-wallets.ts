@@ -4,13 +4,14 @@
  *
  *   surfpool start --network mainnet
  *   RUN_MODE=mainnet-live SOLANA_RPC_URL=http://127.0.0.1:8899 SOLANA_WS_URL=ws://127.0.0.1:8900 \
- *   DATABASE_PATH=$(mktemp -d)/fork.sqlite npx tsx scripts/fork-wallets.ts approve|away|limited|cancel-open
+ *   DATABASE_PATH=$(mktemp -d)/fork.sqlite npx tsx scripts/fork-wallets.ts approve|away|limited|cancel-open|night-approve|night-limited
  */
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { recordHedge } from "../src/hedge/executor.js";
 import { USDC_MINT } from "../src/hedge/jupiter.js";
 import { hedgeWalletMode, readHedgeAccounts } from "../src/hedge/wallets.js";
 import { getDb, listPendingHedges } from "../src/portfolio/db.js";
+import { Protection } from "../src/protection/engine.js";
 import { SettingsStore } from "../src/settings.js";
 import { pendingApproval } from "../src/wallet/approvals.js";
 import { getRawTokenBalance } from "../src/wallet/balances.js";
@@ -123,7 +124,56 @@ if (part === "approve" || part === "away") {
   await hedge("unwind", "all");
   const closed = await loan();
   check(closed.debt === 0 && closed.collateral < 0.01 && person.asked.length >= 1, "and the user closes it from the same wallet, by approving");
-} else throw new Error("say which part: approve, away, limited or cancel-open");
+} else if (part === "night-approve" || part === "night-limited") {
+  // The hedging rule itself, for one risky night: it opens at the close and closes at the reopening.
+  settings.update({ maxUsdPerHedge: SIZE });
+  if (part === "night-limited") {
+    const plan = await post("limited/plan", { hedgeUsd: SIZE });
+    await post("limited/create", { hedgeUsd: SIZE, usdc: plan.suggestedUsdc, stocks: plan.stocks });
+  }
+  let later = 0;
+  const closeAt = Date.now() + 5 * 60_000;
+  const night = { closeAt, reopenAt: closeAt + 17 * 3_600_000 };
+  const told: string[] = [];
+  const protection = new Protection(settings, {
+    available: true,
+    now: () => Date.now() + later,
+    session: () => night,
+    risk: async () => ({ sizePct: 2, calmerPct: 95, risky: true }),
+    staleAccounts: () => new Set(),
+    notify: async (text) => told.push(text),
+  });
+  person.asked.length = 0;
+  if (part === "night-approve") {
+    await refused(async () => protection.setMode("auto"), /confirm every transaction/, "it can't act on its own with a wallet that has to be asked");
+    protection.setMode("approve");
+    await protection.tick();
+    const [open] = protection.proposalsView();
+    check(open !== undefined && (await loan()).debt === 0, "it asks at the close, and opens nothing by itself");
+    await protection.approve(open!.id);
+    check(person.asked.length === 1 && (await loan()).debt > 0, "a yes opens it, once the wallet approved");
+    later = 18 * 3_600_000;
+    await protection.tick();
+    const close = protection.proposalsView().find((p) => p.side === "unwind");
+    check(close !== undefined && (await loan()).debt > 0, "at the reopening it asks to close, and the hedge stays open until then");
+    await protection.approve(close!.id);
+    check(person.asked.length === 2, "closing asks the wallet once more");
+  } else {
+    protection.setMode("auto");
+    person.asked.length = 0;
+    person.away = true;
+    await protection.tick();
+    check((await loan()).debt > 0, "it opens at the close with nobody there");
+    later = 18 * 3_600_000;
+    await protection.tick();
+    check(person.asked.length === 0, "it closes without asking either");
+  }
+  const after = await loan();
+  check(after.debt === 0 && after.collateral < 0.01, "the hedge is closed and the security is back");
+  await protection.tick();
+  check(protection.proposalsView().length === 0, "and nothing is left to answer");
+  console.log("      told:", told);
+} else throw new Error("say which part: approve, away, limited, cancel-open, night-approve or night-limited");
 
 console.log("steps", getDb().prepare("SELECT h.id, h.side, h.status, group_concat(s.step || ':' || s.status, ' ') AS steps FROM hedge_ledger h LEFT JOIN hedge_steps s ON s.hedge_id = h.id GROUP BY h.id").all());
 process.exit(0);

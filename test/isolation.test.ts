@@ -92,7 +92,7 @@ let stop: () => void;
 
 const store = new SettingsStore();
 const proposal = (ticker: string) => ({
-  sessionEnd: Date.now() + 24 * HOUR, ticker, xstockTicker: `${ticker}X`, usdAmount: 100, shares: 1, livePrice: 97, refClose: 100, gapPct: -3, reason: "fell", blockedReason: null,
+  side: "open" as const, costUsd: 1, sessionEnd: Date.now() + 24 * HOUR, ticker, xstockTicker: `${ticker}X`, usdAmount: 100, shares: 1, livePrice: 97, refClose: 100, gapPct: -3, reason: "fell", blockedReason: null,
 });
 const hedge = (usdAmount: number, status: "dry-run" | "pending" = "dry-run") => ({
   ts: Date.now(), xstockTicker: "TSLAX", mint: "m", side: "open" as const, usdAmount, priceUsd: 100, gapPctAtHedge: -3, txSignature: null, status, triggeredBy: "manual:web", notes: null,
@@ -327,7 +327,7 @@ describe("what the server refuses", () => {
       ["/api/limits", { maxDailyUsd: 9000 }],
       ["/api/limits", { maxOpenUsd: 900_000 }],
       ["/api/permission", { hedgePct: 90 }],
-      ["/api/limits", { gapAlertThresholdPct: 0.1 }],
+      ["/api/permission", { nights: "every" }],
       ["/api/account/password", { password: "another password entirely" }],
       ["/api/account/two-factor/start", {}],
       ["/api/account/two-factor/stop", {}],

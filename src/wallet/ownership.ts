@@ -46,6 +46,9 @@ export function startOwnershipProof(address: unknown, now = Date.now()): { messa
   return { message };
 }
 
+/** The wallet the user is being asked to sign for, if any. */
+export const walletBeingProved = (): string | undefined => challenges.get(currentUserId())?.owner.toBase58();
+
 /** Saves the wallet as this user's if the signature is right. Each message works once. */
 export function finishOwnershipProof(signature: unknown, walletName: unknown, now = Date.now()): VerifiedWallet {
   const userId = currentUserId();

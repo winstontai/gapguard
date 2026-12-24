@@ -18,6 +18,8 @@ export interface DailyBar {
   sessionStartTs: number;
   open: number | null;
   close: number | null;
+  /** Going ex that day, in dollars. */
+  dividend?: number;
 }
 
 const CHART_BASE_URL = "https://query2.finance.yahoo.com/v8/finance/chart";
@@ -41,6 +43,7 @@ const nyDateFormatter = new Intl.DateTimeFormat("en-CA", {
 interface YahooChartResult {
   meta: { regularMarketPrice?: number; regularMarketTime?: number };
   timestamp?: number[];
+  events?: { dividends?: Record<string, { amount: number; date: number }> };
   indicators?: { quote?: Array<{ open?: Array<number | null>; close?: Array<number | null> }> };
 }
 
@@ -66,6 +69,7 @@ async function requestDailyChart(ticker: string, range: string): Promise<YahooCh
   const url = new URL(`${CHART_BASE_URL}/${encodeURIComponent(ticker)}`);
   url.searchParams.set("interval", "1d");
   url.searchParams.set("range", range);
+  url.searchParams.set("events", "div");
 
   const res = await fetchPatiently(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; GapGuard/0.1)" } });
   if (!res.ok) {
@@ -134,10 +138,13 @@ const dailyBars = shareFor<DailyBar[]>(60_000);
 async function fetchDailyBars(ticker: string, range: string): Promise<DailyBar[]> {
   const result = await fetchDailyChart(ticker, range);
   const quote = result.indicators?.quote?.[0];
+  const day = (sec: number) => nyDateFormatter.format(new Date(sec * 1000));
+  const dividends = new Map(Object.values(result.events?.dividends ?? {}).map((d) => [day(d.date), d.amount]));
   return (result.timestamp ?? []).map((t, i) => ({
-    date: nyDateFormatter.format(new Date(t * 1000)),
+    date: day(t),
     sessionStartTs: t * 1000,
     open: quote?.open?.[i] ?? null,
     close: quote?.close?.[i] ?? null,
+    dividend: dividends.get(day(t)) ?? 0,
   }));
 }

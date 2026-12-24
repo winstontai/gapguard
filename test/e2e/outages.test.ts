@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { app, world, weekend, reopen, state, proposal, shorts, closedTrade, SATURDAY, MINUTE } from "./weekend.js";
+import { app, world, weekend, reopen, state, proposal, shorts, closedTrade, MORNING, EVENING, MINUTE } from "./weekend.js";
 
 describe("when a service goes down", () => {
   it("proposes nothing without prices, and carries on when they return", async () => {
     await weekend();
-    await app.start(SATURDAY);
+    await app.start(MORNING);
     await app.until("holdings", async () => (await state()).holdings[0]);
     world.down.prices = true;
     world.prices.QQQX = 480;
-    await app.setClock(SATURDAY + MINUTE);
+    await app.setClock(EVENING);
     await app.settle();
     const s = await state();
     expect(s.proposals).toEqual([]);
@@ -19,9 +19,9 @@ describe("when a service goes down", () => {
 
   it("keeps an open hedge through a price outage at the reopening, then closes it", async () => {
     await weekend();
-    await app.start(SATURDAY);
+    await app.start(MORNING);
     world.prices.QQQX = 480;
-    await app.setClock(SATURDAY + MINUTE);
+    await app.setClock(EVENING);
     await app.post("/api/proposals/approve", { id: (await proposal()).id });
 
     world.down.prices = true;
@@ -35,7 +35,7 @@ describe("when a service goes down", () => {
 
   it("keeps the last known holdings when the broker is down, and asks even on Auto", async () => {
     await weekend();
-    await app.start(SATURDAY);
+    await app.start(MORNING);
     await app.until("holdings", async () => (await state()).holdings[0]);
     await app.post("/api/permission", { mode: "auto" });
     world.down.broker = true;
@@ -45,7 +45,7 @@ describe("when a service goes down", () => {
     expect(s.brokerage.error).toBeTruthy();
 
     world.prices.QQQX = 480;
-    await app.setClock(SATURDAY + MINUTE);
+    await app.setClock(EVENING);
     expect((await proposal()).blockedReason).toMatch(/couldn't be read/);
     expect(await shorts()).toEqual([]);
   });

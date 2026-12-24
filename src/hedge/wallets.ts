@@ -79,9 +79,24 @@ export async function readHedgeAccounts(mints: string[]): Promise<{ address: str
   return Promise.all(hedgeAddresses().map(async (address) => ({ address, account: await getKaminoAccount(address, mints) })));
 }
 
-/** Whether any of this user's wallets still has a loan, or security with the lender. */
-export async function hasOpenLoan(): Promise<boolean> {
-  return (await readHedgeAccounts([])).some(({ account }) => account.debtUsd > 0.01 || account.collateralUsd > 0.01);
+/** This user's wallets that still have a loan, or security with the lender. */
+async function walletsWithLoan(): Promise<string[]> {
+  return (await readHedgeAccounts([])).filter(({ account }) => account.debtUsd > 0.01 || account.collateralUsd > 0.01).map((a) => a.address);
+}
+
+export const hasOpenLoan = async (): Promise<boolean> => (await walletsWithLoan()).length > 0;
+
+/**
+ * Refuses to change the paying wallet while a hedge is open in another, because only that one can close it.
+ * Going back to a wallet that has an open hedge is always allowed, so there is always a way to close it.
+ */
+export async function assertCanPayFrom(address: unknown): Promise<void> {
+  if (verifiedWallet()?.address === address) return;
+  const open = await walletsWithLoan();
+  if (open.length === 0) return;
+  const separate = listLimitedWallets();
+  if (open.some((a) => (separate.find((w) => w.address === a)?.ownerAddress ?? a) === address)) return;
+  throw new RiskLimitError("close your open hedges before changing the wallet that pays for them");
 }
 
 /** The wallet to close a hedge from: the one that owes this xStock, or failing that one with security left to take back. */

@@ -1,7 +1,8 @@
 import { config, isLiveMode } from "../config.js";
 import { getShortContext } from "../hedge/kamino.js";
 import { toRawCeil } from "../hedge/shortMath.js";
-import { hasOpenLoan, hedgeWalletMode } from "../hedge/wallets.js";
+import { isHedgeRunning, withHedgeLock } from "../hedge/journal.js";
+import { assertCanPayFrom, hasOpenLoan, hedgeWalletMode } from "../hedge/wallets.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
 import { USDC_MINT } from "../hedge/jupiter.js";
 import { logger } from "../logger.js";
@@ -22,7 +23,8 @@ import {
   takeFromLimitedWallet,
   type LimitPlan,
 } from "../wallet/limitedWallet.js";
-import { finishOwnershipProof, forgetVerifiedWallet, startOwnershipProof, verifiedWallet } from "../wallet/ownership.js";
+import { finishOwnershipProof, forgetVerifiedWallet, startOwnershipProof, verifiedWallet, walletBeingProved } from "../wallet/ownership.js";
+import { isLocalCopy } from "../wallet/localCopy.js";
 import { readUserWalletBalance } from "../wallet/userWallet.js";
 import { PublicKey } from "@solana/web3.js";
 import { resolveTicker } from "../xstocks/resolver.js";
@@ -71,6 +73,17 @@ async function makePlan(hedgeUsd: number): Promise<LimitPlan & { atRiskUsd: numb
   };
 }
 
+/** Real money waits until the owner of the project decides that this is ready for it. */
+async function assertSeparateWalletAllowed(): Promise<void> {
+  if (!(await isLocalCopy())) throw new RiskLimitError("the separate wallet isn't available with real money yet, because it needs more testing first. Your own wallet can pay, and asks you each time");
+}
+
+/** Changing who pays can't overlap with a hedge, which would then be left in a wallet nobody is asked about. */
+function betweenHedges<T>(fn: () => Promise<T>): Promise<T> {
+  if (isHedgeRunning()) throw new RiskLimitError("a hedge is being opened or closed right now. Try again when it is done");
+  return withHedgeLock(fn);
+}
+
 async function overview(): Promise<unknown> {
   const mode = hedgeWalletMode();
   if (!isLiveMode) return { mode };
@@ -88,6 +101,7 @@ async function overview(): Promise<unknown> {
   return {
     mode,
     verified: verifiedWallet(),
+    separateAvailable: await isLocalCopy(),
     refillHours: wallets.some((w) => w.status === "active") ? await refillHours() : undefined,
     // Cancelled ones only matter while there is something to take out.
     limited: wallets.filter((w) => w.status !== "cancelled" || w.usdc >= 0.01),
@@ -104,16 +118,21 @@ export async function handleWalletRoute(route: string, body: Body): Promise<unkn
 
   switch (route) {
     case "POST /api/wallet/prove/start":
-      if (verifiedWallet() && verifiedWallet()?.address !== body.address && (await hasOpenLoan())) {
-        throw new RiskLimitError("close your open hedges before changing the wallet that pays for them");
-      }
+      await assertCanPayFrom(body.address);
       return startOwnershipProof(body.address);
     case "POST /api/wallet/prove/finish":
-      return finishOwnershipProof(body.signature, body.wallet);
+      return betweenHedges(async () => {
+        const address = walletBeingProved();
+        // Asked again, because a hedge may have been opened since the message was made.
+        if (address) await assertCanPayFrom(address);
+        return finishOwnershipProof(body.signature, body.wallet);
+      });
     case "POST /api/wallet/forget":
-      if (currentLimitedWallet() || (await hasOpenLoan())) throw new RiskLimitError("close your open hedges and cancel the separate wallet first");
-      forgetVerifiedWallet();
-      return { forgotten: true };
+      return betweenHedges(async () => {
+        if (currentLimitedWallet() || (await hasOpenLoan())) throw new RiskLimitError("close your open hedges and cancel the separate wallet first");
+        forgetVerifiedWallet();
+        return { forgotten: true };
+      });
 
     case "POST /api/wallet/approval":
       return { pending: pendingApproval(body.address, body.page) };
@@ -125,10 +144,12 @@ export async function handleWalletRoute(route: string, body: Body): Promise<unkn
       return { declined: true };
 
     case "POST /api/wallet/limited/plan": {
+      await assertSeparateWalletAllowed();
       const { atRiskUsd: worst, suggestedUsdc, stocks } = await makePlan(amountIn(body.hedgeUsd ?? DEFAULT_HEDGE_USD, 10, MAX_HEDGE_USD, "The hedge size"));
       return { stocks, atRiskUsd: worst, suggestedUsdc, refillHours: await refillHours(), sol: (RENT_LAMPORTS + FEE_LAMPORTS) / 1e9 };
     }
     case "POST /api/wallet/limited/create": {
+      await assertSeparateWalletAllowed();
       const plan = await makePlan(amountIn(body.hedgeUsd, 10, MAX_HEDGE_USD, "The hedge size"));
       // The user agreed to limits for these stocks, and has to see them again if they would change.
       if (!Array.isArray(body.stocks) || body.stocks.join() !== plan.stocks.join()) throw new RiskLimitError("your stocks changed since you looked at the limits. Open this again to see the new ones");
@@ -137,6 +158,7 @@ export async function handleWalletRoute(route: string, body: Body): Promise<unkn
       return { address };
     }
     case "POST /api/wallet/limited/add":
+      await assertSeparateWalletAllowed();
       return { signature: await addToLimitedWallet(toRawCeil(amountIn(body.usdc, 1, 100_000, "The amount to move"), 6)) };
     case "POST /api/wallet/limited/take":
       return { signature: await takeFromLimitedWallet(Number(body.id), body.usdc === "all" ? "all" : toRawCeil(amountIn(body.usdc, 0.01, 1_000_000, "The amount to move"), 6)) };

@@ -321,11 +321,12 @@
       const started = hedging.limited.some((w) => w.status === "creating");
       out.unshift(
         p(`${current.wallet.name} pays for your hedges and asks you each time: once to open one, and once more to close it.`),
-        p("A hedge stays open until you approve closing it. Keep this page open around the market's opening so your wallet can ask.", true));
-      out.push(el("div", { className: "actions" }, button(started ? "Finish the separate wallet" : "Let it act while I'm away", setUpLimited), button("Stop using this wallet", () =>
+        p("A hedge stays open until you approve closing it. Keep this page open around the market's opening so your wallet can ask.", true),
+        hedging.separateAvailable ? null : p("Gap Guard can't act on its own with real money yet. That needs a separate wallet, which is still being tested.", true));
+      out.push(el("div", { className: "actions" }, hedging.separateAvailable ? button(started ? "Finish the separate wallet" : "Let it act while I'm away", setUpLimited) : null, button("Stop using this wallet", () =>
         run(() => page.api("/api/wallet/forget", {}), "This wallet no longer pays for hedges."))));
     }
-    return out;
+    return out.filter(Boolean);
   }
 
   /* ---------- drawing ---------- */
