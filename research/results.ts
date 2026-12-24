@@ -72,6 +72,17 @@ if (!CHAIN) {
 compare("Token prices, all four", tokenRows, [0, 1, 2, 3]);
 compare("Token prices, NVDA and TSLA", tokenRows, companies);
 
+console.log("\nHedging half the holding, the app's default, against all of it (token prices, all four)");
+console.table(
+  [...rules, RULES.find((r) => r.name === "always")!].flatMap((rule) =>
+    [1, 0.5].map((part) => {
+      const rows = tokenRows(rule).map((list) => list.map((r) => ({ ...r, share: r.share * part })));
+      const total = average(rows.map(score));
+      return { rule: rule.name, "of the holding": p1(part), "ES5 removed": p1(total.reduction), "95% interval": span(resample(rows, 1000).map((d) => d.reduction), p1), "given up, bps": bps(total.givenUpBps) };
+    })
+  )
+);
+
 if (!CHAIN) {
   console.log("\nHow well the app sees results nights coming, and how much they matter");
   const usual = (xs: Session[]) => p1(xs.reduce((a, s) => a + Math.abs(s.gap), 0) / xs.length);
