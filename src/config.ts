@@ -1,6 +1,15 @@
 import "dotenv/config";
 import { z } from "zod";
 
+/** Swaps and prices come from here, so nobody on the network may read or change them. */
+const secureUrl = z
+  .string()
+  .url()
+  .refine((value) => {
+    const { protocol, hostname } = new URL(value);
+    return protocol === "https:" || (protocol === "http:" && ["127.0.0.1", "localhost"].includes(hostname));
+  }, "must be an https:// address");
+
 const runModeSchema = z.enum(["devnet", "mainnet-dry-run", "mainnet-live"]);
 
 const envSchema = z
@@ -17,8 +26,8 @@ const envSchema = z
     TELEGRAM_OWNER_CHAT_ID: z.string().default(""),
     DATABASE_PATH: z.string().default("./data/gapguard.sqlite"),
     WEB_PORT: z.coerce.number().int().positive().default(8788),
-    JUPITER_PRICE_BASE_URL: z.string().url().default("https://lite-api.jup.ag/price/v3"),
-    JUPITER_SWAP_BASE_URL: z.string().url().default("https://lite-api.jup.ag/swap/v1"),
+    JUPITER_PRICE_BASE_URL: secureUrl.default("https://lite-api.jup.ag/price/v3"),
+    JUPITER_SWAP_BASE_URL: secureUrl.default("https://lite-api.jup.ag/swap/v1"),
     JUPITER_API_KEY: z.string().optional().default(""),
     KAMINO_XSTOCKS_MARKET: z.string().default("5wJeMrUYECGq41fxRESKALVcHnNX26TAWy4W98yULsua"),
     // LTV a short is opened at. The hard 0.6 ceiling is deliberate: a weekend gap can't be hedged

@@ -92,7 +92,7 @@ export class Protection {
       const settings = this.settingsStore.get();
       if (settings.paused) return;
 
-      await this.closeDue(now, settings);
+      await this.closeDue(now);
 
       const market = this.deps.market();
       if (market.isOpen || settings.protectionMode === "off") {
@@ -297,7 +297,7 @@ export class Protection {
     if (!moveProposal(id, "pending", "executing", this.deps.now(), by)) throw new ProtectionError("This hedge has already been decided.");
     try {
       const amount = Math.min(plan.usdAmount, proposal.usdAmount);
-      const outcome = await this.deps.execute("open", proposal.xstockTicker, amount, settings, by === "user" ? "approved" : "auto");
+      const outcome = await this.deps.execute("open", proposal.xstockTicker, amount, () => this.settingsStore.get(), by === "user" ? "approved" : "auto");
       moveProposal(id, "executing", "executed", this.deps.now(), by);
       return outcome;
     } catch (err) {
@@ -320,7 +320,7 @@ export class Protection {
    * Closes hedges protection opened once their market has reopened. If the app wasn't running at the
    * reopening, that is the first check after it starts again.
    */
-  private async closeDue(now: number, settings: Settings): Promise<void> {
+  private async closeDue(now: number): Promise<void> {
     for (const xstockTicker of listHedgedTickers()) {
       try {
         const { protection, total } = protectionShortShares(listHedgeFillsBetween(xstockTicker, 0, now + 1));
@@ -328,7 +328,7 @@ export class Protection {
         const { livePrice, underlyingTicker } = await this.deps.gap(xstockTicker);
         if (protection * livePrice < DUST_USD) continue;
         const amount = total - protection < 1e-6 ? "all" : protection * livePrice;
-        const outcome = await this.deps.execute("unwind", xstockTicker, amount, settings, "auto:reopen");
+        const outcome = await this.deps.execute("unwind", xstockTicker, amount, () => this.settingsStore.get(), "auto:reopen");
         logger.info({ xstockTicker, usdAmount: outcome.usdAmount }, "hedge closed after the reopening");
         await this.deps.notify(`*${outcome.live ? "" : "Simulated: "}closed the ${underlyingTicker} hedge*\nThe market has reopened. Bought back ${usd(outcome.usdAmount)} at ${usd(outcome.priceUsd)}.`);
       } catch (err) {

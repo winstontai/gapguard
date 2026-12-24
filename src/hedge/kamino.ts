@@ -143,6 +143,8 @@ export interface ShortContext {
   availableQty: number;
   /** Debt-side risk multiplier for this xStock against USDC collateral, e.g. 1.66 means $100 of debt counts as $166. */
   borrowFactor: number;
+  /** What Kamino itself values one xStock at. */
+  oraclePriceUsd: number;
   account: KaminoAccount;
 }
 
@@ -163,6 +165,7 @@ export async function getShortContext(owner: string, xstockMint: string, decimal
     notBorrowableReason,
     availableQty: reserve.getLiquidityAvailableAmount().toNumber() / 10 ** decimals,
     borrowFactor,
+    oraclePriceUsd: reserve.getOracleMarketPrice().toNumber(),
     account: await readAccount(market, owner, [xstockMint]),
   };
 }
