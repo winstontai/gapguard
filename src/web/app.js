@@ -343,6 +343,7 @@ function renderGuard(s, stocks) {
     const unknown = openTrades.some((list) => list.length === 0), byHand = openTrades.flat().some((t) => t.openedBy !== "auto" && t.openedBy !== "approved");
     now = `Holding ${holding.length === 1 ? "a hedge" : "hedges"} on ${names(holding.map((p) => stockName(p.ticker)))}`; stage = 2;
     why = unknown ? "Couldn't check who opened " + (holding.length === 1 ? "it" : "them") + ". A hedge you opened yourself stays open until you close it."
+      : s.walletMode === "approve" ? "It stays open until you approve closing it in your wallet. Keep this page open around the market's opening so your wallet can ask."
       : byHand ? "Hedges you opened yourself stay open until you close them. Ones it opened close when the market reopens." : `${holding.length === 1 ? "The hedge closes by itself" : "The hedges close by themselves"} when the market reopens, ${next}.`;
   } else if (s.market.isOpen) {
     now = "Checking tonight's risk"; stage = 0;
