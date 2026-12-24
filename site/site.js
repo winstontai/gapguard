@@ -4,21 +4,22 @@
   var C = 280;
   function at(hour, r) { var a = (hour / 168) * 2 * Math.PI; return (C + r * Math.sin(a)).toFixed(1) + " " + (C - r * Math.cos(a)).toFixed(1); }
   function arc(from, to, r) { return "M" + at(from, r) + "A" + r + " " + r + " 0 " + (to - from > 84 ? 1 : 0) + " 1 " + at(to, r); }
-  function line(hour, r1, r2, color, width) { return '<path d="M' + at(hour, r1) + "L" + at(hour, r2) + '" stroke="' + color + '" stroke-width="' + width + '"/>'; }
-  var html = '<g fill="none"><circle cx="280" cy="280" r="205" stroke="#0d3a4f" stroke-width="34"/><circle cx="280" cy="280" r="160" stroke="#174b60"/>';
-  for (var h = 0; h < 168; h += 3) html += line(h, 232, h % 24 ? 238 : 250, h % 24 ? "#2b8aa6" : "#6fe7ff", h % 24 ? 1.5 : 2.5);
-  for (var d = 0; d < 5; d++) html += '<path class="open" d="' + arc(d * 24 + 9.5, d * 24 + 16, 205) + '" stroke-width="34"/>';
+  var html = '<g fill="none" stroke-width="22"><circle cx="280" cy="280" r="215" stroke="#232a36"/>';
+  // The rounded ends add this many hours to each side, so the arc is drawn shorter to stay to scale.
+  var cap = (11 / 215 / (2 * Math.PI)) * 168;
+  for (var d = 0; d < 5; d++) html += '<path stroke="#a4c4f4" stroke-linecap="round" d="' + arc(d * 24 + 9.5 + cap, d * 24 + 16 - cap, 215) + '"/>';
   html += "</g>";
   ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].forEach(function (name, i) {
-    var p = at(i * 24 + 12, 264).split(" ");
+    var p = at(i * 24 + 12.75, 258).split(" ");
     html += '<text x="' + p[0] + '" y="' + p[1] + '">' + name + "</text>";
   });
   var parts = {};
   new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false })
     .formatToParts(new Date()).forEach(function (p) { parts[p.type] = p.value; });
   var now = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(parts.weekday) * 24 + (Number(parts.hour) % 24) + Number(parts.minute) / 60;
-  var label = at(now, 146).split(" ");
-  html += '<g class="now">' + line(now, 178, 232, "#fff", 4) + "</g>" + '<text x="' + label[0] + '" y="' + label[1] + '" style="fill:#fff">Now</text>';
+  var label = at(now, 172).split(" ");
+  var dot = at(now, 215).split(" ");
+  html += '<circle cx="' + dot[0] + '" cy="' + dot[1] + '" r="8" fill="#fff" stroke="#10141b" stroke-width="4"/><text x="' + label[0] + '" y="' + label[1] + '" style="fill:#fff">Now</text>';
   document.getElementById("dial").innerHTML = html;
 })();
 
