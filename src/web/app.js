@@ -287,7 +287,7 @@ function renderTrades() {
       <div><b>${esc(t.ticker)}</b>${tag}<div class="soft small">${esc(time)}. ${whoRan(t)}.${tx(t.openTx, "Opening transaction")}${tx(t.closeTx, "Closing transaction")}</div></div>
       <div class="right move">${known(t.movePct) ? pct(t.movePct) : "No price"}<div class="soft small">${esc(t.ticker)} moved</div></div>
       <div class="right size">${usd(t.usdAmount)}<div class="soft small">hedged</div></div>
-      <div class="right">${known(t.pnlUsd) ? `<span class="result ${tone(t.pnlUsd)}">${signed(t.pnlUsd)}</span>` : `<span class="soft">No price</span>`}<div class="soft small">${t.status === "open" ? "so far" : t.pnlUsd < 0 ? "loss" : "profit"}</div></div>
+      <div class="right">${known(t.pnlUsd) ? `<span class="result ${tone(t.pnlUsd)}">${signed(t.pnlUsd)}</span>` : `<span class="soft">No price</span>`}<div class="soft small">${t.status === "open" ? "so far" : t.pnlUsd <= -0.005 ? "loss" : t.pnlUsd >= 0.005 ? "profit" : "even"}</div></div>
     </li>`;
   }).join(""));
 }
