@@ -28,16 +28,22 @@ import { verifiedWallet } from "./ownership.js";
 
 /*
  * A smart wallet (Swig, on Solana) that is separate from the user's own. The user owns it. Gap Guard gets
- * a key to it that Solana itself holds to a few programs and a daily amount per token, so a stolen key
+ * a key to it that Solana itself holds to a few programs and an amount per token and period, so a stolen key
  * can't do more than that either.
  *
  * What the rules can't do is say where a swap pays out: a thief with Gap Guard's key could swap up to the
- * daily limits into an account of their own. That is the worst case the dashboard tells the user.
+ * limits into an account of their own. That is the worst case the dashboard tells the user.
  */
 
 const SECRET = "limited-wallet";
 const OWNER_ROLE = 0;
-const SLOTS_PER_DAY = 216_000n;
+/**
+ * How long until a limit refills. Solana counts in slots, and they are getting faster: 400 ms for years, about
+ * 217 ms in December 2026. This is 36 hours at that speed, and still a full day at 144 ms.
+ */
+export const REFILL_SLOTS = 600_000n;
+/** For when the network doesn't say how fast it is. */
+const USUAL_SLOT_MS = 217;
 const WALLET_PDA_SEED = "swig-wallet-address";
 const SWIG_PROGRAM = new PublicKey("swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB");
 /** Lending, its reward accounts, swaps, and opening token accounts. Nothing that transfers directly. */
@@ -61,7 +67,7 @@ export interface LimitedWalletRow {
   ownerAddress: string;
   signerAddress: string;
   hedgeUsd: number;
-  /** Token mint to the most it may spend a day, in base units. */
+  /** Token mint to the most it may spend until the limit refills, in base units. */
   limits: Record<string, string>;
   status: "creating" | "active" | "cancelled";
 }
@@ -77,6 +83,15 @@ function rows(where: string, ...params: unknown[]): LimitedWalletRow[] {
     .all(currentUserId(), ...params) as (Omit<LimitedWalletRow, "limits"> & { limits: string })[];
   return found.map((r) => ({ ...r, limits: JSON.parse(r.limits) as Record<string, string> }));
 }
+
+/** How long a slot takes now, averaged over the last hour. */
+export async function slotMs(): Promise<number> {
+  const samples = await getConnection().getRecentPerformanceSamples(60).catch(() => []);
+  const [seconds, slots] = samples.reduce(([s, n], x) => [s + x.samplePeriodSecs, n + x.numSlots], [0, 0]);
+  return slots > 0 ? (seconds * 1000) / slots : USUAL_SLOT_MS;
+}
+
+export const refillHours = async (): Promise<number> => (Number(REFILL_SLOTS) * (await slotMs())) / 3_600_000;
 
 /** The one in use, or still being made. */
 export const currentLimitedWallet = (): LimitedWalletRow | null => rows(`status != 'cancelled'`)[0] ?? null;
@@ -122,12 +137,13 @@ export function limitedHedgeWallet(row: LimitedWalletRow): HedgeWallet {
       // Actions.tokenSpend(mint) answers with the first rule of any kind, so look for the one about this token.
       const { actions } = limitedRole(swig, row).actions as unknown as { actions: { tokenControl(mint: PublicKey): SpendController }[] };
       const rule = actions.map((a) => a.tokenControl(new PublicKey(mint))).find((r) => r.isAllowed);
-      if (!rule) return { left: 0n, perDay: 0n };
+      if (!rule) return { left: 0n, limit: 0n, refillsInMs: 0 };
       const { lastReset, window, recurringLimit, spendLimit } = rule;
       // Solana only refills it at the first use after the period ends, so until then the stored amount is out of date.
       const refilled = lastReset !== undefined && window && recurringLimit !== undefined && BigInt(slot) > lastReset + window;
-      const perDay = recurringLimit ?? 0n;
-      return { left: refilled ? perDay : (spendLimit ?? 0n), perDay };
+      const limit = recurringLimit ?? 0n;
+      const slotsToGo = Number((lastReset ?? 0n) + (window ?? 0n) - BigInt(slot));
+      return { left: refilled ? limit : (spendLimit ?? 0n), limit, refillsInMs: Math.max(0, slotsToGo) * (await slotMs()) };
     },
     async sign(txs) {
       for (const { tx } of txs) tx.sign([signer]);
@@ -151,12 +167,12 @@ export function limitedWalletAsOwner(row: LimitedWalletRow): HedgeWallet {
 
 export interface LimitPlan {
   hedgeUsd: number;
-  /** Token mint to the most it may spend a day, in base units. */
+  /** Token mint to the most it may spend until the limit refills, in base units. */
   limits: Record<string, string>;
 }
 
 /**
- * Daily limits that allow one full round trip of a `hedgeUsd` hedge, whichever of these xStocks it is in: put
+ * Limits that allow one full round trip of a `hedgeUsd` hedge, whichever of these xStocks it is in: put
  * up the USDC, sell the borrowed xStock, buy it back and return it. Any other token can't be spent at all.
  *
  * Tying payments to Kamino's own accounts would look tighter but isn't: anyone can repay anyone's loan there,
@@ -173,9 +189,9 @@ export function planLimits(hedgeUsd: number, targetLtv: number, xstocks: { mint:
 function limitedActions(limits: Record<string, string>): Actions {
   let actions = Actions.set();
   for (const programId of ALLOWED_PROGRAMS) actions = actions.programLimit({ programId });
-  actions = actions.solRecurringLimit({ recurringAmount: BigInt(RENT_LAMPORTS), window: SLOTS_PER_DAY });
+  actions = actions.solRecurringLimit({ recurringAmount: BigInt(RENT_LAMPORTS), window: REFILL_SLOTS });
   for (const [mint, amount] of Object.entries(limits)) {
-    actions = actions.tokenRecurringLimit({ mint, recurringAmount: BigInt(amount), window: SLOTS_PER_DAY });
+    actions = actions.tokenRecurringLimit({ mint, recurringAmount: BigInt(amount), window: REFILL_SLOTS });
   }
   return actions.get();
 }
@@ -243,7 +259,7 @@ export async function createLimitedWallet(plan: LimitPlan, usdcBase: bigint): Pr
     { feePayer: owner },
     await getAddAuthorityInstructions(swig, OWNER_ROLE, createEd25519AuthorityInfo(signer.publicKey), limitedActions(plan.limits)),
     [],
-    "Let Gap Guard hedge from the separate wallet, up to the daily limits shown on the page. You can cancel this at any time."
+    "Let Gap Guard hedge from the separate wallet, up to the limits shown on the page. You can cancel this at any time."
   );
   const funding = await buildFor(
     { feePayer: owner },

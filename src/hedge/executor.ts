@@ -121,12 +121,12 @@ async function assertRoomFor(wallet: HedgeWallet, needs: { mint: string; amount:
   for (const { mint, amount } of needs) {
     const left = await wallet.spendable?.(mint);
     if (left === undefined || left.left >= amount) continue;
-    if (left.perDay === 0n) throw new RiskLimitError("the separate wallet wasn't set up for this stock. Take away its access and set it up again to include it");
-    if (left.perDay < amount) {
-      throw new RiskLimitError("this is more than the separate wallet's daily limit ever allows. Hedge less, or take away its access and set it up again with a bigger one");
+    if (left.limit === 0n) throw new RiskLimitError("the separate wallet wasn't set up for this stock. Take away its access and set it up again to include it");
+    if (left.limit < amount) {
+      throw new RiskLimitError("this is more than the separate wallet's limit ever allows. Hedge less, or take away its access and set it up again with a bigger one");
     }
     throw new RiskLimitError(
-      "the separate wallet's daily limit doesn't leave enough room for this. It frees up within a day. " +
+      `the separate wallet's limit doesn't leave enough room for this. It refills in about ${Math.max(1, Math.ceil(left.refillsInMs / 3_600_000))} hours. ` +
         "To close a hedge sooner, cancel the separate wallet and approve the closing yourself"
     );
   }
@@ -181,7 +181,7 @@ async function openShort(
   }
 
   const qtyBase = toRaw(qty, xstock.decimals);
-  // Room to close it again today as well, even if the price has gone up.
+  // Room to close it again before the limit refills as well, even if the price has gone up.
   await assertRoomFor(wallet, [
     { mint: USDC_MINT, amount: depositUsdcBase + toRawCeil(usdAmount * 1.05, USDC_DECIMALS) },
     { mint: xstock.mint, amount: (qtyBase * 202n) / 100n },

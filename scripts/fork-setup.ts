@@ -1,10 +1,13 @@
 /** Shared by the scripts that run on a local copy of mainnet. */
 import { config } from "../src/config.js";
+import { assertLocalCopy } from "../src/wallet/localCopy.js";
 
 // These scripts sign and send transactions, so they must never point at a real cluster.
 if (!["127.0.0.1", "localhost"].includes(new URL(config.SOLANA_RPC_URL).hostname)) {
   throw new Error(`this only runs against a local fork, but SOLANA_RPC_URL is ${config.SOLANA_RPC_URL}`);
 }
+
+await assertLocalCopy();
 
 // A fork freezes each account when it's first touched. Market makers that re-quote every slot refuse to
 // trade against that, so quotes here stick to ordinary liquidity pools. Only these scripts do this.

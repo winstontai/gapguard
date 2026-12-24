@@ -41,8 +41,8 @@ export interface HedgeWallet {
   interactive: boolean;
   /** Turns instructions the owner should sign into ones that work for this wallet. Undefined: they work as they are. */
   wrap?: (ixs: TransactionInstruction[]) => Promise<TransactionInstruction[]>;
-  /** How much of a token it may still spend today, and in a whole day. Undefined if nothing limits it. */
-  spendable?: (mint: string) => Promise<{ left: bigint; perDay: bigint }>;
+  /** How much of a token it may still spend, the whole limit, and when that refills. Undefined if nothing limits it. */
+  spendable?: (mint: string) => Promise<{ left: bigint; limit: bigint; refillsInMs: number }>;
   /** Signs them in order. Throws, with nothing signed that could be used, if the user refuses. */
   sign(txs: BuiltTx[]): Promise<BuiltTx[]>;
 }

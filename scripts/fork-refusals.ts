@@ -127,10 +127,10 @@ for (const [what, op, swap] of [
   check(stolen !== null, `${what}: refused (${stolen})`);
 }
 
-// Over the daily limit, through a program the key may use. The hedge has used most of it already.
-const perDay = BigInt(row.limits[USDC_MINT]!);
+// Over the limit, through a program the key may use. The hedge has used most of it already.
+const limit = BigInt(row.limits[USDC_MINT]!);
 const deposit = (depositUsdcBase: bigint) => lending({ kind: "borrow", xstockMint: qqqx.mint, qtyBase: 1_000_000n, depositUsdcBase });
-await refusedToThief("spending more USDC than the daily limit", ...(await deposit(perDay + 1_000_000n)));
+await refusedToThief("spending more USDC than the limit", ...(await deposit(limit + 1_000_000n)));
 check((await attempt(thiefs, ...(await deposit(20_000_000n)))) === null, "spending less than that works, so it is the limit that refuses");
 
 // The one way to lose SOL: paying for other people's token accounts, until the limit stops it.
@@ -148,12 +148,12 @@ for (let i = 0; i < 12 && !stopped; i++) {
 }
 const wasted = before - (await connection.getBalance(wallet));
 console.log(`      ${stopped?.replace(/\s+/g, " ").slice(0, 260)}`);
-check(/insufficient ?funds/i.test(stopped ?? "") && wasted <= RENT_LAMPORTS, `wasting SOL on other people's accounts stops at the daily limit (${wasted / 1e9} of ${before / 1e9} SOL gone)`);
+check(/insufficient ?funds/i.test(stopped ?? "") && wasted <= RENT_LAMPORTS, `wasting SOL on other people's accounts stops at the limit (${wasted / 1e9} of ${before / 1e9} SOL gone)`);
 check((await attempt(owners, eightAccounts())) === null, "and it is the limit that stops it: the owner still can");
 
 // Selling a stock: more than the limit, or one the wallet wasn't set up for.
 const spyx = resolveTicker("SPYX")!;
-for (const [x, amount, what] of [[qqqx, 100_000_000n, "selling more of a stock than the daily limit"], [spyx, 1_000_000n, "selling a stock without a limit"]] as const) {
+for (const [x, amount, what] of [[qqqx, 100_000_000n, "selling more of a stock than the limit"], [spyx, 1_000_000n, "selling a stock without a limit"]] as const) {
   await giveTokens(row.address, x.mint, Number(amount), xProgram.toBase58());
   const quote = await getQuote(x.mint, USDC_MINT, amount, 300);
   const trial = async (who: HedgeWallet) => {
@@ -164,6 +164,10 @@ for (const [x, amount, what] of [[qqqx, 100_000_000n, "selling more of a stock t
   if (owner !== "null") console.log(`      the owner got ${owner}`);
   check(owner === "null" && stolen !== "null", `${what}: refused (${stolen}), though the owner could`);
 }
+
+// How long until the limits refill, as Solana has it.
+const rule = (await thiefs.spendable!(USDC_MINT));
+check(rule.limit === limit && rule.refillsInMs > 24 * 3_600_000, `the limit refills after more than a day (${(rule.refillsInMs / 3_600_000).toFixed(1)} hours)`);
 
 // Prepared while the key still worked, used after the owner took it away.
 const [late] = await thiefs.sign([await buildFor(thiefs, ...(await lending({ kind: "withdrawCollateral", usdcBase: 1_000_000n })), "")]);

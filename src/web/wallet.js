@@ -237,21 +237,22 @@
   /* ---------- the separate wallet ---------- */
 
   const usd = (n) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const hours = (n) => `${Math.floor(n)} hours`;
   const whole = (n) => `$${Math.ceil(n).toLocaleString("en-US")}`;
 
   /** The true worst case, in the place where the user decides. */
-  const worstCase = (plan) => `If someone broke into Gap Guard and stole its key, they could take up to ${whole(plan.worstDayUsd)} of this wallet's money in a day, and in the end all of it. When a new day starts, two days' worth can go close together. That key can't touch your own wallet. So only put in what you could stand to lose.`;
+  const worstCase = (plan) => `If someone broke into Gap Guard and stole its key, they could take up to ${whole(plan.atRiskUsd)} of this wallet's money at a time, and the same again whenever the limit refills, so in the end all of it. It refills about every ${hours(plan.refillHours)}, and the first two times can come close together. That key can't touch your own wallet. So only put in what you could stand to lose.`;
 
   async function setUpLimited() {
     let plan;
     try { plan = await page.api("/api/wallet/limited/plan", {}); } catch (err) { return page.say(err.message, false); }
     page.ask(`<h2 id="dialogTitle">Let Gap Guard act on its own</h2>
       <p>Your own wallet always asks you, so it can't hedge while you're away. For that, Gap Guard needs a separate wallet with some money in it. You own it, and you can cancel or empty it whenever you like. It will only work for ${page.esc(plan.stocks.join(", "))}. If you add another stock later, set it up again to include it.</p>
-      <label>Biggest hedge it should handle, in dollars<input id="limitedHedge" type="number" min="10" max="1000" step="1" value="50" required></label>
+      <label>Biggest hedge it should handle, in dollars (one about every ${hours(plan.refillHours)})<input id="limitedHedge" type="number" min="10" max="1000" step="1" value="50" required></label>
       <label>USDC to move into it<input id="limitedUsdc" type="number" min="1" max="100000" step="1" value="${Number(plan.suggestedUsdc)}" required></label>
       <p class="small soft">A hedge needs about four times its size as security, which comes back when it closes. Setting up also moves ${Number(plan.sol)} SOL for network costs, about two thirds of which you can take back.</p>
       <p id="limitedWorst"><b>The worst that can happen</b><br><span></span></p>
-      <p class="small soft">Solana itself enforces the daily limits. The wallet runs on Swig, a program other people maintain and can update. Your wallet asks you to approve twice.</p>
+      <p class="small soft">Solana itself enforces the limits. It counts them in blocks, so if Solana gets faster they refill sooner. The wallet runs on Swig, a program other people maintain and can update. Your wallet asks you to approve twice.</p>
       <div class="choices"><button class="main" value="yes">Set it up</button><button class="quiet" value="" formnovalidate>Cancel</button></div>`, async () => {
       const [hedgeUsd, usdc] = [Number(size.value), Number(money.value)];
       await run(() => page.api("/api/wallet/limited/create", { hedgeUsd, usdc, stocks: plan.stocks }), "The separate wallet is ready.");
@@ -309,7 +310,7 @@
       out.push(
         el("h4", {}, on ? "Separate wallet" : "Separate wallet, access taken away"),
         p(on
-          ? `Gap Guard hedges ${w.stocks.join(", ")} from this wallet on its own, up to about ${whole(w.hedgeUsd)} a day. It holds ${usd(w.usdc)} USDC, plus the security for any open hedge.`
+          ? `Gap Guard hedges ${w.stocks.join(", ")} from this wallet on its own, up to about ${whole(w.hedgeUsd)} every ${hours(hedging.refillHours)}. It holds ${usd(w.usdc)} USDC, plus the security for any open hedge.`
           : `Gap Guard can't use it any more. It still holds ${usd(w.usdc)} USDC of yours.`),
         el("div", { className: "actions" },
           on ? button("Add money", () => moveMoney(w, true)) : null,

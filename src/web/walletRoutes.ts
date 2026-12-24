@@ -17,6 +17,7 @@ import {
   FEE_LAMPORTS,
   listLimitedWallets,
   planLimits,
+  refillHours,
   RENT_LAMPORTS,
   takeFromLimitedWallet,
   type LimitPlan,
@@ -37,8 +38,8 @@ function amountIn(value: unknown, min: number, max: number, what: string): numbe
   return value;
 }
 
-/** What a thief holding Gap Guard's key could take in one day, in dollars, if the wallet held enough. */
-function worstDayUsd(limits: LimitPlan["limits"], prices: Map<string, number>): number {
+/** What a thief holding Gap Guard's key could take each time the limits refill, in dollars, if the wallet held enough. */
+function atRiskUsd(limits: LimitPlan["limits"], prices: Map<string, number>): number {
   return Object.entries(limits).reduce((sum, [mint, raw]) => {
     if (mint === USDC_MINT) return sum + Number(raw) / 1e6;
     const decimals = xstocksFor(SHORTABLE).find((x) => x.mint === mint)?.decimals ?? 8;
@@ -50,7 +51,7 @@ function worstDayUsd(limits: LimitPlan["limits"], prices: Map<string, number>): 
 const stocksToCover = () => [...new Set(listHoldings().map((h) => h.ticker))].filter((t) => SHORTABLE.has(t)).sort();
 const xstocksFor = (stocks: Iterable<string>) => [...stocks].map((ticker) => resolveTicker(resolveXStockFor(ticker) ?? "")).filter((x) => x !== undefined);
 
-async function makePlan(hedgeUsd: number): Promise<LimitPlan & { worstDayUsd: number; suggestedUsdc: number; stocks: string[] }> {
+async function makePlan(hedgeUsd: number): Promise<LimitPlan & { atRiskUsd: number; suggestedUsdc: number; stocks: string[] }> {
   const stocks = stocksToCover();
   if (stocks.length === 0) throw new RiskLimitError(`add a stock that can be hedged first (${[...SHORTABLE].join(", ")}), so the limits can be made for it`);
   const nobody = PublicKey.default.toBase58();
@@ -64,7 +65,7 @@ async function makePlan(hedgeUsd: number): Promise<LimitPlan & { worstDayUsd: nu
   return {
     ...plan,
     stocks,
-    worstDayUsd: worstDayUsd(plan.limits, new Map(xstocks.map((x) => [x.mint, x.priceUsd]))),
+    atRiskUsd: atRiskUsd(plan.limits, new Map(xstocks.map((x) => [x.mint, x.priceUsd]))),
     // The security for one hedge, and a little to buy it back with if the price goes up.
     suggestedUsdc: Math.ceil(Number(plan.limits[USDC_MINT]) / 1e6),
   };
@@ -87,6 +88,7 @@ async function overview(): Promise<unknown> {
   return {
     mode,
     verified: verifiedWallet(),
+    refillHours: wallets.some((w) => w.status === "active") ? await refillHours() : undefined,
     // Cancelled ones only matter while there is something to take out.
     limited: wallets.filter((w) => w.status !== "cancelled" || w.usdc >= 0.01),
   };
@@ -123,8 +125,8 @@ export async function handleWalletRoute(route: string, body: Body): Promise<unkn
       return { declined: true };
 
     case "POST /api/wallet/limited/plan": {
-      const { worstDayUsd: worst, suggestedUsdc, limits, stocks } = await makePlan(amountIn(body.hedgeUsd ?? DEFAULT_HEDGE_USD, 10, MAX_HEDGE_USD, "The hedge size"));
-      return { stocks, worstDayUsd: worst, suggestedUsdc, usdcPerDay: Number(limits[USDC_MINT]) / 1e6, sol: (RENT_LAMPORTS + FEE_LAMPORTS) / 1e9 };
+      const { atRiskUsd: worst, suggestedUsdc, stocks } = await makePlan(amountIn(body.hedgeUsd ?? DEFAULT_HEDGE_USD, 10, MAX_HEDGE_USD, "The hedge size"));
+      return { stocks, atRiskUsd: worst, suggestedUsdc, refillHours: await refillHours(), sol: (RENT_LAMPORTS + FEE_LAMPORTS) / 1e9 };
     }
     case "POST /api/wallet/limited/create": {
       const plan = await makePlan(amountIn(body.hedgeUsd, 10, MAX_HEDGE_USD, "The hedge size"));

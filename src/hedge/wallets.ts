@@ -4,6 +4,7 @@ import { listHedgeWallets } from "../portfolio/db.js";
 import { assertPageOpen, requestApproval } from "../wallet/approvals.js";
 import type { HedgeWallet } from "../wallet/hedgeWallet.js";
 import { loadKeypair } from "../wallet/keypair.js";
+import { assertLocalCopy } from "../wallet/localCopy.js";
 import { currentLimitedWallet, limitedHedgeWallet, limitedWalletAsOwner, listLimitedWallets } from "../wallet/limitedWallet.js";
 import { verifiedWallet } from "../wallet/ownership.js";
 import { getKaminoAccount, type KaminoAccount } from "./kamino.js";
@@ -32,6 +33,7 @@ function testWallet(): HedgeWallet {
     feePayer: keypair.publicKey,
     interactive: false,
     async sign(txs) {
+      await assertLocalCopy();
       for (const { tx } of txs) tx.sign([keypair]);
       return txs;
     },

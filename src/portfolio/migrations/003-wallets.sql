@@ -15,8 +15,8 @@ CREATE TABLE limited_wallets (
   config_address TEXT NOT NULL,          -- holds the rules
   owner_address TEXT NOT NULL,           -- the user's own wallet
   signer_address TEXT NOT NULL,          -- Gap Guard's key, which only the rules give any power
-  hedge_usd REAL NOT NULL,               -- the size of hedge the daily limits were made for
-  limits TEXT NOT NULL,                  -- JSON: most it may spend a day, per token mint, in base units
+  hedge_usd REAL NOT NULL,               -- the size of hedge the limits were made for
+  limits TEXT NOT NULL,                  -- JSON: most it may spend until the limit refills, per token mint, in base units
   -- creating = the rules may not be on Solana yet, cancelled = the user took Gap Guard's key off it
   status TEXT NOT NULL CHECK (status IN ('creating', 'active', 'cancelled')),
   created_ts INTEGER NOT NULL

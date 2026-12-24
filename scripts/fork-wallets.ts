@@ -100,7 +100,7 @@ if (part === "approve" || part === "away") {
   const closed = await loan();
   check(closed.debt === 0 && closed.collateral < 0.01, "and closes");
   check(person.asked.length === 0, "without asking the user's wallet");
-  await refused(() => hedge("open", SIZE), /daily limit/, "a second one the same day is over the daily limits");
+  await refused(() => hedge("open", SIZE), /refills in about \d+ hours/, "a second one right after is over the limits");
   console.log(`      separate wallet: ${(await usdc(wallet)).toFixed(2)} USDC, ${(await connection.getBalance(wallet)) / 1e9} SOL; key: ${(await connection.getBalance(new PublicKey(currentLimitedWallet()!.signerAddress))) / 1e9} SOL`);
   person.away = false;
 
