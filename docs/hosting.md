@@ -64,6 +64,9 @@ gapguard invite                  # prints a link that lets one other person crea
 Gap Guard doesn't send email, so you pass these links on yourself. Each works once. Turn on two-factor sign-in for
 your own account first, under **Account**.
 
+Telegram chats linked on a hosted copy can stop hedging and lower limits, but resuming, raising limits and automatic mode
+need the dashboard, because a chat can't ask for a password.
+
 `gapguard help` lists the rest: `users`, `reset-link`, `reset-2fa`, `disable`, `enable`, `backup`, `restore` and
 `rotate-key`. To let anyone sign up without an invite, set `SIGNUP=open`; to let nobody, `closed`.
 
@@ -102,7 +105,7 @@ With the setup in `deploy/`, that is `stop gapguard`, then `run --rm gapguard re
 The database it replaces is kept beside it. A host whose shell only works while the app runs can't do this from the
 shell: set the start command to `gapguard restore <file>` for one start, and then set it back.
 
-Copies from upgrades and restores are deleted after as many days as `BACKUPS_KEPT`. When someone deletes their account it is
+Copies from upgrades and restores are deleted after as many days as `BACKUPS_KEPT`, or 14 if that is 0. When someone deletes their account it is
 gone from the app at once, and from the backups as they are replaced.
 
 **What is encrypted:** broker sign-ins and two-factor keys. Passwords are hashed. Emails, holdings, limits, alerts and hedge

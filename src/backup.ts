@@ -7,6 +7,8 @@ import { logger } from "./logger.js";
 import { getDb } from "./portfolio/db.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** How long copies from upgrades and restores stay when daily backups are off. */
+const COPIES_KEPT_DAYS = 14;
 const NAME = /^gapguard-[\dTZ-]+\.sqlite$/;
 
 export const backupDir = (): string => config.BACKUP_DIR || join(dirname(config.DATABASE_PATH), "backups");
@@ -65,15 +67,16 @@ export function dropOldCopies(now = Date.now()): void {
   const start = basename(config.DATABASE_PATH);
   for (const name of readdirSync(folder)) {
     const made = name.startsWith(start) ? /^\.(?:before-upgrade|replaced)-(\d+)$/.exec(name.slice(start.length))?.[1] : undefined;
-    if (made && now - Number(made) > config.BACKUPS_KEPT * DAY_MS) rmSync(join(folder, name));
+    if (made && now - Number(made) > (config.BACKUPS_KEPT || COPIES_KEPT_DAYS) * DAY_MS) rmSync(join(folder, name));
   }
 }
 
-/** Makes a backup a day while the app runs, starting now if the last one is older than that. BACKUPS_KEPT=0 turns it off. */
+/** Makes a backup a day while the app runs, starting now if the last one is older than that. BACKUPS_KEPT=0 turns that off. */
 export function startBackups(): () => void {
-  if (config.BACKUPS_KEPT === 0 || config.DATABASE_PATH === ":memory:") return () => {};
+  if (config.DATABASE_PATH === ":memory:") return () => {};
   const run = () => {
     dropOldCopies();
+    if (config.BACKUPS_KEPT === 0) return;
     const newest = listBackups().at(-1);
     if (newest && Date.now() - statSync(join(backupDir(), newest)).mtimeMs < DAY_MS) return;
     backUp().then(

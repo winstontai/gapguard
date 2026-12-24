@@ -6,7 +6,7 @@ import { appUrl, config, isLiveMode } from "../config.js";
 import { listAlerts } from "../alerts.js";
 import { logger } from "../logger.js";
 import { health } from "../ops/health.js";
-import { InvalidSettingError, openLimitUsd, type Settings, type SettingsStore } from "../settings.js";
+import { InvalidSettingError, loosens, openLimitUsd, type Settings, type SettingsStore } from "../settings.js";
 import { ProtectionError, type Protection } from "../protection/engine.js";
 import { formatCountdown, getMarketState } from "../market/clock.js";
 import { getGapReading, getTrackedPrice } from "../market/gap.js";
@@ -353,7 +353,7 @@ async function handleApi(
     const mode = body.mode ?? current.protectionMode;
     if (mode !== "off" && mode !== "approve" && mode !== "auto") throw new RequestError("mode must be off, approve or auto", 400);
     const hedgePct = body.hedgePct === undefined ? undefined : numberIn(body.hedgePct, 1, 100, "The share to hedge");
-    if ((mode === "auto" && current.protectionMode !== "auto") || (hedgePct ?? 0) > current.hedgePct) requireConfirmed(session);
+    if (loosens(current, { protectionMode: mode, ...(hedgePct === undefined ? {} : { hedgePct }) })) requireConfirmed(session);
     protection().setMode(mode, hedgePct);
     return protection().permissionView();
   }
@@ -372,11 +372,7 @@ async function handleApi(
     if (body.maxDailyUsd !== undefined) changes.maxDailyUsd = numberIn(body.maxDailyUsd, 1, 1_000_000, "The daily limit");
     if (body.maxOpenUsd !== undefined) changes.maxOpenUsd = numberIn(body.maxOpenUsd, 1, 1_000_000, "The limit on all open hedges");
     if (body.gapAlertThresholdPct !== undefined) changes.gapAlertThresholdPct = numberIn(body.gapAlertThresholdPct, 0.1, 50, "The drop that triggers a hedge");
-    const before = settingsStore.get();
-    const raised =
-      (changes.maxUsdPerHedge ?? 0) > before.maxUsdPerHedge || (changes.maxDailyUsd ?? 0) > before.maxDailyUsd || (changes.maxOpenUsd ?? 0) > openLimitUsd(before);
-    const hedgesSooner = before.protectionMode === "auto" && (changes.gapAlertThresholdPct ?? Infinity) < before.gapAlertThresholdPct;
-    if (raised || hedgesSooner) requireConfirmed(session);
+    if (loosens(settingsStore.get(), changes)) requireConfirmed(session);
     settingsStore.update(changes);
     logger.warn({ changes, userId: currentUserId() }, "limits changed from dashboard");
     const saved = settingsStore.get();
@@ -387,7 +383,7 @@ async function handleApi(
   if (url.pathname === "/api/pause") {
     const paused = Boolean(body.paused);
     // Stopping is always one press. Starting again lets hedges run.
-    if (!paused && settingsStore.get().paused) requireConfirmed(session);
+    if (loosens(settingsStore.get(), { paused })) requireConfirmed(session);
     settingsStore.set("paused", paused);
     logger.warn({ paused, userId: currentUserId() }, "kill switch toggled from dashboard");
     return { paused };
