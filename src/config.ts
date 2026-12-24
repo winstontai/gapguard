@@ -17,6 +17,8 @@ const envSchema = z
     RUN_MODE: runModeSchema,
     SOLANA_RPC_URL: z.string().url(),
     SOLANA_WS_URL: z.string().url(),
+    // Reads the balance of a wallet connected in the dashboard. Has to be a mainnet endpoint.
+    WALLET_BALANCE_RPC_URL: secureUrl.default("https://api.mainnet-beta.solana.com"),
     WALLET_PRIVATE_KEY: z.string().optional().default(""),
     WALLET_KEYPAIR_PATH: z.string().optional().default(""),
     // Optional: leave both blank to run the dashboard and monitor without a Telegram bot.

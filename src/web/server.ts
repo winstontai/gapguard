@@ -44,6 +44,7 @@ import { resolveTicker } from "../xstocks/resolver.js";
 import { listSupportedUnderlyingTickers, resolveXStockFor } from "../xstocks/underlying.js";
 import { getRawTokenBalance, getSolBalance } from "../wallet/balances.js";
 import { loadKeypair } from "../wallet/keypair.js";
+import { readUserWalletBalance, WalletAddressError, WalletBalanceError } from "../wallet/userWallet.js";
 import { telegramEnabled } from "../telegram/bot.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -85,7 +86,7 @@ function numberIn(value: unknown, min: number, max: number, what: string): numbe
 }
 
 function isRefusal(err: unknown): boolean {
-  return [RiskLimitError, ProtectionError, InvalidSettingError, SyntaxError].some((type) => err instanceof type);
+  return [RiskLimitError, ProtectionError, InvalidSettingError, WalletAddressError, SyntaxError].some((type) => err instanceof type);
 }
 
 function header(req: IncomingMessage, name: string): string | undefined {
@@ -231,6 +232,7 @@ async function buildReport(): Promise<Array<Reconciliation | { xstockTicker: str
  */
 export function startWebServer(settingsStore: SettingsStore, protection: Protection, onListening: () => void): () => void {
   const page = join(__dirname, "index.html");
+  const walletScript = join(__dirname, "wallet.js");
 
   const server = createServer((req, res) => {
     // No other site may show the dashboard inside its own page, where a disguised click could approve a hedge.
@@ -260,6 +262,11 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
         if (route === "GET /") {
           res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
           res.end(readFileSync(page, "utf-8"));
+          return;
+        }
+        if (route === "GET /wallet.js") {
+          res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" });
+          res.end(readFileSync(walletScript, "utf-8"));
           return;
         }
         if (route === "GET /api/state") return json(res, 200, await buildState(settingsStore, protection));
@@ -323,6 +330,9 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
 
           if (url.pathname === "/api/brokerage/sync") return json(res, 200, await syncNow());
 
+          // A read, but a POST: the address stays out of URLs, and other sites can't trigger lookups.
+          if (url.pathname === "/api/wallet/balance") return json(res, 200, await readUserWalletBalance(body.address));
+
           if (url.pathname === "/api/permission") {
             const mode = body.mode ?? settingsStore.get().protectionMode;
             if (mode !== "off" && mode !== "approve" && mode !== "auto") return json(res, 400, { error: "mode must be off, approve or auto" });
@@ -363,7 +373,7 @@ export function startWebServer(settingsStore: SettingsStore, protection: Protect
         json(res, 404, { error: "no such route" });
       } catch (err) {
         // Refusals and bad input are the caller's problem; anything else is ours.
-        const status = isRefusal(err) ? 400 : err instanceof SnapTradeError || err instanceof MoomooError ? 502 : 500;
+        const status = isRefusal(err) ? 400 : [SnapTradeError, MoomooError, WalletBalanceError].some((type) => err instanceof type) ? 502 : 500;
         logger.warn({ err, route, status }, "dashboard request failed");
         json(res, status, { error: errMessage(err) });
       }
