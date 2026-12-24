@@ -38,8 +38,11 @@ describe("a connected wallet's balance", () => {
   it("hides the network's own error text and doesn't remember a failure", async () => {
     chain.getSolBalance.mockRejectedValueOnce(new Error("429 from https://rpc.example.com/?api-key=secret"));
     await expect(readUserWalletBalance(address(4), 1_000)).rejects.toThrow(WalletBalanceError);
-    chain.getSolBalance.mockRejectedValueOnce(new Error("api-key=secret"));
-    await expect(readUserWalletBalance(address(4), 1_001)).rejects.not.toThrow(/secret/);
+    chain.getSolBalance.mockRejectedValueOnce(new Error(`failed for ${address(4)}, api-key=secret`));
+    const err = await readUserWalletBalance(address(4), 1_001).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(WalletBalanceError);
+    expect((err as Error).message).not.toMatch(/secret|So111/);
+    expect((err as Error).cause).toBeUndefined();
     expect(await readUserWalletBalance(address(4), 1_002)).toEqual({ sol: 1.5, usdc: 2.5 });
   });
 });

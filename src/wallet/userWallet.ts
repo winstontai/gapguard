@@ -39,8 +39,9 @@ async function read(owner: PublicKey): Promise<UserWalletBalance> {
       timeout,
     ]);
     return { sol, usdc: Number(usdc) / 1e6 };
-  } catch (err) {
-    throw new WalletBalanceError("The Solana network didn't answer. Try again in a minute.", { cause: err });
+  } catch {
+    // The original error is dropped on purpose: it can name the wallet's address, and this one gets logged.
+    throw new WalletBalanceError("The Solana network didn't answer. Try again in a minute.");
   } finally {
     clearTimeout(timer);
   }
