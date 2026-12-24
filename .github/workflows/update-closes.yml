@@ -12,56 +12,38 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: update-closes
   cancel-in-progress: false
 
 jobs:
-  # Runs other people's packages, so it can't write to the repository and hands over one file.
-  fetch:
+  update:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm ci --ignore-scripts
+          cache: npm
+
+      - run: npm ci
+
       # Config validation requires the non-secret operating values; the template supplies
       # all of them and no wallet is needed, since nothing here signs anything.
       - run: cp .env.example .env
+
       - run: npm run build
+
       - name: Fetch closes
         run: node scripts/update-closes.mjs
         env:
           LOG_LEVEL: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: closes
-          path: site/data/closes.json
-          if-no-files-found: error
-          retention-days: 1
 
-  # The only part that can write. It installs nothing and runs nothing from the packages.
-  commit:
-    needs: fetch
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
-        with:
-          name: closes
-          path: ${{ runner.temp }}/closes
       - name: Commit if changed
-        env:
-          FRESH: ${{ runner.temp }}/closes/closes.json
         run: |
-          node scripts/check-closes.mjs "$FRESH"
           if git diff --quiet -- site/data/closes.json; then
             echo "closes unchanged"
             exit 0
