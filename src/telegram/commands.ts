@@ -233,13 +233,14 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
       protection().setMode(modes[word]);
     } else if (word) return ctx.reply("Usage: /protect ask | auto | off");
     const s = settingsStore.get();
+    const nights = s.hedgeNights === "every" ? "every night" : "nights that look riskier than usual";
     const meaning = {
-      approve: "Asking first. When a holding falls while the market is closed, I propose a hedge and wait for your yes.",
-      auto: "Automatic. When a holding falls while the market is closed, I hedge it without asking.",
+      approve: `Asking first. Some hours before the close on ${nights}, I propose a hedge and wait for your yes.`,
+      auto: `Automatic. On ${nights}, I hedge at the close without asking.`,
       off: "Off. You get alerts only.",
     }[s.protectionMode];
     return ctx.reply(
-      `${meaning}\nTriggers at ${s.gapAlertThresholdPct}% down, hedges ${s.hedgePct}% of the holding, at most ${usd(s.maxUsdPerHedge)} each, ${usd(s.maxDailyUsd)} a day and ${usd(openLimitUsd(s))} open at once.` +
+      `${meaning}\nA hedge covers ${s.hedgePct}% of the holding, at most ${usd(s.maxUsdPerHedge)} each, ${usd(s.maxDailyUsd)} a day and ${usd(openLimitUsd(s))} open at once.` +
         (isLiveMode ? "\nIt only works in simulation for now, so it is inactive in live mode." : "")
     );
   });
@@ -251,8 +252,10 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
       return;
     }
     try {
-      if (yes) await ctx.reply(describeHedge(await protection().approve(id)));
-      else {
+      if (yes) {
+        const result = await protection().approve(id);
+        await ctx.reply("scheduled" in result ? `Agreed. The ${result.ticker} hedge opens just before the close. /decline ${id} takes it back.` : describeHedge(result));
+      } else {
         protection().decline(id);
         await ctx.reply("Declined. I won't ask about it again until the market has opened and closed.");
       }

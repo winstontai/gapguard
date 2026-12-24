@@ -1,0 +1,70 @@
+2010 to June 2025, perfect tracking, costs doubled. Averages over SPY, QQQ, NVDA, TSLA.
+
+┌─────────┬──────────────────────────────────────────────────────────────┬─────────────┬──────────────┬─────────────────────────┬──────────────────────┐
+│ (index) │ rule                                                         │ ES5 removed │ timing skill │ given up, bps a session │ average share hedged │
+├─────────┼──────────────────────────────────────────────────────────────┼─────────────┼──────────────┼─────────────────────────┼──────────────────────┤
+│ 0       │ 'sized to the 25th percentile (half-life 5, gaps and days)'  │ '33.8%'     │ '13.2%'      │ '9.6'                   │ '23.3%'              │
+│ 1       │ 'sized to the 50th percentile (half-life 5, gaps and days)'  │ '24.8%'     │ '12.8%'      │ '5.7'                   │ '13.6%'              │
+│ 2       │ 'sized to the 25th percentile (half-life 10, gaps and days)' │ '30.6%'     │ '12.0%'      │ '8.6'                   │ '21.1%'              │
+│ 3       │ 'sized to the 25th percentile (half-life 5, gaps)'           │ '34.6%'     │ '12.0%'      │ '10.2'                  │ '25.6%'              │
+│ 4       │ 'sized to the 50th percentile (half-life 5, gaps)'           │ '24.8%'     │ '11.7%'      │ '6.1'                   │ '14.8%'              │
+│ 5       │ 'sized to the 50th percentile (half-life 10, gaps and days)' │ '22.3%'     │ '11.4%'      │ '5.2'                   │ '12.4%'              │
+│ 6       │ 'sized to the 25th percentile (half-life 10, gaps)'          │ '31.0%'     │ '10.8%'      │ '9.2'                   │ '22.9%'              │
+│ 7       │ 'sized to the 75th percentile (half-life 5, gaps and days)'  │ '16.4%'     │ '10.7%'      │ '2.7'                   │ '6.4%'               │
+│ 8       │ 'sized to the 25th percentile (half-life 20, gaps and days)' │ '26.7%'     │ '10.3%'      │ '7.7'                   │ '18.7%'              │
+│ 9       │ 'sized to the 50th percentile (half-life 10, gaps)'          │ '22.0%'     │ '10.2%'      │ '5.5'                   │ '13.5%'              │
+│ 10      │ 'riskiest 10% (half-life 10, gaps and days)'                 │ '20.1%'     │ '10.0%'      │ '4.1'                   │ '11.6%'              │
+│ 11      │ 'sized to the 75th percentile (half-life 5, gaps)'           │ '15.9%'     │ '9.8%'       │ '3.0'                   │ '7.0%'               │
+│ 12      │ 'sized to the 75th percentile (half-life 10, gaps and days)' │ '14.6%'     │ '9.3%'       │ '2.6'                   │ '6.1%'               │
+│ 13      │ 'sized to the 50th percentile (half-life 20, gaps and days)' │ '19.1%'     │ '9.3%'       │ '4.7'                   │ '11.2%'              │
+│ 14      │ 'riskiest 10% (half-life 5, gaps and days)'                  │ '19.3%'     │ '9.2%'       │ '4.4'                   │ '11.4%'              │
+│ 15      │ 'sized to the 25th percentile (half-life 20, gaps)'          │ '26.8%'     │ '9.2%'       │ '8.1'                   │ '20.0%'              │
+│ 16      │ 'riskiest 10% (half-life 20, gaps and days)'                 │ '19.7%'     │ '9.1%'       │ '4.4'                   │ '12.1%'              │
+│ 17      │ 'riskiest 20% (half-life 5, gaps and days)'                  │ '27.2%'     │ '8.6%'       │ '8.6'                   │ '21.3%'              │
+│ 18      │ 'sized to the 75th percentile (half-life 10, gaps)'          │ '14.2%'     │ '8.4%'       │ '2.8'                   │ '6.5%'               │
+│ 19      │ 'sized to the 25th percentile (half-life 40, gaps and days)' │ '22.3%'     │ '8.4%'       │ '6.4'                   │ '15.9%'              │
+│ 20      │ 'sized to the 50th percentile (half-life 20, gaps)'          │ '18.9%'     │ '8.3%'       │ '5.0'                   │ '12.1%'              │
+│ 21      │ 'riskiest 10% (half-life 40, gaps and days)'                 │ '19.1%'     │ '7.9%'       │ '4.5'                   │ '12.7%'              │
+│ 22      │ 'riskiest 20% (half-life 10, gaps and days)'                 │ '26.4%'     │ '7.7%'       │ '8.6'                   │ '21.2%'              │
+│ 23      │ 'riskiest 20% (half-life 5, gaps)'                           │ '26.3%'     │ '7.6%'       │ '8.6'                   │ '21.2%'              │
+│ 24      │ 'riskiest 20% (half-life 20, gaps and days)'                 │ '26.5%'     │ '7.6%'       │ '7.9'                   │ '21.5%'              │
+│ 25      │ 'sized to the 25th percentile (half-life 40, gaps)'          │ '22.5%'     │ '7.6%'       │ '6.8'                   │ '16.9%'              │
+│ 26      │ 'sized to the 75th percentile (half-life 20, gaps and days)' │ '12.5%'     │ '7.6%'       │ '2.4'                   │ '5.6%'               │
+│ 27      │ 'riskiest 20% (half-life 10, gaps)'                          │ '26.6%'     │ '7.5%'       │ '8.4'                   │ '21.7%'              │
+│ 28      │ 'riskiest 10% (half-life 10, gaps)'                          │ '17.7%'     │ '7.0%'       │ '4.8'                   │ '12.1%'              │
+│ 29      │ 'sized to the 50th percentile (half-life 40, gaps and days)' │ '15.5%'     │ '7.0%'       │ '4.1'                   │ '9.7%'               │
+│ 30      │ 'riskiest 10% (half-life 5, gaps)'                           │ '17.2%'     │ '7.0%'       │ '5.0'                   │ '11.6%'              │
+│ 31      │ 'riskiest 33% (half-life 10, gaps and days)'                 │ '36.0%'     │ '6.6%'       │ '13.0'                  │ '33.4%'              │
+│ 32      │ 'sized to the 75th percentile (half-life 20, gaps)'          │ '11.9%'     │ '6.6%'       │ '2.6'                   │ '6.0%'               │
+│ 33      │ 'riskiest 10% (half-life 20, gaps)'                          │ '17.5%'     │ '6.5%'       │ '4.7'                   │ '12.5%'              │
+│ 34      │ 'sized to the 50th percentile (half-life 40, gaps)'          │ '15.3%'     │ '6.2%'       │ '4.3'                   │ '10.4%'              │
+│ 35      │ 'riskiest 20% (half-life 20, gaps)'                          │ '25.8%'     │ '6.2%'       │ '8.2'                   │ '22.3%'              │
+│ 36      │ 'riskiest 33% (half-life 5, gaps and days)'                  │ '34.9%'     │ '5.8%'       │ '13.4'                  │ '33.1%'              │
+│ 37      │ 'sized to the 75th percentile (half-life 40, gaps and days)' │ '10.1%'     │ '5.8%'       │ '2.2'                   │ '4.9%'               │
+│ 38      │ 'riskiest 20% (half-life 40, gaps and days)'                 │ '24.9%'     │ '5.8%'       │ '8.0'                   │ '21.7%'              │
+│ 39      │ 'riskiest 33% (half-life 20, gaps and days)'                 │ '34.9%'     │ '5.6%'       │ '12.8'                  │ '33.2%'              │
+│ 40      │ 'sized to the 75th percentile (half-life 40, gaps)'          │ '9.6%'      │ '5.1%'       │ '2.3'                   │ '5.2%'               │
+│ 41      │ 'riskiest 33% (half-life 10, gaps)'                          │ '34.3%'     │ '4.7%'       │ '12.9'                  │ '33.6%'              │
+│ 42      │ 'riskiest 33% (half-life 5, gaps)'                           │ '34.2%'     │ '4.7%'       │ '13.6'                  │ '33.6%'              │
+│ 43      │ 'riskiest 10% (half-life 40, gaps)'                          │ '15.7%'     │ '4.5%'       │ '4.8'                   │ '12.9%'              │
+│ 44      │ 'riskiest 20% (half-life 40, gaps)'                          │ '23.5%'     │ '3.9%'       │ '8.2'                   │ '22.2%'              │
+│ 45      │ 'riskiest 33% (half-life 20, gaps)'                          │ '33.8%'     │ '3.8%'       │ '12.9'                  │ '34.0%'              │
+│ 46      │ 'earnings nights'                                            │ '4.4%'      │ '3.5%'       │ '1.6'                   │ '0.9%'               │
+│ 47      │ 'riskiest 33% (half-life 40, gaps and days)'                 │ '32.0%'     │ '3.0%'       │ '13.1'                  │ '32.8%'              │
+│ 48      │ 'riskiest 50% (half-life 40, gaps and days)'                 │ '41.8%'     │ '2.3%'       │ '17.5'                  │ '44.7%'              │
+│ 49      │ 'riskiest 33% (half-life 40, gaps)'                          │ '31.6%'     │ '2.0%'       │ '13.2'                  │ '33.7%'              │
+│ 50      │ 'riskiest 50% (half-life 5, gaps and days)'                  │ '44.3%'     │ '1.5%'       │ '19.5'                  │ '48.6%'              │
+│ 51      │ 'riskiest 50% (half-life 20, gaps and days)'                 │ '42.3%'     │ '1.1%'       │ '18.5'                  │ '46.7%'              │
+│ 52      │ 'riskiest 50% (half-life 40, gaps)'                          │ '41.9%'     │ '0.9%'       │ '17.9'                  │ '46.4%'              │
+│ 53      │ 'riskiest 50% (half-life 10, gaps and days)'                 │ '43.2%'     │ '0.7%'       │ '19.3'                  │ '48.2%'              │
+│ 54      │ 'riskiest 50% (half-life 5, gaps)'                           │ '43.6%'     │ '0.2%'       │ '19.3'                  │ '49.2%'              │
+│ 55      │ 'never'                                                      │ '0.0%'      │ '0.0%'       │ '0.0'                   │ '0.0%'               │
+│ 56      │ 'always'                                                     │ '86.4%'     │ '0.0%'       │ '37.7'                  │ '100.0%'             │
+│ 57      │ 'riskiest 50% (half-life 20, gaps)'                          │ '42.2%'     │ '-0.4%'      │ '18.9'                  │ '48.3%'              │
+│ 58      │ 'riskiest 50% (half-life 10, gaps)'                          │ '42.9%'     │ '-0.4%'      │ '19.3'                  │ '49.2%'              │
+│ 59      │ 'weekends and holidays'                                      │ '16.0%'     │ '-3.2%'      │ '8.2'                   │ '21.8%'              │
+└─────────┴──────────────────────────────────────────────────────────────┴─────────────┴──────────────┴─────────────────────────┴──────────────────────┘
+Chosen by the plan: sized to the 25th percentile (half-life 5, gaps and days)
+Best in 2010 to 2015: riskiest 50% (half-life 5, gaps and days); the choice there: skill 6.5%
+Best in 2015 to 2020: sized to the 25th percentile (half-life 5, gaps and days); the choice there: skill 9.4%
+Best in 2020 to 2025-07: sized to the 50th percentile (half-life 5, gaps and days); the choice there: skill 17.2%

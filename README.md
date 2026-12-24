@@ -243,48 +243,45 @@ SnapTrade also offers Moomoo, for US and Canadian accounts only. Use one route, 
 
 ## Automatic protection
 
-While the market is closed, Gap Guard can hedge a falling holding for you. You choose how much to trust it:
+Gap Guard can hedge part of your holdings through the hours your broker is closed. You choose how much to trust it:
 
 | Permission | What happens |
 | --- | --- |
-| Approve (default) | It proposes a hedge and waits for your yes. |
+| Approve (default) | It asks before a risky night and waits for your yes. |
 | Auto | It opens the hedge by itself, within your limits. |
 | Off | Alerts only. |
 
 **It only works in simulation.** In `mainnet-live` it does nothing, whatever the setting says.
 
-- **When it acts.** A holding is down by the alert threshold (default 2%) against the last close, on two checks
-  in a row. It never acts on a rise, or in the last 15 minutes before the open.
+- **Which nights.** Before each close it forecasts the size of the coming gap from the stock's recent moves. It acts when
+  that is in the top fifth of the past year, or every night if you choose so.
+- **When.** It asks up to 5 hours before the close, so you don't have to be awake for it. The hedge opens from 10 minutes
+  before the close. After a close it can still open for 2 hours, then never: it doesn't chase a fall.
 - **How much.** `hedgePct` of the holding's value (default 50%), then cut to the per-hedge, daily and open-hedge limits.
-- **Once per holding per closed session.** A no is final until the market has opened and closed again, and small
-  hedges can't add up past the per-hedge limit.
+  When a limit can't cover everything, the holding with the most dollars at risk goes first.
+- **What it costs** is on every question, and the cost of a year at your settings is shown with your limits.
 - **One yes covers the round trip.** The hedge closes by itself when the market reopens, or at the next start if
   the app was off. Hedges you opened by hand are left alone.
-- **A yes is checked again when you give it.** If the price has recovered or the holding is gone, nothing
-  happens. The amount can be lower than the one shown, never higher.
-- **Even on Auto, it asks** when a drop is over 20% (possibly a stock split or a wrong price), or when a brokerage
-  account couldn't be read, so the share count may be old.
+- **A yes is checked again at the close.** The amount can be lower than the one shown, never higher. Until it opens you
+  can take the yes back. A no is final for that night.
+- **Even on Auto, it asks** when the token is over 2% away from the stock at the close (news, a stock split or a wrong
+  price), or when a brokerage account couldn't be read, so the share count may be old.
 - **Pause stops everything**, including the automatic close, so open hedges stay open until you resume.
 - **A hedge that breaks off is never retried.** It may already have borrowed, so it stops there and tells you.
 - **Only SPY, QQQ, NVDA and TSLA** can be hedged, because those are what Kamino lends. Others are watched only.
 
-`npm run demo` starts a separate copy on http://127.0.0.1:8795 with sample holdings, a pretend Saturday and a
-pretend 3.5% drop, so there is something to approve. It doesn't touch your data.
+`npm run demo` starts a separate copy on http://127.0.0.1:8795 with sample holdings, an hour before a pretend close, so
+there is something to approve. It doesn't touch your data.
 
-### Would it have helped?
+### Does it help?
 
-`npm run backtest:protection` replays the rule on past prices. For SPY, QQQ, NVDA and TSLA over the 3 months to
-24 Dec 2026 (256 closed sessions), per $100 hedged and before fees:
+As insurance, yes, at a price. Tested on token prices since July 2025, hedging whole holdings on risky nights removed 22% of
+the average loss in the worst 5% of openings (95% interval 9% to 34%). It isn't proven that it picks nights better than
+chance, and it costs money on most of them. Hedging $1,000 on risky nights costs roughly $58 (TSLA) to $307 (QQQ) a year.
+Holding less of a stock lowers the same risk without those costs.
 
-| Drop that triggers it | Hedges | Made money | Average | Best | Worst |
-| --- | --- | --- | --- | --- | --- |
-| 1% | 76 | 38 | +$0.29 | +$11.04 | -$7.01 |
-| 1.5% | 48 | 23 | +$0.44 | +$11.04 | -$5.90 |
-| 2% | 34 | 18 | +$0.40 | +$7.73 | -$5.17 |
-| 3% | 18 | 9 | -$0.07 | +$4.18 | -$5.17 |
-
-That is about a coin flip, and too few hedges to call the average a profit. Read it as insurance: it limits a
-fall that continues, and costs money when the price bounces back. It can't recover the drop that triggered it.
+The first version waited for a 2% drop. That made bad openings worse in one half of the data and better in the other, so it
+was replaced. Method, results, weaknesses and how to rerun it: [research/README.md](research/README.md).
 
 ## Telegram commands
 
@@ -502,10 +499,11 @@ Unit tests cover:
 - `src/brokerage/sync.ts`, `src/brokerage/store.ts`: the periodic sync, and applying it to the database.
 
 **Automatic protection**
-- `src/protection/plan.ts`: whether a holding needs a hedge right now, and how big.
-- `src/protection/engine.ts`: the periodic check, approvals, and closing after the reopening.
+- `src/strategy/`: the gap forecast and the costs, shared with `research/`.
+- `src/protection/plan.ts`: whether a holding should be hedged tonight, and how big.
+- `src/protection/engine.ts`: the periodic check, approvals, opening at the close and closing after the reopening.
 - `src/protection/proposals.ts`: stored proposals and what was decided.
-- `scripts/demo.ts`, `scripts/backtest-protection.ts`: the pretend weekend, and the replay on past prices.
+- `scripts/demo.ts`: the pretend evening. `research/`: how the rule was tested.
 
 **Hedging**
 - `src/hedge/executor.ts`: opens and closes shorts (live) or records them (dry-run).

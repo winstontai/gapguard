@@ -17,6 +17,8 @@ export const settingsSchema = z.object({
   paused: z.boolean().default(false),
   /** off = alerts only, approve = propose each hedge and wait for a yes, auto = hedge without asking. */
   protectionMode: z.enum(["off", "approve", "auto"]).default("approve"),
+  /** Which nights to protect: the riskiest fifth, or all of them. */
+  hedgeNights: z.enum(["risky", "every"]).default("risky"),
   /** Share of a holding's value that automatic protection hedges. */
   hedgePct: z.number().positive().max(100).default(50),
 });
@@ -39,7 +41,7 @@ export function loosens(before: Settings, changes: Partial<Settings>): boolean {
     openLimitUsd(after) > openLimitUsd(before) ||
     after.hedgePct > before.hedgePct ||
     after.minSecondsBetweenHedges < before.minSecondsBetweenHedges ||
-    (after.protectionMode === "auto" && (before.protectionMode !== "auto" || after.gapAlertThresholdPct < before.gapAlertThresholdPct)) ||
+    (after.protectionMode === "auto" && (before.protectionMode !== "auto" || (after.hedgeNights === "every" && before.hedgeNights !== "every"))) ||
     (before.paused && !after.paused)
   );
 }

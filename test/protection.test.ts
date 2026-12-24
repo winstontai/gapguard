@@ -22,14 +22,16 @@ import { Protection, type ProtectionDeps } from "../src/protection/engine.js";
 import { protectionShortShares, staleAccountLabels } from "../src/protection/plan.js";
 import { SettingsStore } from "../src/settings.js";
 
-const SAT = Date.parse("2026-12-26T16:00:00Z");
-const MONDAY_OPEN = Date.parse("2026-12-28T14:30:00Z");
-const TUESDAY_OPEN = Date.parse("2026-12-29T14:30:00Z");
+// An ordinary Friday into Monday, times in UTC.
+const FRIDAY_NOON = Date.parse("2027-01-08T17:00:00Z");
+const FRIDAY_CLOSE = Date.parse("2027-01-08T21:00:00Z");
+const EVENING = FRIDAY_CLOSE + 30 * 60_000;
+const MONDAY_OPEN = Date.parse("2027-01-11T14:30:00Z");
+const HOUR = 3_600_000;
 
 let now: number;
-let reopens: number;
-let isOpen: boolean;
 let gapPct: Record<string, number>;
+let risky: Set<string>;
 let stale: Set<string>;
 let messages: string[];
 let store: SettingsStore;
@@ -43,9 +45,9 @@ const gap = async (x: string): Promise<GapReading> => ({
   underlyingTicker: UNDERLYING[x]!,
   livePrice: 100 + (gapPct[x] ?? 0),
   referenceClose: 100,
-  referenceCloseDate: "2026-12-24",
+  referenceCloseDate: "2027-01-08",
   gapPct: gapPct[x] ?? 0,
-  marketOpen: isOpen,
+  marketOpen: false,
 });
 
 /** Same checks and ledger writes as the real simulated path, minus the network. */
@@ -62,7 +64,7 @@ const execute: typeof recordHedge = async (side, ticker, amount, settingsNow, tr
 function make(extra: Partial<ProtectionDeps> = {}): Protection {
   return new Protection(store, {
     now: () => now,
-    market: () => ({ isOpen, nextTransition: new Date(reopens + 26_905), msUntilNextTransition: reopens - now }),
+    risk: async (ticker) => ({ sizePct: ticker === "TSLA" ? 2.4 : 1, calmerPct: risky.has(ticker) ? 91 : 40, risky: risky.has(ticker) }),
     gap,
     execute: (...args) => execute(...args),
     staleAccounts: () => stale,
@@ -79,19 +81,16 @@ const tick = async (times = 1) => {
   }
 };
 const ledger = () => listRecentHedges(50).reverse().map((h) => [h.side, h.xstockTicker, Math.round(h.usdAmount), h.triggeredBy]);
-const waiting = () => protection.proposalsView() as Array<{ id: number; ticker: string; usdAmount: number; blockedReason: string | null; reason: string; expiresAt: number }>;
+const waiting = () => protection.proposalsView() as Array<{ id: number; ticker: string; usdAmount: number; status: string; side: string; blockedReason: string | null; reason: string; costUsd: number; opensNow: boolean; reopensAt: number }>;
 const reopen = () => {
   now = MONDAY_OPEN + 30_000;
-  isOpen = true;
-  reopens = MONDAY_OPEN + 6.5 * 3_600_000;
 };
 
 beforeEach(() => {
   getDb().exec("DELETE FROM holdings; DELETE FROM hedge_steps; DELETE FROM hedge_ledger; DELETE FROM hedge_proposals; DELETE FROM settings_overrides; DELETE FROM brokerage_accounts;");
-  now = SAT;
-  reopens = MONDAY_OPEN;
-  isOpen = false;
-  gapPct = { TSLAX: -3 };
+  now = EVENING;
+  gapPct = {};
+  risky = new Set(["TSLA", "QQQ"]);
   stale = new Set();
   messages = [];
   store = new SettingsStore();
@@ -100,11 +99,60 @@ beforeEach(() => {
 });
 afterAll(() => getDb().close());
 
+describe("when it hedges", () => {
+  it("asks on a night that looks risky, and stays quiet on a usual one", async () => {
+    addHolding("QQQ", "QQQX", 10);
+    risky = new Set(["QQQ"]);
+    await tick(5);
+    expect(waiting().map((p) => p.ticker)).toEqual(["QQQ"]);
+    expect(protection.holdingView("TSLA", "TSLAX", 0)).toMatchObject({ status: "watching", risk: { sizePct: 2.4, risky: false } });
+  });
+
+  it("asks every night if the user wants that", async () => {
+    risky = new Set();
+    protection.setMode("approve", { hedgeNights: "every" });
+    await tick();
+    expect(waiting()).toHaveLength(1);
+  });
+
+  it("doesn't react to a fall over the weekend", async () => {
+    now = FRIDAY_CLOSE + 24 * HOUR;
+    gapPct.TSLAX = -8;
+    await tick(5);
+    expect(waiting()).toEqual([]);
+    expect(messages).toEqual([]);
+  });
+
+  it("never touches what can't be shorted", async () => {
+    addHolding("AAPL", "APPLX", 10);
+    risky.add("AAPL");
+    await tick(3);
+    expect(waiting().map((p) => p.ticker)).toEqual(["TSLA"]);
+    expect(protection.holdingView("AAPL", "APPLX", 0).status).toBe("unavailable");
+  });
+
+  it("carries on with the others when one stock's risk can't be read", async () => {
+    addHolding("QQQ", "QQQX", 10);
+    protection = make({ risk: async (t) => (t === "TSLA" ? Promise.reject(new Error("no closes")) : { sizePct: 1, calmerPct: 90, risky: true }) });
+    await tick();
+    expect(waiting().map((p) => p.ticker)).toEqual(["QQQ"]);
+  });
+
+  it("spends a limit that can't cover everything where the most dollars are at risk", async () => {
+    addHolding("QQQ", "QQQX", 15); // more dollars than TSLA, but fewer at risk
+    store.update({ maxDailyUsd: 700, maxUsdPerHedge: 700 });
+    protection.setMode("auto");
+    await tick(2);
+    expect(ledger().map((l) => l.slice(1, 3))).toEqual([["TSLAX", 500], ["QQQX", 200]]);
+  });
+});
+
 describe("asking first", () => {
   it("is the default, and hedges nothing without a yes", async () => {
     await tick(10);
     expect(store.get().protectionMode).toBe("approve");
-    expect(waiting()).toMatchObject([{ ticker: "TSLA", usdAmount: 485, blockedReason: null, expiresAt: MONDAY_OPEN }]);
+    expect(waiting()).toMatchObject([{ ticker: "TSLA", usdAmount: 500, blockedReason: null, opensNow: true, reopensAt: MONDAY_OPEN }]);
+    expect(waiting()[0]!.costUsd).toBeCloseTo(500 * 0.00086 + 500 * 0.073 * (65.5 / 8760), 3);
     expect(ledger()).toEqual([]);
     expect(messages).toHaveLength(1);
   });
@@ -112,12 +160,77 @@ describe("asking first", () => {
   it("opens on a yes, then closes by itself when the market reopens", async () => {
     await tick(2);
     await protection.approve(waiting()[0]!.id);
-    expect(ledger()).toEqual([["open", "TSLAX", 485, "approved"]]);
+    expect(ledger()).toEqual([["open", "TSLAX", 500, "approved"]]);
     await tick(5);
     expect(ledger()).toHaveLength(1);
     reopen();
     await tick(3);
-    expect(ledger()).toEqual([["open", "TSLAX", 485, "approved"], ["unwind", "TSLAX", 485, "auto:reopen"]]);
+    expect(ledger()).toEqual([["open", "TSLAX", 500, "approved"], ["unwind", "TSLAX", 500, "auto:reopen"]]);
+  });
+
+  it("asks hours ahead, and a yes then opens at the close, not before", async () => {
+    now = FRIDAY_NOON;
+    await tick();
+    const { id } = waiting()[0]!;
+    expect(await protection.approve(id)).toMatchObject({ scheduled: true, ticker: "TSLA", opensAt: FRIDAY_CLOSE - 10 * 60_000 });
+    await expect(protection.approve(id)).rejects.toThrow("already");
+    await tick(3);
+    expect(ledger()).toEqual([]);
+    expect(waiting()).toMatchObject([{ status: "approved" }]);
+    expect(protection.holdingView("TSLA", "TSLAX", 0).status).toBe("planned");
+
+    risky = new Set(); // a yes stands even if the forecast has calmed a little
+    protection = make(); // and through a restart
+    now = FRIDAY_CLOSE - 10 * 60_000;
+    await tick(3);
+    expect(ledger()).toEqual([["open", "TSLAX", 500, "approved"]]);
+    expect(messages.at(-1)).toContain("as you agreed");
+    reopen();
+    await tick();
+    expect(ledger()).toHaveLength(2);
+  });
+
+  it("lets a yes be taken back until the close", async () => {
+    now = FRIDAY_NOON;
+    await tick();
+    const { id } = waiting()[0]!;
+    await protection.approve(id);
+    protection.decline(id);
+    now = EVENING;
+    await tick(3);
+    expect(ledger()).toEqual([]);
+    expect(waiting()).toEqual([]);
+  });
+
+  it("asks again if the price has moved oddly since the yes", async () => {
+    now = FRIDAY_NOON;
+    await tick();
+    const { id } = waiting()[0]!;
+    await protection.approve(id);
+    gapPct.TSLAX = -7;
+    now = EVENING;
+    await tick(3);
+    expect(ledger()).toEqual([]);
+    expect(waiting()).toMatchObject([{ id, status: "pending", reason: expect.stringContaining("7.0% below") }]);
+    expect(messages).toHaveLength(2);
+    await protection.approve(id);
+    expect(ledger()).toHaveLength(1);
+  });
+
+  it("gives up two hours after the close, and says so if there was a yes", async () => {
+    now = FRIDAY_NOON;
+    addHolding("QQQ", "QQQX", 10);
+    await tick();
+    const tsla = waiting().find((p) => p.ticker === "TSLA")!.id;
+    await protection.approve(tsla);
+    protection = make({ execute: async () => Promise.reject(new RiskLimitError("too soon after the last hedge")) });
+    now = EVENING;
+    await tick(2);
+    now = FRIDAY_CLOSE + 2 * HOUR;
+    await tick(2);
+    expect(waiting()).toEqual([]);
+    expect(messages.filter((m) => m.includes("didn't open"))).toEqual([expect.stringContaining("Too soon")]);
+    await expect(protection.approve(tsla)).rejects.toThrow();
   });
 
   it("hedges once when yes is pressed twice", async () => {
@@ -128,14 +241,13 @@ describe("asking first", () => {
     expect(ledger()).toHaveLength(1);
   });
 
-  it("doesn't ask again in the same closed session after a no, but does in the next one", async () => {
+  it("doesn't ask again the same night after a no, but does before the next close", async () => {
     await tick(2);
     protection.decline(waiting()[0]!.id);
     await tick(5);
     expect(waiting()).toEqual([]);
     await expect(protection.approve(1)).rejects.toThrow();
-    now = MONDAY_OPEN + 7 * 3_600_000;
-    reopens = TUESDAY_OPEN;
+    now = MONDAY_OPEN + 3 * HOUR;
     await tick(2);
     expect(waiting()).toHaveLength(1);
     expect(ledger()).toEqual([]);
@@ -147,19 +259,10 @@ describe("asking first", () => {
     addHolding("TSLA", "TSLAX", 90);
     await tick();
     expect(waiting()[0]!.usdAmount).toBe(usdAmount);
-    expect((await protection.approve(id)).usdAmount).toBe(usdAmount);
+    expect(await protection.approve(id)).toMatchObject({ usdAmount });
   });
 
-  it("checks again at the moment of the yes", async () => {
-    await tick(2);
-    const { id } = waiting()[0]!;
-    gapPct.TSLAX = 0.5;
-    await expect(protection.approve(id)).rejects.toThrow("no longer needed");
-    expect(ledger()).toEqual([]);
-    expect(waiting()).toEqual([]);
-  });
-
-  it("refuses a yes once the holding is sold, the market is open, or it is paused", async () => {
+  it("refuses a yes once the holding is sold, the market has reopened, or it is paused", async () => {
     await tick(2);
     const { id } = waiting()[0]!;
     store.set("paused", true);
@@ -171,49 +274,42 @@ describe("asking first", () => {
     addHolding("TSLA", "TSLAX", 10);
     await tick(2);
     const second = waiting()[0]!.id;
-    reopen();
-    await expect(protection.approve(second)).rejects.toThrow("reopened");
+    now = MONDAY_OPEN - 60_000;
+    await expect(protection.approve(second)).rejects.toThrow("too late");
     expect(ledger()).toEqual([]);
-  });
-
-  it("keeps a proposal through small moves and drops it when the price recovers", async () => {
-    await tick(2);
-    gapPct.TSLAX = -1.5;
-    await tick();
-    expect(waiting()).toHaveLength(1);
-    gapPct.TSLAX = -0.5;
-    await tick();
-    expect(waiting()).toEqual([]);
   });
 
   it("keeps the proposal, with the reason, when a limit refuses it", async () => {
     addHolding("QQQ", "QQQX", 100);
-    gapPct.QQQX = -3;
     await tick(2);
-    const [tsla, qqq] = waiting();
-    await protection.approve(tsla!.id);
+    const tsla = waiting().find((p) => p.ticker === "TSLA")!;
+    const qqq = waiting().find((p) => p.ticker === "QQQ")!;
+    await protection.approve(tsla.id);
     store.update({ maxDailyUsd: 1000 });
-    await protection.approve(qqq!.id);
-    expect(ledger().map((l) => l[2])).toEqual([485, 515]);
+    await protection.approve(qqq.id);
+    expect(ledger().map((l) => l[2])).toEqual([500, 500]);
 
     const again = make({ execute: async () => Promise.reject(new RiskLimitError("too soon after the last hedge")) });
     getDb().exec("DELETE FROM hedge_ledger; UPDATE hedge_proposals SET status = 'pending'");
-    await expect(again.approve(tsla!.id)).rejects.toThrow("too soon");
-    expect(waiting().find((p) => p.id === tsla!.id)!.blockedReason).toBe("Too soon after the last hedge.");
+    await expect(again.approve(tsla.id)).rejects.toThrow("too soon");
+    expect(waiting().find((p) => p.id === tsla.id)!.blockedReason).toBe("Too soon after the last hedge.");
   });
 });
 
 describe("full trust", () => {
   beforeEach(() => protection.setMode("auto"));
 
-  it("hedges and closes without being asked", async () => {
-    await tick();
-    expect(ledger()).toEqual([]); // one odd price isn't enough
+  it("hedges at the close and closes without being asked", async () => {
+    now = FRIDAY_NOON;
+    await tick(5);
+    expect(ledger()).toEqual([]);
+    expect(waiting()).toEqual([]);
+    now = FRIDAY_CLOSE - 10 * 60_000;
     await tick(20);
-    expect(ledger()).toEqual([["open", "TSLAX", 485, "auto"]]);
+    expect(ledger()).toEqual([["open", "TSLAX", 500, "auto"]]);
     reopen();
     await tick(2);
-    expect(ledger().at(-1)).toEqual(["unwind", "TSLAX", 485, "auto:reopen"]);
+    expect(ledger().at(-1)).toEqual(["unwind", "TSLAX", 500, "auto:reopen"]);
   });
 
   it("can't get past the per-hedge limit by hedging again and again", async () => {
@@ -225,22 +321,21 @@ describe("full trust", () => {
   it("stays within the daily limit across holdings", async () => {
     addHolding("TSLA", "TSLAX", 90);
     addHolding("QQQ", "QQQX", 100);
-    gapPct.QQQX = -4;
     await tick(10);
     expect(ledger().map((l) => l[2])).toEqual([1000, 500]);
   });
 
-  it("asks a person about a suspicious drop or an unreadable account", async () => {
-    gapPct.TSLAX = -50;
+  it("asks a person about an odd price or an unreadable account", async () => {
+    gapPct.TSLAX = -5;
     await tick(5);
     expect(ledger()).toEqual([]);
-    expect(waiting()[0]!.blockedReason).toContain("stock split");
+    expect(waiting()[0]!.blockedReason).toContain("5.0% below");
     expect(messages).toHaveLength(1);
 
     getDb().exec("DELETE FROM hedge_proposals; DELETE FROM holdings");
     getDb().exec(`INSERT INTO brokerage_accounts (user_id, id, source, connection_id, label, status) VALUES (1, 'a', 'moomoo', 'c', 'Moomoo ****1', 'error');
       INSERT INTO holdings (user_id, ticker, xstock_ticker, shares, added_ts, account_id) VALUES (1, 'TSLA', 'TSLAX', 10, 1, 'a')`);
-    gapPct.TSLAX = -3;
+    gapPct.TSLAX = 0;
     stale = new Set(["Moomoo ****1"]);
     await tick(5);
     expect(ledger()).toEqual([]);
@@ -251,33 +346,69 @@ describe("full trust", () => {
     expect(ledger()).toHaveLength(1);
   });
 
-  it("does nothing for a holding that is up, flat or can't be shorted, or while the market is open", async () => {
-    addHolding("AAPL", "APPLX", 10);
-    gapPct = { TSLAX: 6, APPLX: -9 };
-    store.set("gapAlertThresholdPct", 0);
-    await tick(3);
-    gapPct.TSLAX = 0;
-    await tick(3);
-    gapPct.TSLAX = -5;
-    isOpen = true;
-    await tick(3);
-    expect(ledger()).toEqual([]);
-    expect(waiting()).toEqual([]);
-    expect(protection.holdingView("AAPL", "APPLX", 0).status).toBe("unavailable");
-  });
-
-  it("doesn't open a hedge minutes before the reopening", async () => {
-    now = MONDAY_OPEN - 10 * 60_000;
-    await tick(3);
-    expect(ledger()).toEqual([]);
-  });
-
   it("carries out hedges that were waiting for a yes", async () => {
     protection.setMode("approve");
     await tick(2);
     protection.setMode("auto");
     await tick();
-    expect(ledger()).toEqual([["open", "TSLAX", 485, "auto"]]);
+    expect(ledger()).toEqual([["open", "TSLAX", 500, "auto"]]);
+  });
+});
+
+describe("a wallet that confirms every transaction", () => {
+  beforeEach(() => {
+    protection = make({ walletMode: () => "approve" });
+  });
+
+  it("can't be set to act on its own, and doesn't if it already was", async () => {
+    expect(() => protection.setMode("auto")).toThrow("confirm every transaction");
+    store.set("protectionMode", "auto");
+    await tick(3);
+    expect(ledger()).toEqual([]);
+    expect(waiting()).toHaveLength(1);
+  });
+
+  it("asks only when the hedge can open at once", async () => {
+    now = FRIDAY_NOON;
+    await tick();
+    expect(waiting()).toEqual([]);
+  });
+
+  it("asks for the close too, keeps reminding, and counts the hedge as open until it is done", async () => {
+    await tick();
+    await protection.approve(waiting()[0]!.id);
+    reopen();
+    messages = [];
+    await tick(50);
+    expect(ledger()).toHaveLength(1);
+    expect(messages).toHaveLength(1);
+    const [ask] = waiting();
+    expect(ask).toMatchObject({ side: "unwind", ticker: "TSLA", usdAmount: 500 });
+    expect(() => protection.decline(ask!.id)).toThrow("stays open");
+    now += HOUR;
+    await tick();
+    expect(messages).toHaveLength(2);
+
+    protection = make({ walletMode: () => "approve", execute: async () => Promise.reject(new Error("rejected in the wallet")) });
+    await expect(protection.approve(ask!.id)).rejects.toThrow("rejected");
+    expect(ledger()).toHaveLength(1);
+    expect(waiting()[0]).toMatchObject({ id: ask!.id, blockedReason: "Rejected in the wallet." });
+
+    protection = make({ walletMode: () => "approve" });
+    await protection.approve(ask!.id);
+    expect(ledger().at(-1)).toEqual(["unwind", "TSLAX", 500, "approved"]);
+    await tick(2);
+    expect(waiting().filter((p) => p.side === "unwind")).toEqual([]);
+  });
+
+  it("drops the request once the hedge was closed by hand", async () => {
+    await tick();
+    await protection.approve(waiting()[0]!.id);
+    reopen();
+    await tick();
+    await execute("unwind", "TSLAX", "all", store.get(), "manual:web");
+    await tick();
+    expect(waiting().filter((p) => p.side === "unwind")).toEqual([]);
   });
 });
 
@@ -308,7 +439,7 @@ describe("a hedge that breaks off", () => {
 
   it("counts what it borrowed towards the limits, but not a failure before borrowing", () => {
     const failed = (borrow: "confirmed" | "failed") => {
-      const id = insertHedge({ ts: now, xstockTicker: "TSLAX", mint: "m", side: "open", usdAmount: 100, priceUsd: 97, gapPctAtHedge: 0, txSignature: null, status: "failed", triggeredBy: "auto", notes: null });
+      const id = insertHedge({ ts: now, xstockTicker: "TSLAX", mint: "m", side: "open", usdAmount: 100, priceUsd: 100, gapPctAtHedge: 0, txSignature: null, status: "failed", triggeredBy: "auto", notes: null });
       settleHedgeStep(insertHedgeStep(id, "borrow", { owner: "o" }), borrow);
     };
     failed("failed");
@@ -324,8 +455,7 @@ describe("stopping it", () => {
     await tick(2);
     protection.setMode("off");
     addHolding("QQQ", "QQQX", 10);
-    gapPct.QQQX = -5;
-    await tick(3);
+      await tick(3);
     expect(waiting()).toEqual([]);
     reopen();
     await tick();
@@ -360,19 +490,17 @@ describe("closing", () => {
     await execute("open", "TSLAX", 200, store.get(), "manual:web");
     await tick(2);
     await protection.approve(waiting()[0]!.id);
-    expect(ledger().at(-1)).toEqual(["open", "TSLAX", 770, "approved"]);
+    expect(ledger().at(-1)).toEqual(["open", "TSLAX", 800, "approved"]);
     reopen();
     await tick(3);
-    expect(ledger().at(-1)).toEqual(["unwind", "TSLAX", 770, "auto:reopen"]);
+    expect(ledger().at(-1)).toEqual(["unwind", "TSLAX", 800, "auto:reopen"]);
     expect(ledger()).toHaveLength(3);
   });
 
   it("closes on the next start if the app was off when the market reopened", async () => {
     protection.setMode("auto");
     await tick(2);
-    now = MONDAY_OPEN + 8 * 3_600_000; // Monday evening, closed again
-    reopens = TUESDAY_OPEN;
-    gapPct.TSLAX = 0;
+    now = MONDAY_OPEN + 10 * HOUR; // Monday night, closed again
     protection = make();
     await tick();
     expect(ledger().at(-1)![3]).toBe("auto:reopen");
@@ -383,7 +511,7 @@ describe("out-of-date accounts", () => {
   const account = (asOf: string | null, status: "ok" | "reconnect" = "ok") => ({
     source: "snaptrade" as const, id: "a", connectionId: "c", label: "IBKR ****1", status, message: null, asOf, uncovered: [],
   });
-  const stale = (a: ReturnType<typeof account>, syncFailed = false) => staleAccountLabels([a], syncFailed, SAT).size === 1;
+  const stale = (a: ReturnType<typeof account>, syncFailed = false) => staleAccountLabels([a], syncFailed, Date.parse("2026-12-26T16:00:00Z")).size === 1;
 
   it("trusts a recent read, and nothing else", () => {
     expect(stale(account("2026-12-24T21:00:00Z"))).toBe(false);

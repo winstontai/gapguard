@@ -1,10 +1,11 @@
 import { getDb } from "../portfolio/db.js";
 import { currentUserId } from "../users/context.js";
 
-export type ProposalStatus = "pending" | "executing" | "executed" | "failed" | "declined" | "expired" | "withdrawn";
+export type ProposalStatus = "pending" | "approved" | "executing" | "executed" | "failed" | "declined" | "expired" | "withdrawn";
 
 export interface Proposal {
   id: number;
+  side: "open" | "unwind";
   /** When the market reopens, epoch ms. Identifies the closed session. */
   sessionEnd: number;
   ticker: string;
@@ -14,6 +15,8 @@ export interface Proposal {
   livePrice: number;
   refClose: number;
   gapPct: number;
+  /** Expected cost of opening and closing it, in dollars. */
+  costUsd: number;
   reason: string;
   status: ProposalStatus;
   blockedReason: string | null;
@@ -22,14 +25,14 @@ export interface Proposal {
 
 export type ProposalDraft = Omit<Proposal, "id" | "status" | "createdTs">;
 
-const COLUMNS = `id, session_end AS sessionEnd, ticker, xstock_ticker AS xstockTicker, usd_amount AS usdAmount, shares,
-  live_price AS livePrice, ref_close AS refClose, gap_pct AS gapPct, reason, status, blocked_reason AS blockedReason, created_ts AS createdTs`;
+const COLUMNS = `id, side, session_end AS sessionEnd, ticker, xstock_ticker AS xstockTicker, usd_amount AS usdAmount, shares,
+  live_price AS livePrice, ref_close AS refClose, gap_pct AS gapPct, cost_usd AS costUsd, reason, status, blocked_reason AS blockedReason, created_ts AS createdTs`;
 
 export function insertProposal(draft: ProposalDraft, now: number): number {
   const result = getDb()
     .prepare(
-      `INSERT INTO hedge_proposals (user_id, session_end, ticker, xstock_ticker, usd_amount, shares, live_price, ref_close, gap_pct, reason, status, blocked_reason, created_ts)
-       VALUES (@userId, @sessionEnd, @ticker, @xstockTicker, @usdAmount, @shares, @livePrice, @refClose, @gapPct, @reason, 'pending', @blockedReason, @now)`
+      `INSERT INTO hedge_proposals (user_id, side, session_end, ticker, xstock_ticker, usd_amount, shares, live_price, ref_close, gap_pct, cost_usd, reason, status, blocked_reason, created_ts)
+       VALUES (@userId, @side, @sessionEnd, @ticker, @xstockTicker, @usdAmount, @shares, @livePrice, @refClose, @gapPct, @costUsd, @reason, 'pending', @blockedReason, @now)`
     )
     .run({ ...draft, now, userId: currentUserId() });
   return Number(result.lastInsertRowid);
@@ -40,7 +43,7 @@ export function refreshProposal(id: number, draft: ProposalDraft): void {
   getDb()
     .prepare(
       `UPDATE hedge_proposals SET usd_amount = @usdAmount, shares = @shares, live_price = @livePrice, ref_close = @refClose,
-              gap_pct = @gapPct, reason = @reason, blocked_reason = @blockedReason WHERE id = @id AND user_id = @userId AND status = 'pending'`
+              gap_pct = @gapPct, cost_usd = @costUsd, reason = @reason, blocked_reason = @blockedReason WHERE id = @id AND user_id = @userId AND status = 'pending'`
     )
     .run({
       id,
@@ -50,6 +53,7 @@ export function refreshProposal(id: number, draft: ProposalDraft): void {
       livePrice: draft.livePrice,
       refClose: draft.refClose,
       gapPct: draft.gapPct,
+      costUsd: draft.costUsd,
       reason: draft.reason,
       blockedReason: draft.blockedReason,
     });
@@ -63,16 +67,21 @@ export function listPendingProposals(): Proposal[] {
   return getDb().prepare(`SELECT ${COLUMNS} FROM hedge_proposals WHERE user_id = ? AND status = 'pending' ORDER BY id ASC`).all(currentUserId()) as Proposal[];
 }
 
+/** Hedges the user has said yes to, waiting for the close. */
+export function listApprovedProposals(): Proposal[] {
+  return getDb().prepare(`SELECT ${COLUMNS} FROM hedge_proposals WHERE user_id = ? AND status = 'approved' ORDER BY id ASC`).all(currentUserId()) as Proposal[];
+}
+
 /** Hedges that broke off in a closed session that hasn't ended yet. */
 export function listFailedProposals(now: number): Proposal[] {
   return getDb().prepare(`SELECT ${COLUMNS} FROM hedge_proposals WHERE user_id = ? AND status = 'failed' AND session_end > ? ORDER BY id ASC`).all(currentUserId(), now) as Proposal[];
 }
 
-/** The latest proposal for a holding in this closed session, ignoring ones withdrawn because the price recovered. */
+/** The latest proposal for a holding in this closed session, ignoring withdrawn ones. */
 export function findSessionProposal(xstockTicker: string, sessionEnd: number): Proposal | undefined {
   return getDb()
     .prepare(
-      `SELECT ${COLUMNS} FROM hedge_proposals WHERE user_id = ? AND xstock_ticker = ? AND session_end = ? AND status != 'withdrawn' ORDER BY id DESC LIMIT 1`
+      `SELECT ${COLUMNS} FROM hedge_proposals WHERE user_id = ? AND side = 'open' AND xstock_ticker = ? AND session_end = ? AND status != 'withdrawn' ORDER BY id DESC LIMIT 1`
     )
     .get(currentUserId(), xstockTicker, sessionEnd) as Proposal | undefined;
 }
@@ -93,14 +102,14 @@ export function setBlockedReason(id: number, reason: string | null): void {
 /** When the market reopens after the latest session protection acted in for this holding. */
 export function lastSessionEnd(xstockTicker: string): number | null {
   const row = getDb()
-    .prepare(`SELECT MAX(session_end) AS ts FROM hedge_proposals WHERE user_id = ? AND xstock_ticker = ? AND status IN ('executing', 'executed', 'failed')`)
+    .prepare(`SELECT MAX(session_end) AS ts FROM hedge_proposals WHERE user_id = ? AND side = 'open' AND xstock_ticker = ? AND status IN ('executing', 'executed', 'failed')`)
     .get(currentUserId(), xstockTicker) as { ts: number | null };
   return row.ts;
 }
 
-/** Drops waiting proposals whose market has reopened. */
+/** Drops hedges nobody opened before the market reopened. A request to close one never expires. */
 export function expireProposals(now: number): void {
-  getDb().prepare(`UPDATE hedge_proposals SET status = 'expired', decided_ts = ? WHERE user_id = ? AND status = 'pending' AND session_end <= ?`).run(now, currentUserId(), now);
+  getDb().prepare(`UPDATE hedge_proposals SET status = 'expired', decided_ts = ? WHERE user_id = ? AND side = 'open' AND status IN ('pending', 'approved') AND session_end <= ?`).run(now, currentUserId(), now);
 }
 
 /** A proposal caught mid-hedge by a crash. It may have gone through, so it is never retried. */

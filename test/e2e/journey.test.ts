@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { app, world, weekend, reopen, state, proposal, shorts, closedTrade, SATURDAY, MINUTE } from "./weekend.js";
+import { app, history, world, weekend, reopen, state, proposal, shorts, closedTrade, MORNING, EVENING, SATURDAY, MINUTE } from "./weekend.js";
 
 describe("the whole journey", () => {
-  it("loads a broker's holdings, asks before hedging a drop, closes at the reopening and shows the result", async () => {
+  it("loads a broker's holdings, asks before a risky night, closes at the reopening and shows the result", async () => {
     await weekend();
-    await app.start(SATURDAY);
+    await app.start(MORNING);
 
     const loaded = await app.until("the broker's holdings", async () => {
       const s = await state();
@@ -16,14 +16,18 @@ describe("the whole journey", () => {
     expect(loaded.totalExposure).toBe(4 * 500 + 10 * 200);
     expect(JSON.stringify(loaded.brokerage.accounts[0].uncovered)).toContain("F");
     expect(loaded.live).toBe(false);
-    expect(loaded.market.isOpen).toBe(false);
+    expect(loaded.market.isOpen).toBe(true);
     expect(loaded.proposals).toEqual([]);
 
-    // QQQ falls 4%. AAPL falls too, but Kamino doesn't lend it, so it is only watched.
+    await app.until("the cost of these settings", async () => (await state()).permission.yearlyCostUsd > 0);
+
+    // QQQ's gaps have been large lately, so it asks at the close. AAPL can't be shorted, so it is only watched.
+    // The token has already slipped 4%, which the question points out.
     world.prices = { QQQX: 480, APPLX: 190 };
-    await app.setClock(SATURDAY + MINUTE);
+    await app.setClock(EVENING);
     const asked = await proposal();
     expect(asked).toMatchObject({ ticker: "QQQ", gapPct: -4, usdAmount: 960 }); // half of 4 x 480
+    expect(asked.reason).toMatch(/4\.0% below/);
     expect((await state()).proposals).toHaveLength(1);
     expect(await shorts()).toEqual([]);
 
@@ -48,29 +52,37 @@ describe("the whole journey", () => {
 
   it("hedges by itself on Auto, and shows a loss when the price bounces back", async () => {
     await weekend();
-    await app.start(SATURDAY);
+    await app.start(MORNING);
     expect((await app.post("/api/permission", { mode: "auto" })).status).toBe(200);
-    world.prices.QQQX = 480;
-    await app.setClock(SATURDAY + MINUTE);
+    world.prices.QQQX = 495;
+    await app.setClock(EVENING);
     await app.until("the automatic hedge", async () => (await shorts())[0]);
 
     await reopen(505, 505);
     const done = await closedTrade();
     expect(done.trades[0].openedBy).toBe("auto");
-    expect(done.trades[0].pnlUsd).toBeCloseTo(-50, 6);
+    expect(done.trades[0].pnlUsd).toBeCloseTo(-20, 6);
   });
 
-  it("does nothing on a rise, when off, or after a no", async () => {
+  it("does nothing before a usual night or over the weekend, when off, or after a no", async () => {
     await weekend();
-    await app.start(SATURDAY);
-    world.prices.QQQX = 540;
-    await app.setClock(SATURDAY + MINUTE);
+    const { QQQ } = world.bars;
+    world.bars.QQQ = [...history(500, false), QQQ!.at(-1)!];
+    await app.start(MORNING);
+    await app.setClock(EVENING);
+    await app.settle();
+    expect((await state()).proposals).toEqual([]);
+
+    // Restless now, but it is Saturday, and hedging after a fall was no help in the research.
+    world.bars.QQQ = QQQ!;
+    world.prices.QQQX = 480;
+    await app.setClock(SATURDAY);
     await app.settle();
     expect((await state()).proposals).toEqual([]);
 
     await app.post("/api/permission", { mode: "off" });
     world.prices.QQQX = 480;
-    await app.setClock(SATURDAY + 2 * MINUTE);
+    await app.setClock(EVENING + 2 * MINUTE);
     await app.settle();
     expect((await state()).proposals).toEqual([]);
 
@@ -78,7 +90,7 @@ describe("the whole journey", () => {
     const asked = await proposal();
     expect((await app.post("/api/proposals/decline", { id: asked.id })).status).toBe(200);
     world.prices.QQQX = 470;
-    await app.setClock(SATURDAY + 3 * MINUTE);
+    await app.setClock(EVENING + 3 * MINUTE);
     await app.settle();
     expect((await state()).proposals).toEqual([]);
     expect(await shorts()).toEqual([]);
@@ -86,7 +98,7 @@ describe("the whole journey", () => {
 
   it("connects Moomoo through its sign-in page and loads its holdings", async () => {
     await weekend(() => ({ SNAPTRADE_CLIENT_ID: "", SNAPTRADE_CONSUMER_KEY: "" }));
-    await app.start(SATURDAY);
+    await app.start(MORNING);
     const { body } = await app.post("/api/brokerage/connect", { broker: "MOOMOO" });
     const back = new URL(new URL(body.url).searchParams.get("redirect_uri")!);
 

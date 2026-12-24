@@ -353,8 +353,11 @@ async function handleApi(
     const mode = body.mode ?? current.protectionMode;
     if (mode !== "off" && mode !== "approve" && mode !== "auto") throw new RequestError("mode must be off, approve or auto", 400);
     const hedgePct = body.hedgePct === undefined ? undefined : numberIn(body.hedgePct, 1, 100, "The share to hedge");
-    if (loosens(current, { protectionMode: mode, ...(hedgePct === undefined ? {} : { hedgePct }) })) requireConfirmed(session);
-    protection().setMode(mode, hedgePct);
+    const { nights } = body;
+    if (nights !== undefined && nights !== "risky" && nights !== "every") throw new RequestError("nights must be risky or every", 400);
+    const changes = { ...(hedgePct === undefined ? {} : { hedgePct }), ...(nights === undefined ? {} : { hedgeNights: nights as Settings["hedgeNights"] }) };
+    if (loosens(current, { protectionMode: mode, ...changes })) requireConfirmed(session);
+    protection().setMode(mode, changes);
     return protection().permissionView();
   }
 
@@ -371,7 +374,7 @@ async function handleApi(
     if (body.maxUsdPerHedge !== undefined) changes.maxUsdPerHedge = numberIn(body.maxUsdPerHedge, 1, 1_000_000, "The per-hedge limit");
     if (body.maxDailyUsd !== undefined) changes.maxDailyUsd = numberIn(body.maxDailyUsd, 1, 1_000_000, "The daily limit");
     if (body.maxOpenUsd !== undefined) changes.maxOpenUsd = numberIn(body.maxOpenUsd, 1, 1_000_000, "The limit on all open hedges");
-    if (body.gapAlertThresholdPct !== undefined) changes.gapAlertThresholdPct = numberIn(body.gapAlertThresholdPct, 0.1, 50, "The drop that triggers a hedge");
+    if (body.gapAlertThresholdPct !== undefined) changes.gapAlertThresholdPct = numberIn(body.gapAlertThresholdPct, 0.1, 50, "The move that triggers an alert");
     if (loosens(settingsStore.get(), changes)) requireConfirmed(session);
     settingsStore.update(changes);
     logger.warn({ changes, userId: currentUserId() }, "limits changed from dashboard");
