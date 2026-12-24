@@ -34,6 +34,23 @@ CREATE TABLE IF NOT EXISTS hedge_ledger (
 CREATE INDEX IF NOT EXISTS idx_hedge_ledger_ts ON hedge_ledger (ts);
 CREATE INDEX IF NOT EXISTS idx_hedge_ledger_ticker_ts ON hedge_ledger (xstock_ticker, ts);
 
+-- One row per transaction of a live hedge, written before it is sent. This is what lets a hedge
+-- that was cut off midway (crash, power loss, dropped RPC) be recovered: see src/hedge/recovery.ts.
+CREATE TABLE IF NOT EXISTS hedge_steps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  hedge_id INTEGER NOT NULL REFERENCES hedge_ledger (id),
+  step TEXT NOT NULL CHECK (step IN ('borrow', 'sell', 'buyback', 'repay', 'withdraw')),
+  -- started = nothing signed yet, sent = signed and possibly on-chain, then confirmed or failed
+  status TEXT NOT NULL CHECK (status IN ('started', 'sent', 'confirmed', 'failed')),
+  signature TEXT,
+  last_valid_block_height INTEGER,
+  data TEXT NOT NULL,            -- JSON: the amounts needed to finish or check this step
+  error TEXT,
+  started_ts INTEGER NOT NULL,
+  updated_ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_hedge_steps_hedge ON hedge_steps (hedge_id, id);
+
 -- Periodic gap readings, kept so /status and the Monday reconciliation can show
 -- "here's what happened while the market was closed" instead of just the instant value.
 CREATE TABLE IF NOT EXISTS gap_snapshots (

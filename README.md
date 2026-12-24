@@ -137,6 +137,27 @@ exactly as they do in Telegram (e.g. asking for a $150 short against a $100 per-
 2. Repays Kamino.
 3. On a full close with no other debt, withdraws all USDC collateral.
 
+**If it's interrupted** (crash, power loss, dropped RPC), nothing is lost track of. The hedge is
+recorded before anything is signed, and each transaction's signature is saved before it is sent. On
+restart, and every poll after that, Gap Guard looks up what really landed and then:
+
+| Where it stopped | What happens |
+| --- | --- |
+| Nothing landed | Marked failed. No funds moved, and nothing is sent. |
+| Borrowed, not sold, under 15 minutes ago | The sale is finished, so the short you asked for is open. |
+| Borrowed, not sold, longer ago | Left alone, with an alert that you are not hedged. `/unwind <TICKER> all` repays it. |
+| Bought back, not repaid | The repay, and the collateral withdrawal on a full close, are finished. |
+| Sent, result not known yet | Waits until it lands or can no longer land. New hedges are refused meanwhile. |
+
+You get a message either way. While `/pause` is on, recovery looks but signs nothing.
+
+**Liquidation alerts.** In `mainnet-live` the loan is checked every poll, day and night. You're
+alerted when a further 25% rise in the shorted xStock would liquidate it, and again, repeating every
+30 minutes, at 10%. Debt is valued at the higher of Kamino's price and the live one, because Kamino's
+can stand still over a weekend and then catch up at the open. You're also told if the check itself
+keeps failing. Change the lines with `LIQUIDATION_WARN_BUFFER_PCT` and `LIQUIDATION_URGENT_BUFFER_PCT`.
+Gap Guard only alerts: it never closes a short or adds collateral by itself.
+
 Dry-run modes record the same trades at the live price without signing. `/report`'s P&L math is
 identical in both modes.
 
@@ -245,6 +266,8 @@ against any non-local RPC, since it signs and sends real transactions.
 - **Spending caps are enforced in code.** Editing `.env` only changes the cap values; the
   enforcement lives in `src/hedge/riskLimits.ts`. Unwinds skip the caps because closing a short only
   reduces risk.
+- **Interrupted hedges are recovered** and **shorts near liquidation raise an alert** (see "How a hedge
+  works"). Without Telegram, alerts appear only in the log and on the dashboard.
 - **LTV ceiling:** a short can't open above 60% LTV, regardless of config.
 - **The dashboard is loopback-only**, since its buttons can sign transactions.
 - Never commit `.env` or any wallet keypair JSON. Both are already gitignored.
@@ -293,7 +316,10 @@ documented rather than silently "fixed".
   stock will gap, and on TSLA it's worse than assuming no gap at all.
 - **Holdings are manual entry:** a ticker plus a share count, with no brokerage API.
 - **A short's legs are separate transactions, not atomic.** Opening is borrow then sell; closing is
-  buy then repay. Each failure leaves the position flat, or reports how to finish it.
+  buy then repay. A failure or crash in between is recovered or reported (see "How a hedge works"),
+  but until then you can be holding borrowed xStock without being short.
+- **Protection only runs while Gap Guard does.** If the computer is off, nothing recovers a hedge or
+  watches for liquidation.
 - **Closing leaves dust.** The buyback adds 0.5% for accrued interest, so a full unwind leaves a
   small xStock balance in the wallet (~$1.66 on a $50 short). Kamino's flash-loan "repay with
   collateral" isn't integrated.
@@ -318,6 +344,7 @@ documented rather than silently "fixed".
 npm test           # unit tests, no network or wallet needed
 npm run backtest   # score the tape against real gaps (see above); accepts tickers, e.g. -- QQQ SPY
 npm run fork:e2e   # full hedge cycle against a local mainnet fork
+npm run fork:safety # kill a hedge midway, recover it, and trigger a liquidation alert, on the same fork
 ```
 
 Unit tests cover:
@@ -325,6 +352,8 @@ Unit tests cover:
 - the market clock (session boundaries, holiday observance)
 - hedge P&L accounting
 - close → open window selection and tape lookups
+- crash recovery: a hedge killed before, during and after each transaction, against a simulated chain
+- liquidation risk and when an alert is sent, repeated or retried
 - short sizing: collateral top-up through the borrow factor, buyback headroom, and base-unit
   rounding
 
@@ -342,6 +371,9 @@ Unit tests cover:
 
 **Hedging**
 - `src/hedge/executor.ts`: opens and closes shorts (live) or records them (dry-run).
+- `src/hedge/journal.ts`: records each transaction of a hedge around sending it.
+- `src/hedge/recovery.ts`: settles hedges that were interrupted.
+- `src/hedge/liquidation.ts`, `src/hedge/safety.ts`: liquidation risk, and the loop that checks it.
 - `src/hedge/kamino.ts`: Kamino xStocks Market reads, transaction building, simulation, and sending.
 - `src/hedge/jupiter.ts`: Jupiter Swap API v1 quote/sign/send.
 - `src/hedge/shortMath.ts`: collateral sizing, buyback headroom, base-unit conversion.
@@ -355,4 +387,5 @@ Unit tests cover:
 - `src/portfolio/db.ts`: holdings, hedge ledger, and price snapshots (SQLite).
 - `scripts/backtest.ts`: scores the tape against real gaps.
 - `scripts/fork-e2e.ts`: the mainnet-fork end-to-end check.
+- `scripts/fork-safety.ts`: the mainnet-fork crash recovery and liquidation alert check.
 - `scripts/copy-assets.mjs`: copies runtime assets (SQL schema, dashboard HTML) into `dist` on build.

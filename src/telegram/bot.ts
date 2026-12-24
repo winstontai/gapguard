@@ -30,14 +30,17 @@ export function getBot(): Bot {
   return cached;
 }
 
-export async function notifyOwner(text: string): Promise<void> {
+/** False if the message should have been sent and wasn't, so an important alert can be retried. */
+export async function notifyOwner(text: string): Promise<boolean> {
   if (!telegramEnabled) {
     logger.info({ alert: text }, "telegram not configured - alert not sent");
-    return;
+    return true;
   }
   try {
     await getBot().api.sendMessage(config.TELEGRAM_OWNER_CHAT_ID, text, { parse_mode: "Markdown" });
+    return true;
   } catch (err) {
     logger.error({ err }, "failed to notify owner via telegram");
+    return false;
   }
 }

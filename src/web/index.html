@@ -207,6 +207,10 @@ function render(s) {
   else {
     if (sh.kind === "live") {
       const ratio = sh.liquidationLtv ? Math.min(100, (sh.ltv / sh.liquidationLtv) * 100) : 0;
+      if (sh.risk && sh.risk.level !== "ok") {
+        html += `<p class="down"><b>${sh.risk.level === "urgent" ? "Urgent: near" : "Near"} liquidation.</b> ` +
+          (sh.risk.bufferPct > 0 ? `A further ${sh.risk.bufferPct.toFixed(1)}% rise liquidates this loan.` : `This loan is past the liquidation line.`) + `</p>`;
+      }
       html += `<div class="kv"><span>Collateral</span><span>${usd(sh.collateralUsd)}</span></div>
                <div class="kv"><span>Debt (borrow-factor adj.)</span><span>${usd(sh.debtUsd)}</span></div>
                <div class="ltv"><span style="width:${ratio.toFixed(1)}%"></span></div>
@@ -238,7 +242,7 @@ function render(s) {
         <td class="num">${usd(h.priceUsd)}</td>
         <td>${h.txSignature
           ? `<a class="tx" href="https://solscan.io/tx/${encodeURIComponent(h.txSignature)}" target="_blank" rel="noreferrer">${esc(h.status)}</a>`
-          : esc(h.status)}</td>
+          : `<span title="${esc(h.notes ?? "")}">${esc(h.status)}</span>`}</td>
       </tr>`).join("");
 
   const picker = $("hedgeTicker");
