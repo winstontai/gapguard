@@ -113,18 +113,18 @@ export function registerCommands(settingsStore: SettingsStore): void {
     if (sub === "remove") {
       const id = Number(rest[0]);
       if (!Number.isFinite(id)) return ctx.reply("Usage: /holdings remove <id>  (see /holdings for ids)");
-      return ctx.reply(removeHolding(id) ? `Removed holding #${id}.` : `No active holding with id ${id}.`);
+      return ctx.reply(removeHolding(id) ? `Removed holding #${id}.` : `No hand-entered holding with id ${id}. Brokerage holdings update by themselves.`);
     }
 
     if (sub === "clear") {
-      return ctx.reply(`Cleared ${clearHoldings()} holding(s).`);
+      return ctx.reply(`Cleared ${clearHoldings()} hand-entered holding(s).`);
     }
 
     const holdings = listHoldings();
     if (holdings.length === 0) {
       return ctx.reply("No holdings tracked yet. Add one: /holdings add AAPL 100");
     }
-    return ctx.reply(holdings.map((h) => `#${h.id}  ${h.shares} sh ${h.ticker} (${h.xstockTicker})`).join("\n"));
+    return ctx.reply(holdings.map((h) => `#${h.id}  ${h.shares} sh ${h.ticker} (${h.xstockTicker})${h.account ? ` from ${h.account}` : ""}`).join("\n"));
   });
 
   bot.command("status", async (ctx) => {

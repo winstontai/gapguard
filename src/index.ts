@@ -6,6 +6,7 @@ import { getBot, notifyOwner, telegramEnabled } from "./telegram/bot.js";
 import { registerCommands } from "./telegram/commands.js";
 import { startGapMonitor } from "./market/monitor.js";
 import { startWebServer } from "./web/server.js";
+import { startBrokerageSync } from "./brokerage/sync.js";
 import { getMarketState, formatCountdown } from "./market/clock.js";
 
 async function main() {
@@ -16,6 +17,7 @@ async function main() {
 
   const settingsStore = new SettingsStore();
   const stopMonitor = startGapMonitor(settingsStore);
+  const stopBrokerageSync = startBrokerageSync();
   const stopWeb = startWebServer(settingsStore);
 
   process.on("SIGINT", shutdown);
@@ -24,6 +26,7 @@ async function main() {
   function shutdown() {
     logger.info("shutting down");
     stopMonitor();
+    stopBrokerageSync();
     stopWeb();
     if (telegramEnabled) void getBot().stop();
     process.exit(0);

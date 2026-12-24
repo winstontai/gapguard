@@ -52,3 +52,29 @@ export async function getLivePrice(mint: string): Promise<LivePrice | undefined>
   const map = await getLivePrices([mint]);
   return map.get(mint);
 }
+
+const TRACKED_PRICES_TTL_MS = 10_000;
+
+/**
+ * Price of one of `trackedMints`, fetched together in a single request and reused for a few seconds.
+ * An imported portfolio can hold every supported ticker, and one request each would run into Jupiter's
+ * free-tier rate limit. For display and alerts only: hedges price themselves with `getLivePrice`.
+ */
+export function createTrackedPriceFeed(
+  trackedMints: () => string[],
+  fetchPrices: (mints: string[]) => Promise<Map<string, LivePrice>> = getLivePrices,
+  now: () => number = Date.now
+): (mint: string) => Promise<LivePrice | undefined> {
+  let cached: { at: number; prices: Promise<Map<string, LivePrice>> } | null = null;
+  return async (mint) => {
+    if (!cached || now() - cached.at >= TRACKED_PRICES_TTL_MS) {
+      const entry = { at: now(), prices: fetchPrices(trackedMints()) };
+      cached = entry;
+      // A failure is shared by the calls already waiting on it, but not remembered.
+      entry.prices.catch(() => {
+        if (cached === entry) cached = null;
+      });
+    }
+    return (await cached.prices).get(mint);
+  };
+}

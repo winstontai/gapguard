@@ -162,6 +162,29 @@ Also keep:
 
 `/wallet`, or the dashboard header, shows the address and balances.
 
+## Connecting a brokerage account
+
+Gap Guard can read your real holdings instead of having you type them in. It goes through
+[SnapTrade](https://snaptrade.com/personal), which covers Fidelity, Vanguard US, Charles Schwab, Robinhood and
+others with one key.
+
+1. Create a Personal account at [dashboard.snaptrade.com](https://dashboard.snaptrade.com/home) and turn on
+   two-factor authentication. It's free for your own accounts.
+2. Create a key on the [API Key page](https://dashboard.snaptrade.com/api-key). Put it in `.env` as
+   `SNAPTRADE_CLIENT_ID` and `SNAPTRADE_CONSUMER_KEY`, then restart Gap Guard.
+3. On the dashboard, press **Connect a broker**, pick yours and sign in on SnapTrade's page. Gap Guard
+   never sees your broker password.
+
+- **Read-only.** Connections are requested as `read`, and the client has no call that places a trade.
+- **What's loaded.** Long positions in the supported tickers. Everything else in the account except cash is
+  listed under "Not protected" with the reason, so a gap in coverage is visible.
+- **When.** At startup, every `BROKERAGE_SYNC_MINUTES` (default 60), and on **Sync now**. How fresh the data
+  is depends on the broker, so each account shows its own "as of" time.
+- **If a read fails**, the last known holdings stay in place and the dashboard says so.
+- **Disconnecting** is done in the SnapTrade dashboard. The holdings disappear here at the next sync.
+- **One person only.** A Personal key reaches its owner's accounts. Offering this to other people needs a
+  SnapTrade Commercial key, user logins and hosting.
+
 ## Telegram commands
 
 Optional — leave the token blank to run dashboard-only.
@@ -291,7 +314,8 @@ documented rather than silently "fixed".
 
 - **The signal is directional, not a magnitude.** See the backtest: the tape overshoots how far the
   stock will gap, and on TSLA it's worse than assuming no gap at all.
-- **Holdings are manual entry:** a ticker plus a share count, with no brokerage API.
+- **Brokerage import depends on SnapTrade.** Share counts are only as fresh as the broker's own data, and a
+  connection can expire until you sign in again. It hasn't been run against a real account yet.
 - **A short's legs are separate transactions, not atomic.** Opening is borrow then sell; closing is
   buy then repay. Each failure leaves the position flat, or reports how to finish it.
 - **Closing leaves dust.** The buyback adds 0.5% for accrued interest, so a full unwind leaves a
@@ -325,6 +349,7 @@ Unit tests cover:
 - the market clock (session boundaries, holiday observance)
 - hedge P&L accounting
 - close → open window selection and tape lookups
+- brokerage import: request signing, which positions are covered, and syncs that fail, shrink or disconnect
 - short sizing: collateral top-up through the borrow factor, buyback headroom, and base-unit
   rounding
 
@@ -339,6 +364,11 @@ Unit tests cover:
 - `src/market/monitor.ts`: background poll, threshold alerts, and the post-open report.
 - `src/market/reconcile.ts`, `src/market/reconcileMath.ts`: close → open reconciliation and its
   pure math.
+
+**Brokerage holdings**
+- `src/brokerage/snaptrade.ts`: read-only SnapTrade client and request signing.
+- `src/brokerage/classify.ts`: splits positions into the ones Gap Guard can watch and the ones it can't.
+- `src/brokerage/sync.ts`, `src/brokerage/store.ts`: the periodic sync, and applying it to the database.
 
 **Hedging**
 - `src/hedge/executor.ts`: opens and closes shorts (live) or records them (dry-run).

@@ -27,6 +27,12 @@ const envSchema = z
     MIN_SECONDS_BETWEEN_HEDGES: z.coerce.number().nonnegative(),
     GAP_ALERT_THRESHOLD_PCT: z.coerce.number().nonnegative().default(2),
     GAP_POLL_INTERVAL_SECONDS: z.coerce.number().positive().default(60),
+    // Optional: a SnapTrade Personal API key, to load holdings from real brokerage accounts (read-only).
+    SNAPTRADE_CLIENT_ID: z.string().trim().default(""),
+    SNAPTRADE_CONSUMER_KEY: z.string().trim().default(""),
+    SNAPTRADE_BASE_URL: z.string().url().default("https://api.snaptrade.com"),
+    // SnapTrade asks for at most one read per account every 10 minutes.
+    BROKERAGE_SYNC_MINUTES: z.coerce.number().min(10).max(1440).default(60),
     LOG_LEVEL: z.string().default("info"),
   })
   // Only mainnet-live ever signs, so dry-run works with no wallet at all - that keeps the

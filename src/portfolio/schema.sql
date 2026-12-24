@@ -4,17 +4,29 @@ CREATE TABLE IF NOT EXISTS settings_overrides (
   updated_at INTEGER NOT NULL
 );
 
--- Real, off-chain holdings the user says they own (manual entry - no brokerage
--- API integration). This is the thing Gap Guard is protecting.
+-- Real, off-chain holdings the user owns: typed in by hand, or read from a connected brokerage
+-- account. This is the thing Gap Guard is protecting.
 CREATE TABLE IF NOT EXISTS holdings (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ticker TEXT NOT NULL,          -- real underlying ticker, e.g. AAPL
   xstock_ticker TEXT NOT NULL,   -- matching xStock, e.g. APPLX
   shares REAL NOT NULL,
   added_ts INTEGER NOT NULL,
-  removed_ts INTEGER
+  removed_ts INTEGER,
+  account_id TEXT                -- brokerage_accounts.id, or NULL when entered by hand
 );
 CREATE INDEX IF NOT EXISTS idx_holdings_ticker ON holdings (ticker, removed_ts);
+
+-- Brokerage accounts connected through SnapTrade (read-only), as of the last sync.
+CREATE TABLE IF NOT EXISTS brokerage_accounts (
+  id TEXT PRIMARY KEY,           -- SnapTrade account id
+  connection_id TEXT NOT NULL,
+  label TEXT NOT NULL,           -- e.g. "Fidelity ****1234"
+  status TEXT NOT NULL CHECK (status IN ('ok', 'reconnect', 'pending', 'error')),
+  message TEXT,
+  as_of TEXT,                    -- when the broker data was read
+  uncovered TEXT NOT NULL DEFAULT '[]' -- JSON: positions Gap Guard can't watch, and why
+);
 
 -- Every hedge trade Gap Guard has executed (or, in dry-run mode, would have executed).
 CREATE TABLE IF NOT EXISTS hedge_ledger (

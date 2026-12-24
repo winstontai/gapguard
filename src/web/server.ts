@@ -22,6 +22,9 @@ import {
 import { recordHedge } from "../hedge/executor.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
 import { getKaminoAccount } from "../hedge/kamino.js";
+import { brokerageEnabled, createConnectLink, lastSyncError, syncNow } from "../brokerage/sync.js";
+import { listBrokerAccounts } from "../brokerage/store.js";
+import { SnapTradeError } from "../brokerage/snaptrade.js";
 import { checkRequest } from "./guard.js";
 import { USDC_MINT } from "../hedge/jupiter.js";
 import { resolveTicker, type XStockEntry } from "../xstocks/resolver.js";
@@ -165,6 +168,7 @@ async function buildState(settingsStore: SettingsStore): Promise<unknown> {
     },
     holdings,
     totalExposure: holdings.reduce((sum, h) => sum + (h.exposure ?? 0), 0),
+    brokerage: { enabled: brokerageEnabled, accounts: listBrokerAccounts(), error: lastSyncError() },
     shorts,
     wallet,
     limits: {
@@ -256,6 +260,13 @@ export function startWebServer(settingsStore: SettingsStore): () => void {
             return json(res, 200, { removed: removeHolding(id) });
           }
 
+          if (url.pathname === "/api/brokerage/connect") {
+            const reconnect = typeof body.connectionId === "string" ? body.connectionId : undefined;
+            return json(res, 200, { url: await createConnectLink(reconnect) });
+          }
+
+          if (url.pathname === "/api/brokerage/sync") return json(res, 200, await syncNow());
+
           if (url.pathname === "/api/pause") {
             const paused = Boolean(body.paused);
             settingsStore.set("paused", paused);
@@ -267,7 +278,7 @@ export function startWebServer(settingsStore: SettingsStore): () => void {
         json(res, 404, { error: "no such route" });
       } catch (err) {
         // Refusals and bad input are the caller's problem; anything else is ours.
-        const status = err instanceof RiskLimitError || err instanceof SyntaxError ? 400 : 500;
+        const status = err instanceof RiskLimitError || err instanceof SyntaxError ? 400 : err instanceof SnapTradeError ? 502 : 500;
         logger.warn({ err, route, status }, "dashboard request failed");
         json(res, status, { error: errMessage(err) });
       }

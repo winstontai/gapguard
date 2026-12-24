@@ -22,6 +22,10 @@ export function getDb(): Database.Database {
   if (!columns.some((c) => c.name === "source")) {
     db.exec(`ALTER TABLE gap_snapshots ADD COLUMN source TEXT NOT NULL DEFAULT 'monitor'`);
   }
+  const holdingColumns = db.prepare(`PRAGMA table_info(holdings)`).all() as { name: string }[];
+  if (!holdingColumns.some((c) => c.name === "account_id")) {
+    db.exec(`ALTER TABLE holdings ADD COLUMN account_id TEXT`);
+  }
 
   cachedDb = db;
   return db;
@@ -33,6 +37,8 @@ export interface Holding {
   xstockTicker: string;
   shares: number;
   addedTs: number;
+  /** The brokerage account it was read from, e.g. "Fidelity ****1234", or null if entered by hand. */
+  account: string | null;
 }
 
 export function addHolding(ticker: string, xstockTicker: string, shares: number): number {
@@ -46,21 +52,24 @@ export function listHoldings(): Holding[] {
   const db = getDb();
   return db
     .prepare(
-      `SELECT id, ticker, xstock_ticker AS xstockTicker, shares, added_ts AS addedTs
-       FROM holdings WHERE removed_ts IS NULL ORDER BY added_ts ASC`
+      `SELECT h.id, h.ticker, h.xstock_ticker AS xstockTicker, h.shares, h.added_ts AS addedTs, a.label AS account
+       FROM holdings h LEFT JOIN brokerage_accounts a ON a.id = h.account_id
+       WHERE h.removed_ts IS NULL ORDER BY h.added_ts ASC, h.id ASC`
     )
     .all() as Holding[];
 }
 
+/** Removes a holding entered by hand. Brokerage holdings follow the account, so they would only come back. */
 export function removeHolding(id: number): boolean {
   const db = getDb();
-  const result = db.prepare(`UPDATE holdings SET removed_ts = ? WHERE id = ? AND removed_ts IS NULL`).run(Date.now(), id);
+  const result = db.prepare(`UPDATE holdings SET removed_ts = ? WHERE id = ? AND account_id IS NULL AND removed_ts IS NULL`).run(Date.now(), id);
   return result.changes > 0;
 }
 
+/** Removes every holding entered by hand, leaving brokerage ones. */
 export function clearHoldings(): number {
   const db = getDb();
-  const result = db.prepare(`UPDATE holdings SET removed_ts = ? WHERE removed_ts IS NULL`).run(Date.now());
+  const result = db.prepare(`UPDATE holdings SET removed_ts = ? WHERE account_id IS NULL AND removed_ts IS NULL`).run(Date.now());
   return result.changes;
 }
 
