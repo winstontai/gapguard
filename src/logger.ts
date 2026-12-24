@@ -17,7 +17,7 @@ function redactSecrets(value: unknown): unknown {
 export const logger = pino({
   level: config.LOG_LEVEL,
   redact: {
-    paths: ["*.privateKey", "*.secretKey", "*.WALLET_PRIVATE_KEY", "*.password", "*.consumerKey", "*.SNAPTRADE_CONSUMER_KEY"],
+    paths: ["*.privateKey", "*.secretKey", "*.WALLET_PRIVATE_KEY", "*.password", "*.consumerKey", "*.SNAPTRADE_CONSUMER_KEY", "*.ENCRYPTION_KEY", "*.ENCRYPTION_KEY_OLD", "*.userSecret"],
     censor: "[redacted]",
   },
   formatters: {

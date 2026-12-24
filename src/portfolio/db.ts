@@ -1,34 +1,31 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { chmodSync, existsSync } from "node:fs";
 import Database from "better-sqlite3";
 import { config } from "../config.js";
+import { logger } from "../logger.js";
 import type { PricePoint } from "../market/reconcileMath.js";
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
+import { currentUserId } from "../users/context.js";
+import { migrate } from "./migrate.js";
 
 let cachedDb: Database.Database | null = null;
 
 export function getDb(): Database.Database {
   if (cachedDb) return cachedDb;
 
-  const db = new Database(config.DATABASE_PATH);
+  const path = config.DATABASE_PATH;
+  const db = new Database(path);
+  // Holdings and hedges are nobody else's business. SQLite gives its side files the same permissions.
+  if (existsSync(path)) chmodSync(path, 0o600);
   db.pragma("journal_mode = WAL");
   // WAL defaults to NORMAL here, which can lose the last commits on power loss. A hedge step has to
   // be on disk before its transaction is sent.
   db.pragma("synchronous = FULL");
-  const schema = readFileSync(join(__dirname, "schema.sql"), "utf-8");
-  db.exec(schema);
-
-  // CREATE TABLE IF NOT EXISTS won't add columns to a database made by an earlier version.
-  const columns = db.prepare(`PRAGMA table_info(gap_snapshots)`).all() as { name: string }[];
-  if (!columns.some((c) => c.name === "source")) {
-    db.exec(`ALTER TABLE gap_snapshots ADD COLUMN source TEXT NOT NULL DEFAULT 'monitor'`);
-  }
-  const holdingColumns = db.prepare(`PRAGMA table_info(holdings)`).all() as { name: string }[];
-  if (!holdingColumns.some((c) => c.name === "account_id")) {
-    db.exec(`ALTER TABLE holdings ADD COLUMN account_id TEXT`);
-  }
+  const applied = migrate(db, () => {
+    const copy = `${path}.before-upgrade-${Date.now()}`;
+    db.prepare(`VACUUM INTO ?`).run(copy);
+    chmodSync(copy, 0o600);
+    logger.info({ copy }, "copied the database before upgrading it");
+  });
+  if (applied.length > 0) logger.info({ applied }, "database is up to date");
 
   cachedDb = db;
   return db;
@@ -46,8 +43,8 @@ export interface Holding {
 
 export function addHolding(ticker: string, xstockTicker: string, shares: number): number {
   const db = getDb();
-  const stmt = db.prepare(`INSERT INTO holdings (ticker, xstock_ticker, shares, added_ts) VALUES (?, ?, ?, ?)`);
-  const result = stmt.run(ticker.toUpperCase(), xstockTicker.toUpperCase(), shares, Date.now());
+  const stmt = db.prepare(`INSERT INTO holdings (user_id, ticker, xstock_ticker, shares, added_ts) VALUES (?, ?, ?, ?, ?)`);
+  const result = stmt.run(currentUserId(), ticker.toUpperCase(), xstockTicker.toUpperCase(), shares, Date.now());
   return Number(result.lastInsertRowid);
 }
 
@@ -56,23 +53,28 @@ export function listHoldings(): Holding[] {
   return db
     .prepare(
       `SELECT h.id, h.ticker, h.xstock_ticker AS xstockTicker, h.shares, h.added_ts AS addedTs, a.label AS account
-       FROM holdings h LEFT JOIN brokerage_accounts a ON a.id = h.account_id
-       WHERE h.removed_ts IS NULL ORDER BY h.added_ts ASC, h.id ASC`
+       FROM holdings h LEFT JOIN brokerage_accounts a ON a.user_id = h.user_id AND a.id = h.account_id
+       WHERE h.user_id = ? AND h.removed_ts IS NULL ORDER BY h.added_ts ASC, h.id ASC`
     )
-    .all() as Holding[];
+    .all(currentUserId()) as Holding[];
+}
+
+/** Every xStock somebody holds, for recording prices once for everyone. */
+export function listAllHeldTickers(): string[] {
+  return getDb().prepare(`SELECT DISTINCT xstock_ticker FROM holdings WHERE removed_ts IS NULL ORDER BY xstock_ticker`).pluck().all() as string[];
 }
 
 /** Removes a holding entered by hand. Brokerage holdings follow the account, so they would only come back. */
 export function removeHolding(id: number): boolean {
   const db = getDb();
-  const result = db.prepare(`UPDATE holdings SET removed_ts = ? WHERE id = ? AND account_id IS NULL AND removed_ts IS NULL`).run(Date.now(), id);
+  const result = db.prepare(`UPDATE holdings SET removed_ts = ? WHERE id = ? AND user_id = ? AND account_id IS NULL AND removed_ts IS NULL`).run(Date.now(), id, currentUserId());
   return result.changes > 0;
 }
 
 /** Removes every holding entered by hand, leaving brokerage ones. */
 export function clearHoldings(): number {
   const db = getDb();
-  const result = db.prepare(`UPDATE holdings SET removed_ts = ? WHERE account_id IS NULL AND removed_ts IS NULL`).run(Date.now());
+  const result = db.prepare(`UPDATE holdings SET removed_ts = ? WHERE user_id = ? AND account_id IS NULL AND removed_ts IS NULL`).run(Date.now(), currentUserId());
   return result.changes;
 }
 
@@ -95,10 +97,10 @@ export interface HedgeEntry {
 export function insertHedge(entry: HedgeEntry): number {
   const db = getDb();
   const stmt = db.prepare(
-    `INSERT INTO hedge_ledger (ts, xstock_ticker, mint, side, usd_amount, price_usd, gap_pct_at_hedge, tx_signature, status, triggered_by, notes)
-     VALUES (@ts, @xstockTicker, @mint, @side, @usdAmount, @priceUsd, @gapPctAtHedge, @txSignature, @status, @triggeredBy, @notes)`
+    `INSERT INTO hedge_ledger (user_id, ts, xstock_ticker, mint, side, usd_amount, price_usd, gap_pct_at_hedge, tx_signature, status, triggered_by, notes)
+     VALUES (@userId, @ts, @xstockTicker, @mint, @side, @usdAmount, @priceUsd, @gapPctAtHedge, @txSignature, @status, @triggeredBy, @notes)`
   );
-  const result = stmt.run(entry);
+  const result = stmt.run({ ...entry, userId: currentUserId() });
   return Number(result.lastInsertRowid);
 }
 
@@ -110,9 +112,9 @@ export function finishHedge(
   getDb()
     .prepare(
       `UPDATE hedge_ledger SET status = @status, usd_amount = @usdAmount, price_usd = @priceUsd,
-              tx_signature = @txSignature, notes = @notes WHERE id = @id`
+              tx_signature = @txSignature, notes = @notes WHERE id = @id AND user_id = @userId`
     )
-    .run({ ...result, id });
+    .run({ ...result, id, userId: currentUserId() });
 }
 
 export interface PendingHedge {
@@ -129,9 +131,9 @@ export function listPendingHedges(): PendingHedge[] {
   return getDb()
     .prepare(
       `SELECT id, ts, xstock_ticker AS xstockTicker, side, usd_amount AS usdAmount, price_usd AS priceUsd
-       FROM hedge_ledger WHERE status = 'pending' ORDER BY id ASC`
+       FROM hedge_ledger WHERE user_id = ? AND status = 'pending' ORDER BY id ASC`
     )
-    .all() as PendingHedge[];
+    .all(currentUserId()) as PendingHedge[];
 }
 
 export type HedgeStepName = "borrow" | "sell" | "buyback" | "repay" | "withdraw";
@@ -156,31 +158,36 @@ export interface HedgeStep {
   data: HedgeStepData;
 }
 
+// A step belongs to whoever the hedge belongs to.
+const OWN_STEP = `hedge_id IN (SELECT id FROM hedge_ledger WHERE user_id = ?)`;
+
 export function insertHedgeStep(hedgeId: number, step: HedgeStepName, data: HedgeStepData): number {
   const now = Date.now();
   const result = getDb()
-    .prepare(`INSERT INTO hedge_steps (hedge_id, step, status, data, started_ts, updated_ts) VALUES (?, ?, 'started', ?, ?, ?)`)
-    .run(hedgeId, step, JSON.stringify(data), now, now);
+    .prepare(`INSERT INTO hedge_steps (hedge_id, step, status, data, started_ts, updated_ts)
+              SELECT id, ?, 'started', ?, ?, ? FROM hedge_ledger WHERE id = ? AND user_id = ?`)
+    .run(step, JSON.stringify(data), now, now, hedgeId, currentUserId());
+  if (result.changes !== 1) throw new Error(`hedge ${hedgeId} doesn't exist`);
   return Number(result.lastInsertRowid);
 }
 
 export function markHedgeStepSent(id: number, signature: string, lastValidBlockHeight: number): void {
   getDb()
-    .prepare(`UPDATE hedge_steps SET status = 'sent', signature = ?, last_valid_block_height = ?, updated_ts = ? WHERE id = ?`)
-    .run(signature, lastValidBlockHeight, Date.now(), id);
+    .prepare(`UPDATE hedge_steps SET status = 'sent', signature = ?, last_valid_block_height = ?, updated_ts = ? WHERE id = ? AND ${OWN_STEP}`)
+    .run(signature, lastValidBlockHeight, Date.now(), id, currentUserId());
 }
 
 export function settleHedgeStep(id: number, status: "confirmed" | "failed", error: string | null = null): void {
-  getDb().prepare(`UPDATE hedge_steps SET status = ?, error = ?, updated_ts = ? WHERE id = ?`).run(status, error, Date.now(), id);
+  getDb().prepare(`UPDATE hedge_steps SET status = ?, error = ?, updated_ts = ? WHERE id = ? AND ${OWN_STEP}`).run(status, error, Date.now(), id, currentUserId());
 }
 
 export function listHedgeSteps(hedgeId: number): HedgeStep[] {
   const rows = getDb()
     .prepare(
       `SELECT id, step, status, signature, last_valid_block_height AS lastValidBlockHeight, data
-       FROM hedge_steps WHERE hedge_id = ? ORDER BY id ASC`
+       FROM hedge_steps WHERE hedge_id = ? AND ${OWN_STEP} ORDER BY id ASC`
     )
-    .all(hedgeId) as (Omit<HedgeStep, "data"> & { data: string })[];
+    .all(hedgeId, currentUserId()) as (Omit<HedgeStep, "data"> & { data: string })[];
   return rows.map((r) => ({ ...r, data: JSON.parse(r.data) as HedgeStepData }));
 }
 
@@ -196,12 +203,12 @@ export function listHalfFinishedHedges(): { xstockTicker: string; priceUsd: numb
   return getDb()
     .prepare(
       `SELECT xstock_ticker AS xstockTicker, MAX(price_usd) AS priceUsd FROM hedge_ledger
-       WHERE status = 'failed'
+       WHERE user_id = @userId AND status = 'failed'
          AND EXISTS (SELECT 1 FROM hedge_steps s WHERE s.hedge_id = hedge_ledger.id AND s.step IN ('borrow', 'buyback') AND s.status IN ('sent', 'confirmed'))
-         AND id > (SELECT COALESCE(MAX(id), 0) FROM hedge_ledger WHERE side = 'open' AND status = 'confirmed')
+         AND id > (SELECT COALESCE(MAX(id), 0) FROM hedge_ledger WHERE user_id = @userId AND side = 'open' AND status = 'confirmed')
        GROUP BY xstock_ticker`
     )
-    .all() as { xstockTicker: string; priceUsd: number }[];
+    .all({ userId: currentUserId() }) as { xstockTicker: string; priceUsd: number }[];
 }
 
 /** Sum of confirmed, in-progress (or dry-run, so caps still mean something in demo mode) hedge USD notional in the trailing `windowMs`. */
@@ -211,17 +218,17 @@ export function getRollingHedgeUsd(windowMs: number, now = Date.now()): number {
     .prepare(
       `SELECT COALESCE(SUM(usd_amount), 0) AS total
        FROM hedge_ledger
-       WHERE side = 'open' AND (status IN ('pending', 'confirmed', 'dry-run') OR ${FAILED_AFTER_BORROWING}) AND ts >= ?`
+       WHERE user_id = ? AND side = 'open' AND (status IN ('pending', 'confirmed', 'dry-run') OR ${FAILED_AFTER_BORROWING}) AND ts >= ?`
     )
-    .get(now - windowMs) as { total: number };
+    .get(currentUserId(), now - windowMs) as { total: number };
   return row.total;
 }
 
 export function getLastHedgeTs(): number | null {
   const db = getDb();
   const row = db
-    .prepare(`SELECT MAX(ts) AS lastTs FROM hedge_ledger WHERE status IN ('pending', 'confirmed', 'dry-run') OR ${FAILED_AFTER_BORROWING}`)
-    .get() as { lastTs: number | null };
+    .prepare(`SELECT MAX(ts) AS lastTs FROM hedge_ledger WHERE user_id = ? AND (status IN ('pending', 'confirmed', 'dry-run') OR ${FAILED_AFTER_BORROWING})`)
+    .get(currentUserId()) as { lastTs: number | null };
   return row.lastTs;
 }
 
@@ -240,10 +247,10 @@ export function listHedgeFillsBetween(xstockTicker: string, fromTs: number, toTs
     .prepare(
       `SELECT side, usd_amount AS usdAmount, price_usd AS priceUsd, status, triggered_by AS triggeredBy
        FROM hedge_ledger
-       WHERE xstock_ticker = ? AND status IN ('confirmed', 'dry-run') AND ts >= ? AND ts < ?
+       WHERE user_id = ? AND xstock_ticker = ? AND status IN ('confirmed', 'dry-run') AND ts >= ? AND ts < ?
        ORDER BY ts ASC, id ASC`
     )
-    .all(xstockTicker, fromTs, toTs) as HedgeFill[];
+    .all(currentUserId(), xstockTicker, fromTs, toTs) as HedgeFill[];
 }
 
 export interface HedgeLogEntry {
@@ -265,9 +272,9 @@ export function listRecentHedges(limit: number): HedgeLogEntry[] {
     .prepare(
       `SELECT ts, xstock_ticker AS xstockTicker, side, usd_amount AS usdAmount, price_usd AS priceUsd,
               status, tx_signature AS txSignature, notes, triggered_by AS triggeredBy
-       FROM hedge_ledger ORDER BY ts DESC LIMIT ?`
+       FROM hedge_ledger WHERE user_id = ? ORDER BY ts DESC LIMIT ?`
     )
-    .all(limit) as HedgeLogEntry[];
+    .all(currentUserId(), limit) as HedgeLogEntry[];
 }
 
 export interface LedgerRow extends HedgeLogEntry {
@@ -282,17 +289,17 @@ export function listLedger(): LedgerRow[] {
     .prepare(
       `SELECT ts, xstock_ticker AS xstockTicker, side, usd_amount AS usdAmount, price_usd AS priceUsd,
               gap_pct_at_hedge AS gapPctAtHedge, status, tx_signature AS txSignature, triggered_by AS triggeredBy, notes
-       FROM hedge_ledger ORDER BY ts ASC, id ASC`
+       FROM hedge_ledger WHERE user_id = ? ORDER BY ts ASC, id ASC`
     )
-    .all() as LedgerRow[];
+    .all(currentUserId()) as LedgerRow[];
 }
 
 /** xStock tickers with at least one executed or dry-run hedge. */
 export function listHedgedTickers(): string[] {
   const db = getDb();
   const rows = db
-    .prepare(`SELECT DISTINCT xstock_ticker AS ticker FROM hedge_ledger WHERE status IN ('confirmed', 'dry-run')`)
-    .all() as { ticker: string }[];
+    .prepare(`SELECT DISTINCT xstock_ticker AS ticker FROM hedge_ledger WHERE user_id = ? AND status IN ('confirmed', 'dry-run')`)
+    .all(currentUserId()) as { ticker: string }[];
   return rows.map((r) => r.ticker);
 }
 
@@ -344,7 +351,7 @@ export function listLivePricesBetween(xstockTicker: string, fromTs: number, toTs
 /** Raw key/value overrides for Settings fields, persisted across restarts. */
 export function getSettingsOverrides(): Record<string, unknown> {
   const db = getDb();
-  const rows = db.prepare(`SELECT key, value FROM settings_overrides`).all() as { key: string; value: string }[];
+  const rows = db.prepare(`SELECT key, value FROM settings_overrides WHERE user_id = ?`).all(currentUserId()) as { key: string; value: string }[];
   const out: Record<string, unknown> = {};
   for (const row of rows) {
     out[row.key] = JSON.parse(row.value);
@@ -355,7 +362,7 @@ export function getSettingsOverrides(): Record<string, unknown> {
 export function setSettingOverride(key: string, value: unknown): void {
   const db = getDb();
   db.prepare(
-    `INSERT INTO settings_overrides (key, value, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-  ).run(key, JSON.stringify(value), Date.now());
+    `INSERT INTO settings_overrides (user_id, key, value, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  ).run(currentUserId(), key, JSON.stringify(value), Date.now());
 }

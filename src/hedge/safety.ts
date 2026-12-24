@@ -3,7 +3,7 @@ import { logger } from "../logger.js";
 import { getLivePrices } from "../market/priceFeed.js";
 import { listPendingHedges } from "../portfolio/db.js";
 import type { SettingsStore } from "../settings.js";
-import { notifyOwner } from "../telegram/bot.js";
+import { notifyUser } from "../alerts.js";
 import { escapeMd } from "../telegram/format.js";
 import { loadKeypair } from "../wallet/keypair.js";
 import { resolveTicker, type XStockEntry } from "../xstocks/resolver.js";
@@ -58,7 +58,7 @@ export interface SafetyChecker {
 }
 
 /** One pass of the live-hedge safety checks: recover interrupted hedges, then look at liquidation risk. */
-export function createSafetyChecker(settingsStore: SettingsStore, notify: (text: string) => Promise<boolean> = notifyOwner): SafetyChecker {
+export function createSafetyChecker(settingsStore: SettingsStore, notify: (text: string) => Promise<boolean> = notifyUser): SafetyChecker {
   const alerter = new LiquidationAlerter(config.LIQUIDATION_WARN_BUFFER_PCT, URGENT_REPEAT_MS);
   const announcedWaiting = new Set<number>();
   let failures = 0;

@@ -3,8 +3,12 @@ import { logger } from "../logger.js";
 import { resolveTicker } from "../xstocks/resolver.js";
 import { resolveUnderlying } from "../xstocks/underlying.js";
 import { getDailyBars } from "./referenceClose.js";
+import { shareFor } from "./http.js";
 import { getHourlyPrices } from "./priceHistory.js";
 import { hedgePnlAt, pickReopenWindow, priceAt, type PricePoint } from "./reconcileMath.js";
+
+// The recorded prices are shared, so two people asking at once must not fill the same hours twice.
+const backfills = shareFor<PricePoint[]>(60 * 60 * 1000);
 
 const REGULAR_SESSION_MS = 6.5 * 60 * 60 * 1000;
 
@@ -75,9 +79,12 @@ export async function reconcile(xstockTicker: string, now = Date.now()): Promise
     const xstock = resolveTicker(xstockTicker);
     if (xstock) {
       try {
-        const history = await getHourlyPrices(xstock.mint, closeTs, reopenTs);
+        const history = await backfills(`${xstockTicker}:${closeTs}`, async () => {
+          const prices = await getHourlyPrices(xstock.mint, closeTs, reopenTs);
+          insertBackfilledSnapshots(xstockTicker, closed.close, prices);
+          return prices;
+        });
         if (history.length > 0) {
-          insertBackfilledSnapshots(xstockTicker, closed.close, history);
           tape = history;
           pricesBackfilled = true;
         }

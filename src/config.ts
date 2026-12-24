@@ -10,11 +10,31 @@ const secureUrl = z
     return protocol === "https:" || (protocol === "http:" && ["127.0.0.1", "localhost"].includes(hostname));
   }, "must be an https:// address");
 
+/** 32 random bytes in base64: `openssl rand -base64 32`. */
+const encryptionKey = z
+  .string()
+  .trim()
+  .default("")
+  .refine((value) => value === "" || Buffer.from(value, "base64").length === 32, "must be 32 bytes in base64: run `openssl rand -base64 32`");
+
 const runModeSchema = z.enum(["devnet", "mainnet-dry-run", "mainnet-live"]);
 
 const envSchema = z
   .object({
     RUN_MODE: runModeSchema,
+    // false: one person on their own computer, no sign-in, reachable from that computer only.
+    // true: many people, each with an account, behind an https address. See docs/hosting.md.
+    HOSTED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+    /** The address people open, e.g. https://gapguard.example.com. */
+    PUBLIC_URL: secureUrl.optional(),
+    /** How many proxies of yours stand in front of the app. Each adds one address to X-Forwarded-For. */
+    TRUSTED_PROXIES: z.coerce.number().int().nonnegative().default(1),
+    // Who may create an account: anyone, only people with an invite link, or nobody.
+    SIGNUP: z.enum(["open", "invite", "closed"]).default("invite"),
+    // Encrypts broker sign-ins in the database. A one-person copy makes its own key when this is blank.
+    ENCRYPTION_KEY: encryptionKey,
+    /** The key before this one, while changing it: see docs/hosting.md. */
+    ENCRYPTION_KEY_OLD: encryptionKey,
     SOLANA_RPC_URL: z.string().url(),
     SOLANA_WS_URL: z.string().url(),
     // Reads the balance of a wallet connected in the dashboard. Has to be a mainnet endpoint.
@@ -25,6 +45,9 @@ const envSchema = z
     TELEGRAM_BOT_TOKEN: z.string().default(""),
     TELEGRAM_OWNER_CHAT_ID: z.string().default(""),
     DATABASE_PATH: z.string().default("./data/gapguard.sqlite"),
+    /** Daily copies of the database go here. Blank: a "backups" folder beside the database. */
+    BACKUP_DIR: z.string().default(""),
+    BACKUPS_KEPT: z.coerce.number().int().nonnegative().default(14),
     WEB_PORT: z.coerce.number().int().positive().default(8788),
     JUPITER_PRICE_BASE_URL: secureUrl.default("https://lite-api.jup.ag/price/v3"),
     JUPITER_SWAP_BASE_URL: secureUrl.default("https://lite-api.jup.ag/swap/v1"),
@@ -41,6 +64,9 @@ const envSchema = z
     // Optional: a SnapTrade Personal API key, to load holdings from real brokerage accounts (read-only).
     SNAPTRADE_CLIENT_ID: z.string().trim().default(""),
     SNAPTRADE_CONSUMER_KEY: z.string().trim().default(""),
+    // A Personal key reaches one person's accounts, so with accounts on only the owner can use it. A
+    // Commercial key gives every user their own connections.
+    SNAPTRADE_PLAN: z.enum(["personal", "commercial"]).default("personal"),
     SNAPTRADE_BASE_URL: z.string().url().default("https://api.snaptrade.com"),
     MOOMOO_BASE_URL: z.string().url().default("https://webapi.moomoo.com"),
     // SnapTrade asks for at most one read per account every 10 minutes.
@@ -56,6 +82,13 @@ const envSchema = z
     message: "mainnet-live needs a wallet: set WALLET_PRIVATE_KEY or WALLET_KEYPAIR_PATH",
     path: ["WALLET_PRIVATE_KEY"],
   })
+  .refine((env) => !env.HOSTED || env.PUBLIC_URL, { message: "HOSTED needs the address people open, e.g. https://gapguard.example.com", path: ["PUBLIC_URL"] })
+  .refine((env) => !env.HOSTED || env.ENCRYPTION_KEY, { message: "HOSTED needs a key: run `openssl rand -base64 32`", path: ["ENCRYPTION_KEY"] })
+  // One key in the server's settings must never trade for, or be reachable by, other people.
+  .refine((env) => !env.HOSTED || (env.RUN_MODE !== "mainnet-live" && !env.WALLET_PRIVATE_KEY && !env.WALLET_KEYPAIR_PATH), {
+    message: "HOSTED only runs simulated hedges and must not be given a wallet key",
+    path: ["RUN_MODE"],
+  })
   .refine((env) => env.MAX_USD_PER_HEDGE <= env.MAX_DAILY_USD, {
     message: "MAX_USD_PER_HEDGE cannot exceed MAX_DAILY_USD",
     path: ["MAX_USD_PER_HEDGE"],
@@ -68,7 +101,10 @@ const envSchema = z
 export type RunMode = z.infer<typeof runModeSchema>;
 
 function loadConfig() {
-  const parsed = envSchema.safeParse(process.env);
+  const parsed = envSchema.safeParse(
+    // Hosts choose the port through PORT.
+    process.env.HOSTED === "true" ? { ...process.env, WEB_PORT: process.env.WEB_PORT || process.env.PORT } : process.env
+  );
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`).join("\n");
     throw new Error(`Invalid configuration:\n${issues}`);
@@ -81,3 +117,6 @@ export const config = loadConfig();
 export const isLiveMode = config.RUN_MODE === "mainnet-live";
 export const isDryRunMode = config.RUN_MODE === "mainnet-dry-run";
 export const isDevnetMode = config.RUN_MODE === "devnet";
+
+/** Where people open the dashboard, without a trailing slash. */
+export const appUrl = config.HOSTED && config.PUBLIC_URL ? new URL(config.PUBLIC_URL).origin : `http://127.0.0.1:${config.WEB_PORT}`;

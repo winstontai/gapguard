@@ -1,13 +1,22 @@
+import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
-import { config } from "../config.js";
+import { appUrl, config } from "../config.js";
 import { logger } from "../logger.js";
+import { currentUserId, OWNER_ID } from "../users/context.js";
+import { deleteSecret, getSecret, setSecret } from "../users/secrets.js";
+import { forEachUser } from "../users/users.js";
 import { resolveXStockFor } from "../xstocks/underlying.js";
 import { classifyPositions } from "./classify.js";
-import { createMoomooClient, fileAuthStore, MoomooError, type MoomooClient } from "./moomoo.js";
-import { createSnapTradeClient, type SnapTradeClient } from "./snaptrade.js";
+import { createMoomooClient, importAuthFile, MoomooError, secretAuthStore, type MoomooClient } from "./moomoo.js";
+import {
+  createSnapTradeClient,
+  deleteSnapTradeUser,
+  registerSnapTradeUser,
+  SnapTradeError,
+  type SnapTradeClient,
+  type SnapTradeUser,
+} from "./snaptrade.js";
 import { markSignInExpired, saveAccounts, type AccountUpdate } from "./store.js";
-
-export const snapTradeEnabled = Boolean(config.SNAPTRADE_CLIENT_ID && config.SNAPTRADE_CONSUMER_KEY);
 
 export interface SyncResult {
   accounts: number;
@@ -91,79 +100,143 @@ export async function syncMoomoo(client: MoomooClient): Promise<SyncResult> {
   }
 }
 
-let snapTradeClient: SnapTradeClient | null = null;
-
-function getSnapTrade(): SnapTradeClient {
-  if (!snapTradeEnabled) throw new Error("This broker needs a SnapTrade key: add SNAPTRADE_CLIENT_ID and SNAPTRADE_CONSUMER_KEY to .env.");
-  snapTradeClient ??= createSnapTradeClient({
-    clientId: config.SNAPTRADE_CLIENT_ID,
-    consumerKey: config.SNAPTRADE_CONSUMER_KEY,
-    baseUrl: config.SNAPTRADE_BASE_URL,
-  });
-  return snapTradeClient;
-}
-
 export const MOOMOO_CALLBACK_PATH = "/api/brokerage/moomoo/callback";
 
-const moomoo = createMoomooClient({
-  baseUrl: config.MOOMOO_BASE_URL,
-  // "localhost", as in moomoo's own examples.
-  redirectUri: `http://localhost:${config.WEB_PORT}${MOOMOO_CALLBACK_PATH}`,
-  store: fileAuthStore(join(dirname(config.DATABASE_PATH), "moomoo-auth.json")),
-});
+/** One user's connections. Nothing here is shared between users. */
+interface Connections {
+  moomoo: MoomooClient;
+  running: Promise<SyncResult> | null;
+  lastError: string | null;
+}
 
-let running: Promise<SyncResult> | null = null;
-let lastError: string | null = null;
+const byUser = new Map<number, Connections>();
 
-/** Syncs every connection now, or joins the sync in progress. One failing doesn't stop the other. */
+function connections(): Connections {
+  const userId = currentUserId();
+  let mine = byUser.get(userId);
+  if (!mine) {
+    const moomoo = createMoomooClient({
+      baseUrl: config.MOOMOO_BASE_URL,
+      // "localhost", as in moomoo's own examples.
+      redirectUri: `${config.HOSTED ? appUrl : `http://localhost:${config.WEB_PORT}`}${MOOMOO_CALLBACK_PATH}`,
+      store: secretAuthStore(userId),
+    });
+    byUser.set(userId, (mine = { moomoo, running: null, lastError: null }));
+  }
+  return mine;
+}
+
+const snapTradeKey = {
+  clientId: config.SNAPTRADE_CLIENT_ID,
+  consumerKey: config.SNAPTRADE_CONSUMER_KEY,
+  baseUrl: config.SNAPTRADE_BASE_URL,
+};
+const commercial = config.SNAPTRADE_PLAN === "commercial";
+
+/** A Personal key opens its owner's own brokerage accounts, so nobody else may ever use it. */
+function snapTradeAvailable(): boolean {
+  return Boolean(snapTradeKey.clientId && snapTradeKey.consumerKey) && (commercial || currentUserId() === OWNER_ID);
+}
+
+function savedSnapTradeUser(userId: number): SnapTradeUser | null {
+  const saved = getSecret(userId, "snaptrade");
+  return saved === null ? null : (JSON.parse(saved) as SnapTradeUser);
+}
+
+/** Null when this user hasn't connected anything through SnapTrade yet. */
+function getSnapTrade(): SnapTradeClient | null {
+  if (!snapTradeAvailable()) return null;
+  if (!commercial) return createSnapTradeClient(snapTradeKey);
+  const user = savedSnapTradeUser(currentUserId());
+  return user && createSnapTradeClient({ ...snapTradeKey, user });
+}
+
+/** Syncs every connection the user has, or joins the sync in progress. One failing doesn't stop the other. */
 export function syncNow(): Promise<SyncResult> {
-  running ??= (async () => {
+  const mine = connections();
+  mine.running ??= (async () => {
     try {
       const jobs: Promise<SyncResult>[] = [];
-      if (snapTradeEnabled) jobs.push(syncSnapTrade(getSnapTrade()));
-      if (moomoo.isConnected()) jobs.push(syncMoomoo(moomoo));
+      const snapTrade = getSnapTrade();
+      if (snapTrade) jobs.push(syncSnapTrade(snapTrade));
+      if (mine.moomoo.isConnected()) jobs.push(syncMoomoo(mine.moomoo));
       const results = await Promise.allSettled(jobs);
 
       const errors = results.flatMap((r) => (r.status === "rejected" ? [message(r.reason)] : []));
-      lastError = errors.length ? errors.join(" ") : null;
-      if (errors.length) logger.warn({ errors }, "brokerage sync failed; keeping the last known holdings");
+      mine.lastError = errors.length ? errors.join(" ") : null;
+      if (errors.length) logger.warn({ errors, userId: currentUserId() }, "brokerage sync failed; keeping the last known holdings");
       if (jobs.length > 0 && errors.length === jobs.length) throw (results[0] as PromiseRejectedResult).reason;
       return results.reduce(
         (sum, r) => (r.status === "fulfilled" ? { accounts: sum.accounts + r.value.accounts, failed: sum.failed + r.value.failed } : sum),
         { accounts: 0, failed: 0 }
       );
     } finally {
-      running = null;
+      mine.running = null;
     }
   })();
-  return running;
+  return mine.running;
 }
 
 /** Which connections are set up, and why the last sync failed, if it did. */
 export function brokerageStatus(): { enabled: boolean; moomooConnected: boolean; error: string | null } {
-  return { enabled: snapTradeEnabled, moomooConnected: moomoo.isConnected(), error: lastError };
+  const mine = connections();
+  return { enabled: snapTradeAvailable(), moomooConnected: mine.moomoo.isConnected(), error: mine.lastError };
 }
 
 export async function createConnectLink(options: { reconnect?: string; broker?: string }): Promise<string> {
-  return getSnapTrade().createConnectLink(options);
+  if (!snapTradeAvailable()) {
+    throw new SnapTradeError(
+      config.HOSTED ? "This broker can't be connected here yet." : "This broker needs a SnapTrade key: add SNAPTRADE_CLIENT_ID and SNAPTRADE_CONSUMER_KEY to .env.",
+      null
+    );
+  }
+  const userId = currentUserId();
+  if (commercial && !savedSnapTradeUser(userId)) {
+    // A random name, so SnapTrade learns nothing about who this is.
+    const user = await registerSnapTradeUser(snapTradeKey, `gapguard-${randomUUID()}`);
+    // Two clicks at once register twice. The first one saved is kept, and the spare has no connections.
+    if (!savedSnapTradeUser(userId)) setSecret(userId, "snaptrade", JSON.stringify(user));
+  }
+  return getSnapTrade()!.createConnectLink(options);
 }
 
-export const startMoomooSignIn = (): Promise<string> => moomoo.startSignIn();
+export const startMoomooSignIn = (): Promise<string> => connections().moomoo.startSignIn();
 
 export async function finishMoomooSignIn(params: { code: string | null; state: string | null }): Promise<void> {
-  await moomoo.finishSignIn(params);
+  const mine = connections();
+  await mine.moomoo.finishSignIn(params);
   // A sync that started before this sign-in doesn't include it.
-  await running?.catch(() => {});
+  await mine.running?.catch(() => {});
   await syncNow().catch(() => {});
 }
 
 export function disconnectMoomoo(): void {
-  moomoo.disconnect();
+  connections().moomoo.disconnect();
   saveAccounts("moomoo", []);
 }
 
+/** Before an account is deleted: ends its broker connections, at SnapTrade too. Throws if that couldn't be done. */
+export async function forgetConnections(): Promise<void> {
+  const userId = currentUserId();
+  const user = commercial ? savedSnapTradeUser(userId) : null;
+  if (user) await deleteSnapTradeUser(snapTradeKey, user.userId);
+  deleteSecret(userId, "snaptrade");
+  connections().moomoo.disconnect();
+  byUser.delete(userId);
+}
+
 export function startBrokerageSync(): () => void {
-  const run = () => void syncNow().catch(() => {}); // already logged
+  importAuthFile(join(dirname(config.DATABASE_PATH), "moomoo-auth.json"), OWNER_ID);
+  let running = false;
+  const run = () => {
+    if (running) return;
+    running = true;
+    void forEachUser("brokerage sync", () => syncNow().catch(() => {})) // already logged
+      .catch((err) => logger.error({ err }, "brokerage sync failed"))
+      .finally(() => {
+        running = false;
+      });
+  };
   run();
   const timer = setInterval(run, config.BROKERAGE_SYNC_MINUTES * 60_000);
   return () => clearInterval(timer);
