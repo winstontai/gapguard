@@ -107,11 +107,6 @@ export function lastSessionEnd(xstockTicker: string): number | null {
   return row.ts;
 }
 
-/** Drops hedges nobody opened before the market reopened. A request to close one never expires. */
-export function expireProposals(now: number): void {
-  getDb().prepare(`UPDATE hedge_proposals SET status = 'expired', decided_ts = ? WHERE user_id = ? AND side = 'open' AND status IN ('pending', 'approved') AND session_end <= ?`).run(now, currentUserId(), now);
-}
-
 /** A proposal caught mid-hedge by a crash. It may have gone through, so it is never retried. */
 export function closeInterruptedProposals(now: number): number {
   return getDb().prepare(`UPDATE hedge_proposals SET status = 'failed', blocked_reason = 'Gapguard stopped in the middle of this hedge.', decided_ts = ? WHERE user_id = ? AND status = 'executing'`).run(now, currentUserId()).changes;

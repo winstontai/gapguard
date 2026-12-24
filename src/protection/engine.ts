@@ -31,7 +31,6 @@ import {
 } from "./plan.js";
 import {
   closeInterruptedProposals,
-  expireProposals,
   findSessionProposal,
   getProposal,
   insertProposal,
@@ -136,7 +135,7 @@ export class Protection {
     return this.exclusive(async () => {
       if (!this.deps.available) return;
       const now = this.deps.now();
-      expireProposals(now);
+      await this.expire((p) => p.sessionEnd <= now);
       const settings = this.settingsStore.get();
       if (settings.paused) return;
 
@@ -146,7 +145,7 @@ export class Protection {
       const session = this.deps.session(now);
       const wanted = byDollarsAtRisk(await this.look(session));
       if (settings.protectionMode === "off") return;
-      if (now >= session.closeAt + OPEN_AFTER_CLOSE_MS) return this.giveUp(session);
+      if (now >= session.closeAt + OPEN_AFTER_CLOSE_MS) return this.expire((p) => p.sessionEnd === session.reopenAt);
       if (now < this.askFrom(session)) return;
       for (const candidate of wanted) {
         try {
@@ -388,11 +387,11 @@ export class Protection {
     }
   }
 
-  /** Too long after the close: what a hedge was for may already have happened. */
-  private async giveUp(session: ClosedSession): Promise<void> {
-    for (const p of this.undecidedOpens()) {
-      if (p.sessionEnd !== session.reopenAt || !moveProposal(p.id, p.status, "expired", this.deps.now())) continue;
-      if (p.status === "approved") await this.deps.notify(`*The ${p.ticker} hedge didn't open*\n${escapeMd(p.blockedReason ?? "It couldn't be opened in time.")}`);
+  /** Drops hedges it is too late to open, because what they were for may already have happened. Someone who said yes is told. */
+  private async expire(isLate: (p: Proposal) => boolean): Promise<void> {
+    for (const p of this.undecidedOpens().filter(isLate)) {
+      if (!moveProposal(p.id, p.status, "expired", this.deps.now())) continue;
+      if (p.status === "approved") await this.deps.notify(`*The ${p.ticker} hedge didn't open*\n${escapeMd(p.blockedReason ?? "Gapguard couldn't open it in the two hours after the close.")}`);
     }
   }
 
