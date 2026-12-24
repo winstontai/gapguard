@@ -169,7 +169,7 @@
   #toast:popover-open { animation: fade .3s var(--ease); } #toast.bad { background: #5a2a25; }
   footer { padding: 40px 0; }
 
-  nav { display: none; } #pauseBtn { margin-left: auto; }
+  nav { display: none; } .name { margin-right: auto; } header .wrap { gap: 12px; }
   section, #guard { scroll-margin-top: 82px; }
   @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
   @media (max-width: 1420px) {
@@ -206,6 +206,7 @@
       <a href="#connections">Connect</a>
     </nav>
     <button id="pauseBtn" class="stop" hidden>Stop hedging</button>
+    <button id="accountBtn" class="quiet" hidden>Account</button>
   </div>
 </header>
 <div class="notice" id="offline" role="alert" hidden><div class="wrap"><span id="offlineText"></span></div></div>
@@ -289,6 +290,7 @@
       <ul class="list" id="trades"></ul>
       <p class="small soft prose" id="historyNote" style="margin-top:12px" hidden>A hedge gains when its stock falls. When a hedge loses because the stock rose, the shares you own gained. Results are before fees.</p>
       <details><summary>How your stocks opened last time</summary><div id="report"><p class="soft">Loading…</p></div></details>
+      <details id="alertsBox"><summary>Alerts</summary><div id="alerts"><p class="soft">Loading…</p></div></details>
     </section>
   </div>
 </main>
@@ -313,9 +315,12 @@
   <section><h3>Wallet</h3><div id="wallet"></div><div id="walletPanel" hidden></div></section>
 </dialog>
 <dialog id="dialog" aria-labelledby="dialogTitle"></dialog>
+<dialog id="accountDialog" aria-labelledby="accountTitle"></dialog>
+<dialog id="confirmDialog" aria-labelledby="confirmTitle"></dialog>
 <div id="toast" role="status" popover="manual"></div>
 
 <script src="/app.js" defer></script>
+<script src="/account.js" defer></script>
 <script src="/wallet.js" defer></script>
 </body>
 </html>
