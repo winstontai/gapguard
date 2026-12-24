@@ -44,7 +44,7 @@ function refuse(why: string): never {
   throw new RiskLimitError(`the swap transaction Jupiter returned was not signed: ${why}`);
 }
 
-async function loadAccountKeys(connection: Connection, tx: VersionedTransaction): Promise<MessageAccountKeys> {
+export async function loadAccountKeys(connection: Connection, tx: VersionedTransaction): Promise<MessageAccountKeys> {
   const tables = await Promise.all(
     tx.message.addressTableLookups.map(async ({ accountKey }) => {
       const { value } = await connection.getAddressLookupTable(accountKey);
@@ -136,7 +136,9 @@ export async function checkSwapEffects(
   tx: VersionedTransaction,
   keys: MessageAccountKeys,
   owner: PublicKey,
-  expected: ExpectedSwap
+  expected: ExpectedSwap,
+  /** Pays the fees, when that isn't the wallet itself. */
+  feePayer: PublicKey = owner
 ): Promise<void> {
   const wallet = owner.toBase58();
   const writable = Array.from({ length: keys.length }, (_, i) => i)
@@ -168,7 +170,7 @@ export async function checkSwapEffects(
   writable.forEach((key, i) => {
     const a = before[i] ?? null;
     const b = after[i] ?? null;
-    if (key.equals(owner)) {
+    if (key.equals(owner) || key.equals(feePayer)) {
       if (!a || !b || b.owner !== SystemProgram.programId.toBase58() || b.data.length > 0) refuse("it would change who controls the wallet");
       if (a.lamports - b.lamports > MAX_SOL_COST_LAMPORTS) refuse(`it would cost ${((a.lamports - b.lamports) / 1e9).toFixed(3)} SOL`);
       return;

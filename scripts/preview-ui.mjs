@@ -142,6 +142,7 @@ function apply(s, path, body) {
     s.hedges.unshift({ ts: Date.now(), xstockTicker: h.xstockTicker, side: "open", usdAmount, priceUsd: h.livePrice, status: "dry-run", txSignature: null, triggeredBy: body.ticker ? "manual:web" : "approved" });
     return { side: "open", ticker: h.xstockTicker, live: s.live, usdAmount, priceUsd: h.livePrice, gapPct: h.gapPct, signatures: [] };
   }
+  if (path === "/api/wallet/hedging") return { mode: s.live ? "none" : "practice", verified: null, limited: [] };
   if (path === "/api/wallet/balance") return { sol: 1.2034, usdc: 842.5 };
   if (path === "/api/unwind") {
     const p = s.shorts.positions.find((x) => x.ticker === body.ticker);
