@@ -20,6 +20,7 @@
     "fork:e2e": "tsx scripts/fork-e2e.ts",
     "fork:safety": "tsx scripts/fork-safety.ts",
     "fork:wallets": "tsx scripts/fork-wallets.ts",
+    "fork:refusals": "tsx scripts/fork-refusals.ts",
     "backtest": "tsx scripts/backtest.ts",
     "backtest:protection": "tsx scripts/backtest-protection.ts",
     "demo": "tsx scripts/demo.ts"

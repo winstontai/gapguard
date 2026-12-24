@@ -122,11 +122,12 @@ export function limitedHedgeWallet(row: LimitedWalletRow): HedgeWallet {
       // Actions.tokenSpend(mint) answers with the first rule of any kind, so look for the one about this token.
       const { actions } = limitedRole(swig, row).actions as unknown as { actions: { tokenControl(mint: PublicKey): SpendController }[] };
       const rule = actions.map((a) => a.tokenControl(new PublicKey(mint))).find((r) => r.isAllowed);
-      if (!rule) return 0n;
+      if (!rule) return { left: 0n, perDay: 0n };
       const { lastReset, window, recurringLimit, spendLimit } = rule;
       // Solana only refills it at the first use after the period ends, so until then the stored amount is out of date.
-      if (lastReset !== undefined && window && recurringLimit !== undefined && BigInt(slot) > lastReset + window) return recurringLimit;
-      return spendLimit ?? 0n;
+      const refilled = lastReset !== undefined && window && recurringLimit !== undefined && BigInt(slot) > lastReset + window;
+      const perDay = recurringLimit ?? 0n;
+      return { left: refilled ? perDay : (spendLimit ?? 0n), perDay };
     },
     async sign(txs) {
       for (const { tx } of txs) tx.sign([signer]);
@@ -155,8 +156,11 @@ export interface LimitPlan {
 }
 
 /**
- * Daily limits that allow one full round trip of a `hedgeUsd` hedge, whichever xStock it is in: put up the
- * USDC, sell the borrowed xStock, buy it back and return it.
+ * Daily limits that allow one full round trip of a `hedgeUsd` hedge, whichever of these xStocks it is in: put
+ * up the USDC, sell the borrowed xStock, buy it back and return it. Any other token can't be spent at all.
+ *
+ * Tying payments to Kamino's own accounts would look tighter but isn't: anyone can repay anyone's loan there,
+ * so a thief could still pay off their own.
  */
 export function planLimits(hedgeUsd: number, targetLtv: number, xstocks: { mint: string; decimals: number; priceUsd: number; borrowFactor: number }[]): LimitPlan {
   const worstFactor = Math.max(...xstocks.map((x) => x.borrowFactor));

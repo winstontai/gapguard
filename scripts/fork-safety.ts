@@ -12,7 +12,6 @@
  */
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { config } from "../src/config.js";
 import { recordHedge } from "../src/hedge/executor.js";
 import { USDC_MINT } from "../src/hedge/jupiter.js";
 import { currentHedgeWallet } from "../src/hedge/wallets.js";
@@ -24,22 +23,7 @@ import { SettingsStore } from "../src/settings.js";
 import { getRawTokenBalance } from "../src/wallet/balances.js";
 import { loadKeypair } from "../src/wallet/keypair.js";
 import { resolveTicker, type XStockEntry } from "../src/xstocks/resolver.js";
-
-// This script signs and sends transactions, so it must never point at a real cluster.
-if (!["127.0.0.1", "localhost"].includes(new URL(config.SOLANA_RPC_URL).hostname)) {
-  throw new Error(`fork:safety only runs against a local fork, but SOLANA_RPC_URL is ${config.SOLANA_RPC_URL}`);
-}
-
-// A fork freezes each account when it's first touched. Market makers that re-quote every slot refuse to
-// trade against that, so quotes here stick to ordinary liquidity pools. Only this script does this.
-const FORK_DEXES = "Raydium CLMM,Whirlpool,Meteora DLMM";
-const realFetch = globalThis.fetch;
-globalThis.fetch = (input, init) => {
-  if (input instanceof URL && input.href.startsWith(`${config.JUPITER_SWAP_BASE_URL}/quote`)) {
-    input.searchParams.set("dexes", FORK_DEXES);
-  }
-  return realFetch(input, init);
-};
+import { check, giveTokens } from "./fork-setup.js";
 
 const TICKER = process.env.FORK_TICKER ?? "QQQX";
 const SIZE_USD = Number(process.env.FORK_SIZE ?? 50);
@@ -56,11 +40,6 @@ const found = resolveTicker(TICKER);
 if (!found) throw new Error(`unknown xStock ticker: ${TICKER}`);
 const xstock: XStockEntry = found;
 const owner = loadKeypair().publicKey;
-
-function check(ok: boolean, what: string): void {
-  console.log(`${ok ? "PASS" : "FAIL"}  ${what}`);
-  if (!ok) process.exit(1);
-}
 
 /** Runs a hedge in its own process and SIGKILLs it as soon as `step` is confirmed. */
 async function killAfter(side: "open" | "unwind", step: HedgeStepName): Promise<void> {
@@ -83,13 +62,7 @@ async function killAfter(side: "open" | "unwind", step: HedgeStepName): Promise<
 const steps = (id: number) => listHedgeSteps(id).map((s) => `${s.step}:${s.status}`).join(" ");
 const context = () => getShortContext(owner.toBase58(), xstock.mint, xstock.decimals);
 
-const fund = await fetch(config.SOLANA_RPC_URL, {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "surfnet_setTokenAccount", params: [owner.toBase58(), USDC_MINT, { amount: 1_000_000_000 }] }),
-});
-const funded = (await fund.json()) as { error?: unknown };
-if (funded.error) throw new Error(`surfnet_setTokenAccount failed: ${JSON.stringify(funded.error)}`);
+await giveTokens(owner.toBase58(), USDC_MINT, 1_000_000_000);
 getDb();
 
 const alerts: string[] = [];

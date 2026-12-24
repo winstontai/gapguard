@@ -120,7 +120,11 @@ export async function sellBorrowed(
 async function assertRoomFor(wallet: HedgeWallet, needs: { mint: string; amount: bigint }[]): Promise<void> {
   for (const { mint, amount } of needs) {
     const left = await wallet.spendable?.(mint);
-    if (left === undefined || left >= amount) continue;
+    if (left === undefined || left.left >= amount) continue;
+    if (left.perDay === 0n) throw new RiskLimitError("the separate wallet wasn't set up for this stock. Take away its access and set it up again to include it");
+    if (left.perDay < amount) {
+      throw new RiskLimitError("this is more than the separate wallet's daily limit ever allows. Hedge less, or take away its access and set it up again with a bigger one");
+    }
     throw new RiskLimitError(
       "the separate wallet's daily limit doesn't leave enough room for this. It frees up within a day. " +
         "To close a hedge sooner, cancel the separate wallet and approve the closing yourself"

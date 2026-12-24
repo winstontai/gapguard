@@ -24,7 +24,7 @@ vi.hoisted(() => {
 });
 
 import { currentHedgeWallet, hedgeWalletAt, hedgeWalletMode } from "../src/hedge/wallets.js";
-import { getDb } from "../src/portfolio/db.js";
+import { addHolding, getDb } from "../src/portfolio/db.js";
 import { OWNER_ID, runAsUser } from "../src/users/context.js";
 import { answerApproval, assertPageOpen, declineApproval, pendingApproval, requestApproval } from "../src/wallet/approvals.js";
 import type { BuiltTx } from "../src/wallet/hedgeWallet.js";
@@ -181,6 +181,14 @@ describe("the separate wallet's limits", () => {
     expect(usdc(100) / usdc(50)).toBeCloseTo(2, 1);
     expect(Object.keys(planLimits(50, 0.4, x).limits)).toHaveLength(2);
   });
+
+  it("need a stock that can be hedged", () =>
+    asOwner(async () => {
+      await expect(handleWalletRoute("POST /api/wallet/limited/plan", {})).rejects.toThrow(/add a stock that can be hedged/);
+      addHolding("AAPL", "AAPLX", 1); // can be watched, but Kamino doesn't lend it
+      await expect(handleWalletRoute("POST /api/wallet/limited/create", { hedgeUsd: 50, usdc: 300 })).rejects.toThrow(/add a stock that can be hedged/);
+      getDb().exec("DELETE FROM holdings");
+    }));
 
   it("refuse odd amounts before anything is asked", () =>
     asOwner(async () => {

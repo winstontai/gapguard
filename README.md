@@ -328,13 +328,14 @@ Solflare or Backpack and signs a one-time message to show the wallet is theirs. 
   open until they approve closing it. Gap Guard sends exactly what was approved, or nothing.
 - **A separate wallet pays, so Gap Guard can act while they are away.** It is a [Swig](https://github.com/anagrambuild/swig-protocol-sdk)
   smart wallet that the user owns. Gap Guard holds a key to it that Solana limits to lending, swaps and a
-  daily amount per token. The user can cancel that key or take the money out at any time.
+  daily amount of USDC and of each stock the user holds. The user can cancel that key or take the money out at any time.
 
 **The worst case for the separate wallet:** the limits can't say where a swap pays out, so someone who stole
-Gap Guard's key could take up to the daily amount each day, and in the end everything in it. Two days' worth
-can go close together. They can't touch the user's own wallet. Swig itself can be updated by its makers.
+Gap Guard's key could take up to the daily amount each day, and in the end everything in it. For $50 hedges of
+QQQ that is about $380 a day, and more with more stocks. Two days' worth can go close together. They can't touch the user's own wallet. Swig itself can be updated by its makers.
 
-`npm run fork:wallets -- approve|away|limited|cancel-open` tests all of this on a local copy of mainnet.
+`npm run fork:wallets -- approve|away|limited|cancel-open` tests all of this on a local copy of mainnet, and
+`npm run fork:refusals` plays a thief with the key and shows what Solana refuses.
 
 ## Setup
 

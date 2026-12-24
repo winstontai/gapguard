@@ -246,7 +246,7 @@
     let plan;
     try { plan = await page.api("/api/wallet/limited/plan", {}); } catch (err) { return page.say(err.message, false); }
     page.ask(`<h2 id="dialogTitle">Let Gap Guard act on its own</h2>
-      <p>Your own wallet always asks you, so it can't hedge while you're away. For that, Gap Guard needs a separate wallet with some money in it. You own it, and you can cancel or empty it whenever you like.</p>
+      <p>Your own wallet always asks you, so it can't hedge while you're away. For that, Gap Guard needs a separate wallet with some money in it. You own it, and you can cancel or empty it whenever you like. It will only work for ${page.esc(plan.stocks.join(", "))}. If you add another stock later, set it up again to include it.</p>
       <label>Biggest hedge it should handle, in dollars<input id="limitedHedge" type="number" min="10" max="1000" step="1" value="50" required></label>
       <label>USDC to move into it<input id="limitedUsdc" type="number" min="1" max="100000" step="1" value="${Number(plan.suggestedUsdc)}" required></label>
       <p class="small soft">A hedge needs about four times its size as security, which comes back when it closes. Setting up also moves ${Number(plan.sol)} SOL for network costs, about two thirds of which you can take back.</p>
@@ -254,7 +254,7 @@
       <p class="small soft">Solana itself enforces the daily limits. The wallet runs on Swig, a program other people maintain and can update. Your wallet asks you to approve twice.</p>
       <div class="choices"><button class="main" value="yes">Set it up</button><button class="quiet" value="" formnovalidate>Cancel</button></div>`, async () => {
       const [hedgeUsd, usdc] = [Number(size.value), Number(money.value)];
-      await run(() => page.api("/api/wallet/limited/create", { hedgeUsd, usdc }), "The separate wallet is ready.");
+      await run(() => page.api("/api/wallet/limited/create", { hedgeUsd, usdc, stocks: plan.stocks }), "The separate wallet is ready.");
     });
     const size = document.getElementById("limitedHedge"), money = document.getElementById("limitedUsdc");
     const worst = document.querySelector("#limitedWorst span");
@@ -309,7 +309,7 @@
       out.push(
         el("h4", {}, on ? "Separate wallet" : "Separate wallet, access taken away"),
         p(on
-          ? `Gap Guard hedges from this wallet on its own, up to about ${whole(w.hedgeUsd)} a day. It holds ${usd(w.usdc)} USDC, plus the security for any open hedge.`
+          ? `Gap Guard hedges ${w.stocks.join(", ")} from this wallet on its own, up to about ${whole(w.hedgeUsd)} a day. It holds ${usd(w.usdc)} USDC, plus the security for any open hedge.`
           : `Gap Guard can't use it any more. It still holds ${usd(w.usdc)} USDC of yours.`),
         el("div", { className: "actions" },
           on ? button("Add money", () => moveMoney(w, true)) : null,

@@ -5,6 +5,7 @@ import { hasOpenLoan, hedgeWalletMode } from "../hedge/wallets.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
 import { USDC_MINT } from "../hedge/jupiter.js";
 import { logger } from "../logger.js";
+import { listHoldings } from "../portfolio/db.js";
 import { SHORTABLE } from "../protection/plan.js";
 import { answerApproval, declineApproval, pendingApproval } from "../wallet/approvals.js";
 import { getRawTokenBalance } from "../wallet/balances.js";
@@ -40,17 +41,21 @@ function amountIn(value: unknown, min: number, max: number, what: string): numbe
 function worstDayUsd(limits: LimitPlan["limits"], prices: Map<string, number>): number {
   return Object.entries(limits).reduce((sum, [mint, raw]) => {
     if (mint === USDC_MINT) return sum + Number(raw) / 1e6;
-    const decimals = shortableXStocks().find((x) => x.mint === mint)?.decimals ?? 8;
+    const decimals = xstocksFor(SHORTABLE).find((x) => x.mint === mint)?.decimals ?? 8;
     return sum + (Number(raw) / 10 ** decimals) * (prices.get(mint) ?? 0);
   }, 0);
 }
 
-const shortableXStocks = () => [...SHORTABLE].map((ticker) => resolveTicker(resolveXStockFor(ticker) ?? "")).filter((x) => x !== undefined);
+/** The stocks this user holds that can be hedged. The separate wallet gets no way to spend any other. */
+const stocksToCover = () => [...new Set(listHoldings().map((h) => h.ticker))].filter((t) => SHORTABLE.has(t)).sort();
+const xstocksFor = (stocks: Iterable<string>) => [...stocks].map((ticker) => resolveTicker(resolveXStockFor(ticker) ?? "")).filter((x) => x !== undefined);
 
-async function makePlan(hedgeUsd: number): Promise<LimitPlan & { worstDayUsd: number; suggestedUsdc: number }> {
+async function makePlan(hedgeUsd: number): Promise<LimitPlan & { worstDayUsd: number; suggestedUsdc: number; stocks: string[] }> {
+  const stocks = stocksToCover();
+  if (stocks.length === 0) throw new RiskLimitError(`add a stock that can be hedged first (${[...SHORTABLE].join(", ")}), so the limits can be made for it`);
   const nobody = PublicKey.default.toBase58();
   const xstocks = await Promise.all(
-    shortableXStocks().map(async (x) => {
+    xstocksFor(stocks).map(async (x) => {
       const ctx = await getShortContext(nobody, x.mint, x.decimals);
       return { mint: x.mint, decimals: x.decimals, priceUsd: ctx.oraclePriceUsd, borrowFactor: ctx.borrowFactor };
     })
@@ -58,6 +63,7 @@ async function makePlan(hedgeUsd: number): Promise<LimitPlan & { worstDayUsd: nu
   const plan = planLimits(hedgeUsd, config.HEDGE_TARGET_LTV, xstocks);
   return {
     ...plan,
+    stocks,
     worstDayUsd: worstDayUsd(plan.limits, new Map(xstocks.map((x) => [x.mint, x.priceUsd]))),
     // The security for one hedge, and a little to buy it back with if the price goes up.
     suggestedUsdc: Math.ceil(Number(plan.limits[USDC_MINT]) / 1e6),
@@ -74,6 +80,7 @@ async function overview(): Promise<unknown> {
       ownerAddress: w.ownerAddress,
       status: w.status,
       hedgeUsd: w.hedgeUsd,
+      stocks: [...SHORTABLE].filter((t) => xstocksFor([t]).some((x) => w.limits[x.mint])),
       usdc: Number(await getRawTokenBalance(new PublicKey(w.address), USDC_MINT)) / 1e6,
     }))
   );
@@ -116,11 +123,13 @@ export async function handleWalletRoute(route: string, body: Body): Promise<unkn
       return { declined: true };
 
     case "POST /api/wallet/limited/plan": {
-      const { worstDayUsd: worst, suggestedUsdc, limits } = await makePlan(amountIn(body.hedgeUsd ?? DEFAULT_HEDGE_USD, 10, MAX_HEDGE_USD, "The hedge size"));
-      return { worstDayUsd: worst, suggestedUsdc, usdcPerDay: Number(limits[USDC_MINT]) / 1e6, sol: (RENT_LAMPORTS + FEE_LAMPORTS) / 1e9 };
+      const { worstDayUsd: worst, suggestedUsdc, limits, stocks } = await makePlan(amountIn(body.hedgeUsd ?? DEFAULT_HEDGE_USD, 10, MAX_HEDGE_USD, "The hedge size"));
+      return { stocks, worstDayUsd: worst, suggestedUsdc, usdcPerDay: Number(limits[USDC_MINT]) / 1e6, sol: (RENT_LAMPORTS + FEE_LAMPORTS) / 1e9 };
     }
     case "POST /api/wallet/limited/create": {
       const plan = await makePlan(amountIn(body.hedgeUsd, 10, MAX_HEDGE_USD, "The hedge size"));
+      // The user agreed to limits for these stocks, and has to see them again if they would change.
+      if (!Array.isArray(body.stocks) || body.stocks.join() !== plan.stocks.join()) throw new RiskLimitError("your stocks changed since you looked at the limits. Open this again to see the new ones");
       const usdc = amountIn(body.usdc, 1, 100_000, "The amount to move");
       const { address } = await createLimitedWallet({ hedgeUsd: plan.hedgeUsd, limits: plan.limits }, toRawCeil(usdc, 6));
       return { address };
