@@ -16,6 +16,7 @@ import { hedgePnlAt } from "../market/reconcileMath.js";
 import {
   addHolding,
   getDb,
+  HoldingError,
   getRollingHedgeUsd,
   listHedgeFillsBetween,
   listHedgedTickers,
@@ -41,6 +42,7 @@ import { SnapTradeError } from "../brokerage/snaptrade.js";
 import { readLiquidationRisk, trackedXStocks } from "../hedge/safety.js";
 import type { LiquidationRisk } from "../hedge/liquidation.js";
 import { currentUserId, OWNER_ID, runAsUser } from "../users/context.js";
+import { BusyError } from "../users/password.js";
 import { AccountError, type Session } from "../users/users.js";
 import { accountView, handleAccount, handleSignedOut, requireConfirmed, sessionOf } from "./auth.js";
 import { checkRequest } from "./guard.js";
@@ -96,7 +98,7 @@ function numberIn(value: unknown, min: number, max: number, what: string): numbe
 }
 
 function isRefusal(err: unknown): boolean {
-  return [RiskLimitError, ProtectionError, InvalidSettingError, AccountError, WalletAddressError, SyntaxError].some((type) => err instanceof type);
+  return [RiskLimitError, ProtectionError, InvalidSettingError, AccountError, HoldingError, WalletAddressError, SyntaxError].some((type) => err instanceof type);
 }
 
 function header(req: IncomingMessage, name: string): string | undefined {
@@ -373,7 +375,8 @@ async function handleApi(
     const before = settingsStore.get();
     const raised =
       (changes.maxUsdPerHedge ?? 0) > before.maxUsdPerHedge || (changes.maxDailyUsd ?? 0) > before.maxDailyUsd || (changes.maxOpenUsd ?? 0) > openLimitUsd(before);
-    if (raised) requireConfirmed(session);
+    const hedgesSooner = before.protectionMode === "auto" && (changes.gapAlertThresholdPct ?? Infinity) < before.gapAlertThresholdPct;
+    if (raised || hedgesSooner) requireConfirmed(session);
     settingsStore.update(changes);
     logger.warn({ changes, userId: currentUserId() }, "limits changed from dashboard");
     const saved = settingsStore.get();
@@ -383,6 +386,8 @@ async function handleApi(
 
   if (url.pathname === "/api/pause") {
     const paused = Boolean(body.paused);
+    // Stopping is always one press. Starting again lets hedges run.
+    if (!paused && settingsStore.get().paused) requireConfirmed(session);
     settingsStore.set("paused", paused);
     logger.warn({ paused, userId: currentUserId() }, "kill switch toggled from dashboard");
     return { paused };
@@ -482,7 +487,7 @@ export function startWebServer(settingsStore: SettingsStore, protection: () => P
       if (res.headersSent) return void res.destroy();
       if (err instanceof RequestError) return json(res, err.status, { error: err.message, ...err.extra });
       // Refusals and bad input are the caller's problem; anything else is ours.
-      const status = isRefusal(err) ? 400 : [SnapTradeError, MoomooError, WalletBalanceError].some((type) => err instanceof type) ? 502 : 500;
+      const status = isRefusal(err) ? 400 : err instanceof BusyError ? 503 : [SnapTradeError, MoomooError, WalletBalanceError].some((type) => err instanceof type) ? 502 : 500;
       logger.warn({ err, route, status }, "dashboard request failed");
       // An unexpected error can name internal addresses, which only the person running this should see.
       json(res, status, { error: status === 500 && config.HOSTED ? "Something went wrong. Try again in a minute." : errMessage(err) });

@@ -29,7 +29,7 @@ vi.hoisted(() => {
 import { notifyUser } from "../src/alerts.js";
 import { listBrokerAccounts, saveAccounts } from "../src/brokerage/store.js";
 import { createGapMonitor } from "../src/market/monitor.js";
-import { finishHedge, getDb, getRollingHedgeUsd, insertHedge, insertHedgeStep, listHedgeSteps, listHoldings, listPendingHedges, removeHolding, settleHedgeStep } from "../src/portfolio/db.js";
+import { addHolding, clearHoldings, finishHedge, getDb, getRollingHedgeUsd, insertHedge, insertHedgeStep, listHedgeSteps, listHoldings, listPendingHedges, removeHolding, settleHedgeStep } from "../src/portfolio/db.js";
 import { protectionPerUser } from "../src/protection/engine.js";
 import { getProposal, insertProposal, moveProposal } from "../src/protection/proposals.js";
 import { SettingsStore } from "../src/settings.js";
@@ -52,27 +52,27 @@ interface Reply {
 let addresses = 0;
 function browser() {
   const address = `203.0.113.${++addresses}`;
-  let cookie = "";
+  const cookies = new Map<string, string>();
   const send = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Reply> => {
     const res = await realFetch(ORIGIN + path, {
       method,
       redirect: "manual",
-      headers: { "X-Forwarded-For": address, ...(cookie ? { Cookie: cookie } : {}), ...(method === "POST" ? { "Content-Type": "application/json", "X-Gap-Guard": "1" } : {}), ...headers },
+      headers: { "X-Forwarded-For": address, ...(cookies.size ? { Cookie: [...cookies].map(([k, v]) => `${k}=${v}`).join("; ") } : {}), ...(method === "POST" ? { "Content-Type": "application/json", "X-Gap-Guard": "1" } : {}), ...headers },
       body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
     });
-    const set = res.headers.get("set-cookie");
-    if (set) cookie = set.split(";")[0]!;
+    for (const set of res.headers.getSetCookie()) cookies.set(set.slice(0, set.indexOf("=")), set.slice(set.indexOf("=") + 1).split(";")[0]!);
     const text = await res.text();
     return { status: res.status, headers: res.headers, body: text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : text };
   };
   return {
     get: (path: string) => send("GET", path),
     post: (path: string, body?: unknown, headers?: Record<string, string>) => send("POST", path, body, headers),
+    /** The session cookie. */
     get cookie() {
-      return cookie;
+      return cookies.get("gapguard") ?? "";
     },
     set cookie(value: string) {
-      cookie = value;
+      cookies.set("gapguard", value);
     },
   };
 }
@@ -131,7 +131,7 @@ describe("without signing in", () => {
 
   it("a made-up or altered session is refused", async () => {
     const visitor = browser();
-    for (const cookie of ["gapguard=1", `${ana.cookie}x`, "gapguard="]) {
+    for (const cookie of ["1", `${ana.cookie}x`, ""]) {
       visitor.cookie = cookie;
       expect((await visitor.get("/api/state")).status).toBe(401);
     }
@@ -236,6 +236,16 @@ describe("two people on one copy", () => {
     expect((await ben.get("/api/alerts")).body).toEqual([]);
   });
 
+  it("can't add holdings without end", async () => {
+    for (const shares of [1e308, 1e10, 0, -1]) expect((await owner.post("/api/holdings", { ticker: "TSLA", shares })).status).toBe(400);
+    runAsUser(OWNER_ID, () => {
+      for (let i = 0; i < 200; i++) addHolding("TSLA", "TSLAX", 1);
+    });
+    const refused = await owner.post("/api/holdings", { ticker: "TSLA", shares: 1 });
+    expect([refused.status, refused.body.error]).toEqual([400, "You can add up to 200 holdings by hand. Remove one first."]);
+    runAsUser(OWNER_ID, clearHoldings);
+  });
+
   it("get their own identity from the session, whatever the request claims", async () => {
     await ben.post("/api/holdings", { ticker: "NVDA", shares: 1, userId: anaId, user_id: anaId });
     expect(runAsUser(anaId, listHoldings).map((h) => h.ticker)).toEqual(["TSLA"]);
@@ -310,6 +320,7 @@ describe("what the server refuses", () => {
       ["/api/limits", { maxDailyUsd: 9000 }],
       ["/api/limits", { maxOpenUsd: 900_000 }],
       ["/api/permission", { hedgePct: 90 }],
+      ["/api/limits", { gapAlertThresholdPct: 0.1 }],
       ["/api/account/password", { password: "another password entirely" }],
       ["/api/account/two-factor/start", {}],
       ["/api/account/two-factor/stop", {}],
@@ -319,9 +330,13 @@ describe("what the server refuses", () => {
       expect(await ana.post(path, body), path).toMatchObject({ status: 403, body: { confirm: true, needsCode: false } });
     }
     expect((await ben.post("/api/permission", { mode: "auto" })).body.confirm).toBe(true);
+    // Stopping is instant, starting again isn't.
+    expect((await ana.post("/api/pause", { paused: true })).status).toBe(200);
+    expect((await ana.post("/api/pause", { paused: false })).body.confirm).toBe(true);
     expect((await ana.post("/api/auth/confirm", { password: BEN.password })).status).toBe(403);
     expect((await ana.post("/api/auth/confirm", { password: ANA.password })).status).toBe(200);
     expect((await ana.post("/api/limits", { maxUsdPerHedge: 900 })).status).toBe(200);
+    expect((await ana.post("/api/pause", { paused: false })).status).toBe(200);
     // Confirmed in one session only.
     expect((await ben.post("/api/permission", { mode: "auto" })).status).toBe(403);
   });
@@ -378,6 +393,13 @@ describe("accounts over the web", () => {
     expect((await browser().post("/api/auth/login", ANA)).status).toBe(200);
   });
 
+  it("one visitor can't fill the password queue", async () => {
+    const flood = browser();
+    const replies = await Promise.all(Array.from({ length: 8 }, (_, i) => flood.post("/api/auth/login", { email: `flood${i}@example.com`, password: "whatever it is" })));
+    expect(replies.filter((r) => r.status === 429)).toHaveLength(5);
+    expect((await browser().post("/api/auth/login", ANA)).status).toBe(200);
+  });
+
   it("two-factor: needed to sign in, each code works once, and so does each recovery code", async () => {
     const { key } = (await ben.post("/api/account/two-factor/start")).body.confirm
       ? (await ben.post("/api/auth/confirm", { password: BEN.password }), (await ben.post("/api/account/two-factor/start")).body)
@@ -398,6 +420,24 @@ describe("accounts over the web", () => {
     // Someone else's recovery code is no use.
     expect((await browser().post("/api/auth/login", { ...ANA, code: recoveryCodes[1] })).status).toBe(200);
     expect(getDb().prepare("SELECT COUNT(*) FROM one_time_codes WHERE kind = 'recovery' AND user_id = ?").pluck().get(benId)).toBe(7);
+  });
+
+  it("strangers guessing at an email can't keep its owner out", async () => {
+    const visitor = browser();
+    expect((await visitor.post("/api/auth/login", ANA)).status).toBe(200);
+    await visitor.post("/api/auth/logout");
+    const tooLong = "x".repeat(300); // refused without the slow check, which keeps this test quick
+    // 50 an hour, from many places, uses the email's limit up.
+    for (let batch = 0; batch < 9; batch++) {
+      const stranger = browser();
+      for (let i = 0; i < 6; i++) await stranger.post("/api/auth/login", { email: ANA.email, password: tooLong });
+    }
+    expect((await browser().post("/api/auth/login", ANA)).status).toBe(429);
+    expect((await visitor.post("/api/auth/login", ANA)).status).toBe(200);
+    // Having signed in to one account is no help with another.
+    const other = browser();
+    await other.post("/api/auth/login", OWNER);
+    expect((await other.post("/api/auth/login", ANA)).status).toBe(429);
   });
 
   it("deleting an account removes everything of theirs and nothing of anyone else's", async () => {

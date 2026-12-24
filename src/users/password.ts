@@ -5,13 +5,16 @@ const COST = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
 const MAX_AT_ONCE = 2;
 const MAX_WAITING = 50;
 
+/** Too many passwords are being checked already. */
+export class BusyError extends Error {}
+
 let running = 0;
 const waiting: Array<() => void> = [];
 
 /** Passwords are slow to check on purpose. Unlimited checks at once would let anyone use up the server. */
 async function derive(password: string, salt: Buffer): Promise<Buffer> {
   if (running >= MAX_AT_ONCE) {
-    if (waiting.length >= MAX_WAITING) throw new Error("too many sign-ins at once");
+    if (waiting.length >= MAX_WAITING) throw new BusyError("Too many people are signing in right now. Try again in a moment.");
     await new Promise<void>((resolve) => waiting.push(resolve));
   } else running++;
   try {

@@ -102,6 +102,12 @@ With the setup in `deploy/`, that is `stop gapguard`, then `run --rm gapguard re
 The database it replaces is kept beside it. A host whose shell only works while the app runs can't do this from the
 shell: set the start command to `gapguard restore <file>` for one start, and then set it back.
 
+Copies from upgrades and restores are deleted after as many days as `BACKUPS_KEPT`. When someone deletes their account it is
+gone from the app at once, and from the backups as they are replaced.
+
+**What is encrypted:** broker sign-ins and two-factor keys. Passwords are hashed. Emails, holdings, limits, alerts and hedge
+history are **not** encrypted, in the database or in its backups, so keep the disk and every copy private.
+
 ## Updates
 
 Build and start the new version. It upgrades the database by itself, after saving a copy as
