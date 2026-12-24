@@ -313,6 +313,23 @@ GME, MCD, KO, INTC. Shorting additionally depends on Kamino lending the xStock (
 - The Tessera/PreStocks/Sunrise entries in `data/xstocks.json`: private companies or non-equity
   instruments with no real NYSE/Nasdaq close to gap against.
 
+## Paying for hedges
+
+Hedges are simulated unless `RUN_MODE=mainnet-live`. With real money on, a user connects Phantom,
+Solflare or Backpack and signs a one-time message to show the wallet is theirs. Then either:
+
+- **Their own wallet pays, and asks them each time**, for opening and again for closing. A hedge stays
+  open until they approve closing it. Gap Guard sends exactly what was approved, or nothing.
+- **A separate wallet pays, so Gap Guard can act while they are away.** It is a [Swig](https://github.com/anagrambuild/swig-protocol-sdk)
+  smart wallet that the user owns. Gap Guard holds a key to it that Solana limits to lending, swaps and a
+  daily amount per token. The user can cancel that key or take the money out at any time.
+
+**The worst case for the separate wallet:** the limits can't say where a swap pays out, so someone who stole
+Gap Guard's key could take up to the daily amount each day, and in the end everything in it. Two days' worth
+can go close together. They can't touch the user's own wallet. Swig itself can be updated by its makers.
+
+`npm run fork:wallets -- approve|away|limited|cancel-open` tests all of this on a local copy of mainnet.
+
 ## Setup
 
 ```bash
@@ -322,9 +339,9 @@ npm run dev
 ```
 
 Every value in `.env.example` has a working default, so the file runs as-is. Worth setting:
-- `WALLET_KEYPAIR_PATH`: a **dedicated burner keypair** stored outside the repo, and outside
-  OneDrive or any other synced folder. **Only `mainnet-live` requires one** - dry-run never signs,
-  so leave it blank to look around.
+- `TEST_WALLET`, `WALLET_PRIVATE_KEY`, `WALLET_KEYPAIR_PATH`: a throwaway key for tests on a local copy
+  of Solana. Leave them alone otherwise. Real hedges are paid from the wallet a user connects and
+  confirms on the dashboard (see "Paying for hedges").
 - `TELEGRAM_BOT_TOKEN` / `TELEGRAM_OWNER_CHAT_ID`: **optional**. Leave blank for dashboard-only;
   fill them in (free, via [@BotFather](https://t.me/BotFather) and
   [@userinfobot](https://t.me/userinfobot)) to get push alerts and bot commands.

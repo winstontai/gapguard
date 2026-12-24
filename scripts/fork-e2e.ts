@@ -6,7 +6,7 @@
  *   1. Download surfpool (https://github.com/solana-foundation/surfpool/releases)
  *   2. surfpool start --network mainnet --no-tui --no-studio --no-deploy -y \
  *        --airdrop <YOUR_WALLET_PUBKEY> --airdrop-amount 5000000000
- *   3. RUN_MODE=mainnet-live SOLANA_RPC_URL=http://127.0.0.1:8899 \
+ *   3. TEST_WALLET=true RUN_MODE=mainnet-live SOLANA_RPC_URL=http://127.0.0.1:8899 \
  *      SOLANA_WS_URL=ws://127.0.0.1:8900 DATABASE_PATH=./data/fork-e2e.sqlite npm run fork:e2e
  *
  * Start the fork immediately before running: it snapshots mainnet accounts when first touched

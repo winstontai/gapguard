@@ -79,7 +79,7 @@ function render() {
 
   $("money").className = s.live ? "real" : "";
   put($("money").firstElementChild, s.live
-    ? `<b>Real money.</b> Hedges use the funds in ${s.wallet ? `wallet ${esc(s.wallet.address.slice(0, 4))}…${esc(s.wallet.address.slice(-4))}` : "your hedging wallet"}.`
+    ? `<b>Real money.</b> Hedges use the funds in ${s.wallet ? `wallet ${esc(s.wallet.address.slice(0, 4))}…${esc(s.wallet.address.slice(-4))}` : "the wallet you confirm"}.`
     : `<b>Practice mode.</b> Prices are real, hedges are simulated, and no money moves.`);
 
   $("pauseBtn").hidden = $("drawerStop").hidden = s.limits.paused;
@@ -155,7 +155,7 @@ function askCard(p, s) {
     <h2>Hedge ${usd(p.usdAmount)} of ${esc(p.ticker)}?</h2>
     <p>${p.reason ? esc(p.reason) : `${esc(p.ticker)} is ${p.gapPct < 0 ? "down" : "up"} ${Math.abs(p.gapPct).toFixed(1)}% since the close. This covers ${coverage(p.usdAmount, p.exposure)} of your ${esc(p.ticker)}.`}</p>
     ${outcomes(p.ticker, p.usdAmount)}
-    <p class="small soft">Your yes covers both ends: the hedge opens now and closes by itself when the market reopens, ${esc(dayTime(p.expiresAt))}. It's insurance: about as likely to cost you as to pay out, and fees are extra.</p>
+    <p class="small soft">${s.walletMode === "approve" ? `Your wallet asks you to approve it now, and again to close it when the market reopens, ${esc(dayTime(p.expiresAt))}. It stays open until you do.` : `Your yes covers both ends: the hedge opens now and closes by itself when the market reopens, ${esc(dayTime(p.expiresAt))}.`} It's insurance: about as likely to cost you as to pay out, and fees are extra.</p>
     ${p.blockedReason ? `<p class="blocked small">${esc(p.blockedReason)}</p>` : ""}
     <div class="choices">
       <button class="decide" data-approve="${esc(p.id)}"${s.limits.paused ? " disabled" : ""}>${practice() ? "Approve practice hedge" : "Approve with real money"}</button>
@@ -347,7 +347,7 @@ function renderSetup(s, empty) {
   $("setup").hidden = !empty;
   $("deck").classList.toggle("fresh", empty);
   if (!empty) return;
-  $("setupWallet").textContent = practice() ? "Optional. It shows your wallet balance here. Practice hedges don't use it." : "Optional. It shows your wallet balance here, and doesn't pay for hedges.";
+  $("setupWallet").textContent = practice() ? "Optional. It shows your wallet balance here. Practice hedges don't use it." : "This is what pays for your hedges. Connect it, then confirm it is yours.";
   const wallet = $("walletSlot").querySelector("button"), linked = Boolean(wallet?.ariaLabel);
   $("setupWalletGo").hidden = !wallet || linked;
   $("setupWalletGo").closest("li").classList.toggle("done", linked);

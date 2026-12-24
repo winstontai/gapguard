@@ -402,7 +402,7 @@ describe("accounts over the web", () => {
   it("deleting an account removes everything of theirs and nothing of anyone else's", async () => {
     expect((await owner.post("/api/auth/confirm", { password: OWNER.password })).status).toBe(200);
     expect((await owner.post("/api/account/delete")).status).toBe(400);
-    const tables = ["sessions", "secrets", "alerts", "settings_overrides", "holdings", "brokerage_accounts", "hedge_ledger", "hedge_proposals", "one_time_codes"];
+    const tables = ["sessions", "secrets", "alerts", "settings_overrides", "holdings", "brokerage_accounts", "hedge_ledger", "hedge_proposals", "one_time_codes", "user_wallets", "limited_wallets"];
     const rows = (id: number) => tables.map((t) => getDb().prepare(`SELECT COUNT(*) FROM ${t} WHERE user_id = ?`).pluck().get(id) as number);
     const before = rows(anaId);
     expect((await ben.post("/api/account/delete")).status).toBe(200);

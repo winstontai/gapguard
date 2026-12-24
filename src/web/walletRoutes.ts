@@ -71,6 +71,7 @@ async function overview(): Promise<unknown> {
     listLimitedWallets().map(async (w) => ({
       id: w.id,
       address: w.address,
+      ownerAddress: w.ownerAddress,
       status: w.status,
       hedgeUsd: w.hedgeUsd,
       usdc: Number(await getRawTokenBalance(new PublicKey(w.address), USDC_MINT)) / 1e6,
@@ -106,7 +107,7 @@ export async function handleWalletRoute(route: string, body: Body): Promise<unkn
       return { forgotten: true };
 
     case "POST /api/wallet/approval":
-      return { pending: pendingApproval() };
+      return { pending: pendingApproval(body.address, body.page) };
     case "POST /api/wallet/approval/answer":
       answerApproval(body.id, body.signed);
       return { received: true };

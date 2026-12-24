@@ -25,7 +25,7 @@ import {
 } from "../portfolio/db.js";
 import { recordHedge } from "../hedge/executor.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
-import { hedgeAddresses, readHedgeAccounts } from "../hedge/wallets.js";
+import { hedgeAddresses, hedgeWalletMode, readHedgeAccounts } from "../hedge/wallets.js";
 import {
   brokerageStatus,
   createConnectLink,
@@ -194,6 +194,7 @@ async function buildState(settingsStore: SettingsStore, protection: Protection):
   return {
     mode: config.RUN_MODE,
     live: isLiveMode,
+    walletMode: hedgeWalletMode(),
     telegram: telegramEnabled && telegramChatOf(currentUserId()) !== null,
     account: accountView(),
     market: {

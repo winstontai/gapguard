@@ -6,6 +6,8 @@ const state = vi.hoisted(() => ({ collateralUsd: 415, livePrice: 100, broken: fa
 vi.hoisted(() => {
   Object.assign(process.env, {
     RUN_MODE: "mainnet-live",
+    TEST_WALLET: "true",
+    DATABASE_PATH: ":memory:",
     WALLET_PRIVATE_KEY: "unused",
     SOLANA_RPC_URL: "http://127.0.0.1:1",
     SOLANA_WS_URL: "ws://127.0.0.1:1",

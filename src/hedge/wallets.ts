@@ -94,5 +94,5 @@ export async function walletToClose(mint: string): Promise<HedgeWallet> {
 
 /** Refuses straight away if the user has to approve and isn't there to. */
 export function assertCanSign(wallet: HedgeWallet): void {
-  if (wallet.interactive) assertPageOpen();
+  if (wallet.interactive) assertPageOpen(wallet.feePayer);
 }

@@ -31,7 +31,7 @@ function send(op: string, onSigned?: OnSigned): string {
 }
 
 vi.mock("../src/wallet/connection.js", () => ({ getConnection: () => ({}) }));
-vi.mock("../src/wallet/keypair.js", () => ({ loadKeypair: () => ({ publicKey: { toBase58: () => "owner" } }) }));
+vi.mock("../src/wallet/keypair.js", () => ({ loadKeypair: () => ({ publicKey: { toBase58: () => "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" } }) }));
 vi.mock("../src/wallet/balances.js", () => ({ getRawTokenBalance: async (_: unknown, mint: string) => (mint === USDC ? 10n ** 12n : 0n) }));
 vi.mock("../src/market/gap.js", () => ({
   getGapReading: async () => {
@@ -50,13 +50,14 @@ vi.mock("../src/hedge/jupiter.js", () => ({
   precheckSwap: async () => {
     if (s.precheckFails) throw new (await import("../src/hedge/riskLimits.js")).RiskLimitError("not signed");
   },
-  executeSwap: async (_c: unknown, _k: unknown, q: { inputMint: string; inAmount: string }, onSigned?: OnSigned) => {
+  executeSwap: async (_w: unknown, q: { inputMint: string; inAmount: string }, _text: string, onSigned?: OnSigned) => {
     const signature = send(q.inputMint === USDC ? "buyback" : "sell", onSigned);
     if (q.inputMint === USDC) s.spentUsdc += BigInt(q.inAmount);
-    return { signature };
+    return signature;
   },
 }));
 vi.mock("../src/hedge/kamino.js", () => ({
+  getKaminoAccount: async (_: string, [mint]: string[]) => ({ collateralUsd: 0, debtUsd: s.loanUsd, debts: new Map([[mint, Number(s.debt) / 1e8]]) }),
   getShortContext: async (_: string, mint: string) => ({
     borrowable: true,
     availableQty: 1e6,
@@ -64,8 +65,8 @@ vi.mock("../src/hedge/kamino.js", () => ({
     oraclePriceUsd: s.oracle,
     account: { collateralUsd: 0, debtUsd: s.loanUsd, debtUsdBorrowFactorAdjusted: 0, debts: s.debt > 0n ? new Map([[mint, Number(s.debt) / 1e8]]) : new Map() },
   }),
-  executeKaminoOp: async (op: { kind: string; qtyBase: bigint }, onSigned?: OnSigned) => {
-    const signature = send(op.kind, onSigned);
+  executeKaminoOp: async (_w: unknown, op: { kind: string; qtyBase: bigint }, _text: string, onSigned?: OnSigned) => {
+    const signature = send(op.kind === "repayAndWithdraw" ? "repay" : op.kind, onSigned);
     if (op.kind === "borrow") s.borrowed += op.qtyBase;
     return signature;
   },
@@ -90,6 +91,7 @@ async function boot(mode: "mainnet-live" | "mainnet-dry-run") {
 
 beforeEach(() => {
   Object.assign(process.env, {
+    TEST_WALLET: "true",
     WALLET_PRIVATE_KEY: "unused-by-the-simulated-chain",
     SOLANA_RPC_URL: "http://127.0.0.1:1",
     SOLANA_WS_URL: "ws://127.0.0.1:1",

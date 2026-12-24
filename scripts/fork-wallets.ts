@@ -67,7 +67,7 @@ const seen = new Set<string>();
 let away = false;
 const browser = setInterval(() => {
   if (away) return;
-  const p = pendingApproval();
+  const p = pendingApproval(user.publicKey.toBase58());
   if (!p || seen.has(p.id)) return;
   seen.add(p.id);
   asked.push(p.transactions.map((t) => t.text));
@@ -129,7 +129,7 @@ if (part === "approve" || part === "away") {
   await refused(() => hedge("unwind", "all"), /in time|Open Gap Guard/, "closing while the user is away doesn't happen");
   check((await loan()).debt >= stillOpen.debt && listPendingHedges().length === 0, "the hedge is still open, and nothing is left half done");
   away = false;
-  pendingApproval();
+  pendingApproval(user.publicKey.toBase58());
   }
 
   asked.length = 0;
@@ -165,7 +165,7 @@ if (part === "approve" || part === "away") {
 
   const id = currentLimitedWallet()!.id;
   const signer = new PublicKey(currentLimitedWallet()!.signerAddress);
-  pendingApproval();
+  pendingApproval(user.publicKey.toBase58());
   await post("limited/cancel");
   check(currentLimitedWallet() === null && hedgeWalletMode() === "approve", "cancelled");
   check((await connection.getBalance(signer)) === 0, "the leftover fees went back");

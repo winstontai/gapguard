@@ -7,7 +7,7 @@
  *   3. Borrows more until the loan sits just under Kamino's limit, and checks that the alert fires.
  *
  * Set up the fork exactly as for fork:e2e (see scripts/fork-e2e.ts), start it fresh, then:
- *   RUN_MODE=mainnet-live SOLANA_RPC_URL=http://127.0.0.1:8899 SOLANA_WS_URL=ws://127.0.0.1:8900 \
+ *   TEST_WALLET=true RUN_MODE=mainnet-live SOLANA_RPC_URL=http://127.0.0.1:8899 SOLANA_WS_URL=ws://127.0.0.1:8900 \
  *   DATABASE_PATH=./data/fork-safety.sqlite npm run fork:safety
  */
 import { spawn } from "node:child_process";
@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { config } from "../src/config.js";
 import { recordHedge } from "../src/hedge/executor.js";
 import { USDC_MINT } from "../src/hedge/jupiter.js";
+import { currentHedgeWallet } from "../src/hedge/wallets.js";
 import { executeKaminoOp, getShortContext } from "../src/hedge/kamino.js";
 import { createSafetyChecker, readLiquidationRisk } from "../src/hedge/safety.js";
 import { toRaw } from "../src/hedge/shortMath.js";
@@ -138,7 +139,7 @@ check(alerts.length === 0, "no alert at the normal opening LTV");
 let slice = toRaw((await context()).account.debts.get(xstock.mint) ?? 0, xstock.decimals) / 4n;
 for (let i = 0; i < 12; i++) {
   try {
-    await executeKaminoOp({ kind: "borrow", xstockMint: xstock.mint, qtyBase: slice, depositUsdcBase: 0n });
+    await executeKaminoOp(currentHedgeWallet(), { kind: "borrow", xstockMint: xstock.mint, qtyBase: slice, depositUsdcBase: 0n }, "Borrow more");
   } catch {
     slice /= 2n;
   }

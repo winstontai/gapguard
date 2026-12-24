@@ -36,18 +36,29 @@ interface Pending extends ApprovalView {
 }
 
 const pending = new Map<number, Pending>();
-const pageSeen = new Map<number, number>();
+/** Per user, each open page, the account it is connected to and when it was last heard from. */
+type Pages = Map<string, { address: string; at: number }>;
+const pagesSeen = new Map<number, Pages>();
+const MAX_PAGES = 20;
 
-/** Refuses early if nobody is there to approve, instead of letting the request run out. */
-export function assertPageOpen(now = Date.now()): void {
-  if (now - (pageSeen.get(currentUserId()) ?? 0) > PAGE_SEEN_WITHIN_MS) {
-    throw new ApprovalError("your wallet has to approve this. Open Gap Guard in the browser that has your wallet, then try again");
-  }
+function openPages(now: number): Pages {
+  const pages: Pages = pagesSeen.get(currentUserId()) ?? new Map();
+  for (const [page, { at }] of pages) if (now - at > PAGE_SEEN_WITHIN_MS) pages.delete(page);
+  return pages;
+}
+
+/** Refuses early if nobody is there to approve with this account, instead of letting the request run out. */
+export function assertPageOpen(owner: PublicKey, now = Date.now()): void {
+  const pages = [...openPages(now).values()];
+  const address = owner.toBase58();
+  if (pages.some((p) => p.address === address)) return;
+  if (pages.length > 0) throw new ApprovalError(`this needs the account ${address.slice(0, 4)}…${address.slice(-4)}. Switch to it in your wallet, connect it here, then try again`);
+  throw new ApprovalError("your wallet has to approve this. Open Gap Guard in the browser that has your wallet, then try again");
 }
 
 export async function requestApproval(owner: PublicKey, built: BuiltTx[]): Promise<BuiltTx[]> {
   const userId = currentUserId();
-  assertPageOpen();
+  assertPageOpen(owner);
   if (pending.has(userId)) throw new ApprovalError("your wallet is still being asked about something else");
   return new Promise<BuiltTx[]>((resolve, reject) => {
     const timer = setTimeout(() => settle(new ApprovalError("your wallet didn't approve in time, so nothing was sent. You can try again")), ANSWER_WITHIN_MS);
@@ -69,12 +80,16 @@ export async function requestApproval(owner: PublicKey, built: BuiltTx[]): Promi
   });
 }
 
-/** What the dashboard should put in front of the wallet now, or null. Asking also shows that the page is open. */
-export function pendingApproval(now = Date.now()): ApprovalView | null {
+/** What a page connected to this account should put in front of the wallet now, or null. Asking also shows that the page is open. */
+export function pendingApproval(address: unknown, page: unknown = "page", now = Date.now()): ApprovalView | null {
+  if (typeof address !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) throw new ApprovalError("that isn't a Solana address");
   const userId = currentUserId();
-  pageSeen.set(userId, now);
+  const pages = openPages(now);
+  const id = String(page).slice(0, 40);
+  if (pages.has(id) || pages.size < MAX_PAGES) pages.set(id, { address, at: now });
+  pagesSeen.set(userId, pages);
   const p = pending.get(userId);
-  return p ? { id: p.id, address: p.address, expiresTs: p.expiresTs, transactions: p.transactions } : null;
+  return p?.address === address ? { id: p.id, address: p.address, expiresTs: p.expiresTs, transactions: p.transactions } : null;
 }
 
 function find(id: unknown): Pending {
