@@ -87,7 +87,7 @@ export async function handleSignedOut(route: string, body: Body, req: IncomingMe
       if (!checkTwoFactor(user.id, text(body.code))) throw new RequestError("That code is wrong or was already used. Try the next one.", 401, { needsCode: true });
     }
     perAddressAndEmail.reset(both);
-    logger.info({ userId: user.id }, "signed in");
+    logger.info({ userId: user.id, address }, "signed in");
     return begin(user.id);
   }
 

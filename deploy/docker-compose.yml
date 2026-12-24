@@ -1,0 +1,32 @@
+# Gap Guard on your own server, with an https address from Caddy. Setup steps: docs/hosting.md
+services:
+  gapguard:
+    build: ..
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      # Fixed here, because the parts below depend on them.
+      HOSTED: "true"
+      PORT: "8788"
+      WEB_PORT: "8788"
+      DATABASE_PATH: /data/gapguard.sqlite
+      TRUSTED_PROXIES: "1"
+    volumes:
+      - data:/data
+    # Not published: only Caddy can reach it.
+    expose: ["8788"]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on: [gapguard]
+
+volumes:
+  data:
+  caddy:
