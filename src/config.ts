@@ -31,8 +31,12 @@ const envSchema = z
     SNAPTRADE_CLIENT_ID: z.string().trim().default(""),
     SNAPTRADE_CONSUMER_KEY: z.string().trim().default(""),
     SNAPTRADE_BASE_URL: z.string().url().default("https://api.snaptrade.com"),
+    MOOMOO_BASE_URL: z.string().url().default("https://webapi.moomoo.com"),
     // SnapTrade asks for at most one read per account every 10 minutes.
     BROKERAGE_SYNC_MINUTES: z.coerce.number().min(10).max(1440).default(60),
+    // Alert when a further rise of this many percent in the shorted xStock would liquidate the loan.
+    LIQUIDATION_WARN_BUFFER_PCT: z.coerce.number().positive().default(25),
+    LIQUIDATION_URGENT_BUFFER_PCT: z.coerce.number().positive().default(10),
     LOG_LEVEL: z.string().default("info"),
   })
   // Only mainnet-live ever signs, so dry-run works with no wallet at all - that keeps the
@@ -44,6 +48,10 @@ const envSchema = z
   .refine((env) => env.MAX_USD_PER_HEDGE <= env.MAX_DAILY_USD, {
     message: "MAX_USD_PER_HEDGE cannot exceed MAX_DAILY_USD",
     path: ["MAX_USD_PER_HEDGE"],
+  })
+  .refine((env) => env.LIQUIDATION_URGENT_BUFFER_PCT < env.LIQUIDATION_WARN_BUFFER_PCT, {
+    message: "LIQUIDATION_URGENT_BUFFER_PCT must be below LIQUIDATION_WARN_BUFFER_PCT",
+    path: ["LIQUIDATION_URGENT_BUFFER_PCT"],
   });
 
 export type RunMode = z.infer<typeof runModeSchema>;

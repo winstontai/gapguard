@@ -16,10 +16,11 @@ import { getGapReading } from "../market/gap.js";
 import { getLivePrice } from "../market/priceFeed.js";
 import { reconcile } from "../market/reconcile.js";
 import { hedgePnlAt } from "../market/reconcileMath.js";
-import { resolveXStockFor, listMappedXStockTickers, listSupportedUnderlyingTickers } from "../xstocks/underlying.js";
-import { resolveTicker, type XStockEntry } from "../xstocks/resolver.js";
+import { resolveXStockFor, listSupportedUnderlyingTickers } from "../xstocks/underlying.js";
+import { resolveTicker } from "../xstocks/resolver.js";
 import { recordHedge, type HedgeOutcome, type HedgeSide } from "../hedge/executor.js";
 import { getKaminoAccount } from "../hedge/kamino.js";
+import { readLiquidationRisk, trackedXStocks } from "../hedge/safety.js";
 import { USDC_MINT } from "../hedge/jupiter.js";
 import { getRawTokenBalance, getSolBalance } from "../wallet/balances.js";
 import { loadKeypair } from "../wallet/keypair.js";
@@ -46,16 +47,16 @@ function describeHedge(o: HedgeOutcome): string {
 /** Open shorts: Kamino's actual position in live mode, the ledger's net simulated shorts otherwise. */
 async function shortLines(): Promise<string[]> {
   if (isLiveMode) {
-    const xstocks = listMappedXStockTickers()
-      .map((t) => resolveTicker(t))
-      .filter((x): x is XStockEntry => x !== undefined);
+    const xstocks = trackedXStocks();
     const account = await getKaminoAccount(
       loadKeypair().publicKey.toBase58(),
       xstocks.map((x) => x.mint)
     );
     if (!account.obligationExists) return ["*Kamino:* no position"];
+    const risk = await readLiquidationRisk(account);
     return [
       `*Kamino:* ${usd(account.collateralUsd)} collateral, LTV ${(account.ltv * 100).toFixed(1)}% (liquidates at ${(account.liquidationLtv * 100).toFixed(1)}%)`,
+      ...(risk && risk.level !== "ok" ? [`${risk.level === "urgent" ? "🚨" : "⚠️"} *Near liquidation:* ${risk.bufferPct.toFixed(1)}% further rise liquidates it`] : []),
       ...xstocks.filter((x) => account.debts.has(x.mint)).map((x) => `  short ${account.debts.get(x.mint)?.toFixed(4)} ${x.ticker}`),
     ];
   }

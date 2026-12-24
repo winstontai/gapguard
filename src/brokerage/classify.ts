@@ -1,4 +1,10 @@
-import type { SnapTradePosition } from "./snaptrade.js";
+/** One position as a broker reports it, whichever connection it came through. */
+export interface BrokerPosition {
+  /** `symbol` is the plain US ticker for US listings, and carries a market prefix or suffix for others. */
+  instrument: { kind: string; symbol?: string | null; description?: string | null; currency?: string | null };
+  units?: string | number | null;
+  cash_equivalent?: boolean | null;
+}
 
 export interface CoveredPosition {
   ticker: string;
@@ -22,7 +28,7 @@ const SHARE_KINDS = new Set(["stock", "etf"]);
  * without being shown.
  */
 export function classifyPositions(
-  positions: SnapTradePosition[],
+  positions: BrokerPosition[],
   resolveXStock: (ticker: string) => string | undefined
 ): { covered: CoveredPosition[]; uncovered: UncoveredPosition[] } {
   const totals = new Map<string, { xstockTicker: string; shares: number; description: string | null }>();

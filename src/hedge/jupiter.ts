@@ -1,7 +1,7 @@
 import { VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
-import { sendAndConfirmRaw } from "../wallet/send.js";
+import { sendAndConfirmRaw, type OnSigned } from "../wallet/send.js";
 
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
@@ -65,7 +65,12 @@ export interface SwapResult {
 }
 
 /** Builds, signs, sends, and confirms a swap for the given quote. Caller must have already checked RiskLimits. */
-export async function executeSwap(connection: Connection, keypair: Keypair, quote: JupiterQuote): Promise<SwapResult> {
+export async function executeSwap(
+  connection: Connection,
+  keypair: Keypair,
+  quote: JupiterQuote,
+  onSigned?: OnSigned
+): Promise<SwapResult> {
   const res = await fetch(`${config.JUPITER_SWAP_BASE_URL}/swap`, {
     method: "POST",
     headers: jupiterHeaders(),
@@ -92,7 +97,7 @@ export async function executeSwap(connection: Connection, keypair: Keypair, quot
   tx.message.recentBlockhash = blockhash;
   tx.sign([keypair]);
 
-  const signature = await sendAndConfirmRaw(connection, tx.serialize(), blockhash, lastValidBlockHeight);
+  const signature = await sendAndConfirmRaw(connection, tx.serialize(), blockhash, lastValidBlockHeight, onSigned);
 
   logger.info({ signature }, "swap confirmed");
   return { signature };

@@ -1,7 +1,11 @@
 import { getDb } from "../portfolio/db.js";
 import type { CoveredPosition, UncoveredPosition } from "./classify.js";
 
+/** Which connection an account came through. */
+export type BrokerSource = "snaptrade" | "moomoo";
+
 export interface BrokerAccount {
+  source: BrokerSource;
   id: string;
   connectionId: string;
   /** e.g. "Fidelity ****1234" */
@@ -9,25 +13,26 @@ export interface BrokerAccount {
   /** ok = up to date, reconnect = broker sign-in expired, pending = first sync still running, error = last read failed */
   status: "ok" | "reconnect" | "pending" | "error";
   message: string | null;
-  /** When the broker data was read, as reported by SnapTrade. */
+  /** When the broker data was read. */
   asOf: string | null;
   uncovered: UncoveredPosition[];
 }
 
-export type AccountUpdate = Omit<BrokerAccount, "uncovered" | "asOf"> & {
+export type AccountUpdate = Omit<BrokerAccount, "uncovered" | "asOf" | "source"> & {
   /** Null when this account couldn't be read, which leaves its last known holdings in place. */
   positions: { covered: CoveredPosition[]; uncovered: UncoveredPosition[]; asOf: string | null } | null;
 };
 
 /**
- * Makes the stored brokerage accounts match `updates`, all or nothing. Accounts missing from the list
- * were disconnected, so their holdings are dropped. Holdings typed in by hand are never touched.
+ * Makes the stored accounts of one connection type match `updates`, all or nothing. Accounts missing
+ * from the list were disconnected, so their holdings are dropped. Accounts from the other source and
+ * holdings typed in by hand are never touched.
  */
-export function saveAccounts(updates: AccountUpdate[], now = Date.now()): void {
+export function saveAccounts(source: BrokerSource, updates: AccountUpdate[], now = Date.now()): void {
   const db = getDb();
   db.transaction(() => {
     const keep = new Set(updates.map((u) => u.id));
-    for (const { id } of db.prepare(`SELECT id FROM brokerage_accounts`).all() as { id: string }[]) {
+    for (const { id } of db.prepare(`SELECT id FROM brokerage_accounts WHERE source = ?`).all(source) as { id: string }[]) {
       if (keep.has(id)) continue;
       db.prepare(`UPDATE holdings SET removed_ts = ? WHERE account_id = ? AND removed_ts IS NULL`).run(now, id);
       db.prepare(`DELETE FROM brokerage_accounts WHERE id = ?`).run(id);
@@ -35,9 +40,9 @@ export function saveAccounts(updates: AccountUpdate[], now = Date.now()): void {
 
     for (const u of updates) {
       db.prepare(
-        `INSERT INTO brokerage_accounts (id, connection_id, label, status, message) VALUES (@id, @connectionId, @label, @status, @message)
+        `INSERT INTO brokerage_accounts (id, source, connection_id, label, status, message) VALUES (@id, @source, @connectionId, @label, @status, @message)
          ON CONFLICT(id) DO UPDATE SET connection_id = @connectionId, label = @label, status = @status, message = @message`
-      ).run({ id: u.id, connectionId: u.connectionId, label: u.label, status: u.status, message: u.message });
+      ).run({ id: u.id, source, connectionId: u.connectionId, label: u.label, status: u.status, message: u.message });
       if (!u.positions) continue;
 
       db.prepare(`UPDATE brokerage_accounts SET as_of = ?, uncovered = ? WHERE id = ?`).run(
@@ -73,10 +78,15 @@ export function saveAccounts(updates: AccountUpdate[], now = Date.now()): void {
   })();
 }
 
+/** Marks every account of a source as needing a new sign-in, keeping its last known holdings. */
+export function markSignInExpired(source: BrokerSource, message: string): void {
+  getDb().prepare(`UPDATE brokerage_accounts SET status = 'reconnect', message = ? WHERE source = ?`).run(message, source);
+}
+
 export function listBrokerAccounts(): BrokerAccount[] {
   const rows = getDb()
     .prepare(
-      `SELECT id, connection_id AS connectionId, label, status, message, as_of AS asOf, uncovered
+      `SELECT id, source, connection_id AS connectionId, label, status, message, as_of AS asOf, uncovered
        FROM brokerage_accounts ORDER BY label ASC`
     )
     .all() as (Omit<BrokerAccount, "uncovered"> & { uncovered: string })[];
