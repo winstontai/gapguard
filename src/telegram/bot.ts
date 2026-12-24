@@ -16,7 +16,8 @@ let cached: Bot | null = null;
 /** Whose chat this is. The owner's can also be set in .env. */
 function userOfChat(chatId: string): number | null {
   const linked = findUserByTelegram(chatId);
-  if (linked) return linked.id;
+  // A one-person copy has only the owner, even if its database came from a copy that had more people.
+  if (linked && (config.HOSTED || linked.id === OWNER_ID)) return linked.id;
   return config.TELEGRAM_OWNER_CHAT_ID !== "" && chatId === config.TELEGRAM_OWNER_CHAT_ID ? OWNER_ID : null;
 }
 

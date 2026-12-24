@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isIPv6 } from "node:net";
-import { appUrl, config } from "../config.js";
+import { appUrl, config, isLiveMode, signInRequired } from "../config.js";
 import { forgetConnections } from "../brokerage/sync.js";
 import { logger } from "../logger.js";
 import { botName, telegramChatOf, telegramEnabled } from "../telegram/bot.js";
@@ -62,8 +62,12 @@ function readCookie(req: IncomingMessage, name: string): string | undefined {
 }
 
 export function sessionOf(req: IncomingMessage): Session | null {
-  return readSession(readCookie(req, COOKIE));
+  const session = readSession(readCookie(req, COOKIE));
+  return session && mayEnter(session.userId) ? session : null;
 }
+
+/** A one-person copy has one account, even if its database came from a copy that had more. */
+const mayEnter = (userId: number) => config.HOSTED || userId === OWNER_ID;
 
 /** The name of this browser, if it has signed in with this email before. */
 function knownDevice(req: IncomingMessage, email: string): string | null {
@@ -76,7 +80,7 @@ function knownDevice(req: IncomingMessage, email: string): string | null {
 }
 
 /** The visitor's address. Each trusted proxy appends the address it saw, so anything earlier in the list could be made up. */
-export function clientAddress(req: Pick<IncomingMessage, "headers" | "socket">, trustedProxies = config.TRUSTED_PROXIES): string {
+export function clientAddress(req: Pick<IncomingMessage, "headers" | "socket">, trustedProxies = config.HOSTED ? config.TRUSTED_PROXIES : 0): string {
   const direct = req.socket.remoteAddress ?? "unknown";
   if (trustedProxies === 0) return direct;
   const forwarded = String(req.headers["x-forwarded-for"] ?? "").split(",").map((part) => part.trim()).filter(Boolean);
@@ -114,7 +118,7 @@ export async function handleSignedOut(route: string, body: Body, req: IncomingMe
     return { signedIn: true };
   };
 
-  if (route === "GET /api/auth/options") return { signup: config.SIGNUP };
+  if (route === "GET /api/auth/options") return { signup: config.HOSTED ? config.SIGNUP : "closed", onePerson: !config.HOSTED, live: isLiveMode };
 
   if (route === "POST /api/auth/login") {
     const email = text(body.email).trim().toLowerCase();
@@ -125,7 +129,7 @@ export async function handleSignedOut(route: string, body: Body, req: IncomingMe
     if (!(device ? perDevice.allow(device) : perEmail.allow(email))) throw tooMany();
 
     const user = await passwordsAtOnce.run(visitor, () => checkLogin(email, body.password));
-    if (!user) throw new RequestError("That email and password don't match an account.", 401);
+    if (!user || !mayEnter(user.id)) throw new RequestError("That email and password don't match an account.", 401);
     if (hasTwoFactor(user.id)) {
       if (!text(body.code)) throw new RequestError("Enter the code from your authenticator app.", 401, { needsCode: true });
       if (!checkTwoFactor(user.id, text(body.code))) throw new RequestError("That code is wrong or was already used. Try the next one.", 401, { needsCode: true });
@@ -212,6 +216,7 @@ export async function handleAccount(route: string, body: Body, session: Session,
       // Commands from a linked chat can raise limits and hedge.
       requireConfirmed(session);
       if (!telegramEnabled) throw new AccountError("Telegram isn't set up here.");
+      if (!config.HOSTED) throw new AccountError("On this copy the Telegram chat is set in .env.");
       return { bot: await botName(), code: issueCode("telegram", userId, 15 * MINUTE) };
 
     case "POST /api/account/telegram/remove":
@@ -230,14 +235,16 @@ export async function handleAccount(route: string, body: Body, session: Session,
   return undefined;
 }
 
-/** What the page shows about the account. Null on a one-person copy, which has no accounts. */
+/** What the page shows about the account. Null when nobody signs in. */
 export function accountView(): Record<string, unknown> | null {
-  if (!config.HOSTED) return null;
+  if (!signInRequired) return null;
   const userId = currentUserId();
   return {
     email: getUser(userId)?.email ?? null,
+    hosted: config.HOSTED,
     owner: userId === OWNER_ID,
     twoFactor: hasTwoFactor(userId),
-    telegram: telegramEnabled ? (telegramChatOf(userId) ? "linked" : "available") : null,
+    // On a one-person copy the chat is set in .env.
+    telegram: telegramEnabled && config.HOSTED ? (telegramChatOf(userId) ? "linked" : "available") : null,
   };
 }

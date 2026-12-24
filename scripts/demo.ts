@@ -21,6 +21,8 @@ const HOUR_MS = 3_600_000;
 // Set before the app is imported. dotenv doesn't override variables that already exist.
 Object.assign(process.env, {
   RUN_MODE: "mainnet-dry-run",
+  HOSTED: "false",
+  REQUIRE_SIGN_IN: "false",
   WALLET_PRIVATE_KEY: "",
   WALLET_KEYPAIR_PATH: "",
   TELEGRAM_BOT_TOKEN: "",
