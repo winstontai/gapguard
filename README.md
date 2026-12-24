@@ -112,8 +112,8 @@ npm run dev          # then open http://127.0.0.1:8788
 ```
 
 Everything is on one page, and it refreshes every 20 seconds.
-- **The ring** shows what your stocks have done since the close. Each segment is a holding, and the marks around
-  it count down to the open.
+- **The ring** shows what your stocks have done since the close. Each segment is a holding, and the thin line
+  around it fills up as the open gets closer.
 - **Your stocks** lists each holding with its move and whether it is hedged.
 - **What Gap Guard is doing** shows the current step, any hedge waiting for your answer, open hedges and the
   latest actions with the reason for each.
