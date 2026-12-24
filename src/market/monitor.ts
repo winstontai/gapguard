@@ -47,7 +47,6 @@ export function createGapMonitor(settingsStore: SettingsStore, deps: MonitorDeps
           `*Gap alert: ${gap.xstockTicker}*`,
           `${gap.underlyingTicker} last close ${usd(gap.referenceClose)}, live ${usd(gap.livePrice)} (${pct(gap.gapPct)})`,
           `Market reopens in ${formatCountdown(market.msUntilNextTransition)}.`,
-          `/hedge ${gap.underlyingTicker} <USD> to hedge it.`,
         ].join("\n"),
         notice
       );

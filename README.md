@@ -423,7 +423,7 @@ risk, but still respect the kill switch.
 concatenation. There is no `eval`, no shell execution, and no user-controlled file path anywhere in
 the codebase.
 
-**Dependencies.** `npm audit` reports 20 advisories (12 high, 8 moderate), every one of them
+**Dependencies.** `npm audit` reports 21 advisories (13 high, 8 moderate), every one of them
 transitive through `@kamino-finance/klend-sdk` and `@solana/web3.js` — mostly `bigint-buffer`,
 `toml`, `uuid` and `stream-json`. None are reachable from untrusted input in this app's usage, and
 `npm audit fix --force` downgrades the Kamino SDK past the API this project is built on. They're
@@ -455,7 +455,6 @@ documented rather than silently "fixed".
   Jupiter USD price can be off by that multiplier.
 - **`/report` uses current share counts**, not your holdings as they were during the closed session.
   It counts a hedge only in the close → open window where it was placed.
-- **The automatic post-open report lives in memory** — after a restart, run `/report` manually.
 
 ## Tests
 
