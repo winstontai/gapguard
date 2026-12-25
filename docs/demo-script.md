@@ -117,7 +117,7 @@ Optional, ~5 seconds if the pace allows:
 
 > Gap Guard. Your broker's closed a hundred and thirty-five hours a week. Solana isn't.
 
-End card: repo URL `github.com/winstontai/gapguard`.
+End card: repo URL `github.com/winstontys/gapguard`.
 
 ---
 

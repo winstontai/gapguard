@@ -65,4 +65,4 @@ npm install && cp .env.example .env && npm run dev
 
 No account, key or money needed — dry-run uses live prices and simulates hedges.
 
-**github.com/winstontai/gapguard**
+**github.com/winstontys/gapguard**

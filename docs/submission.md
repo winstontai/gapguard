@@ -511,4 +511,4 @@ npm test                   # 38 unit tests, no network needed
 npm run fork:e2e           # the real hedge path on a local mainnet fork, with fake funds
 ```
 
-**Repo:** https://github.com/winstontai/gapguard
+**Repo:** https://github.com/winstontys/gapguard
