@@ -14,9 +14,12 @@ import { assertBuybackPrice, assertSalePrice, closingPrice, openingPrice } from 
 import { OutcomeUnknownError, runStep, withHedgeLock } from "./journal.js";
 import { executeKaminoOp, getShortContext, prepareKaminoOp, sendKaminoOp, type KaminoAccount, type KaminoOp } from "./kamino.js";
 import { buybackRaw, collateralTopUpUsd, projectedLtv, toRaw, toRawCeil } from "./shortMath.js";
+import { telegramWorks } from "../telegram/bot.js";
+import { currentUserId } from "../users/context.js";
 import { getRawTokenBalance } from "../wallet/balances.js";
 import { getConnection } from "../wallet/connection.js";
 import { sendBuilt, type BuiltTx, type HedgeWallet } from "../wallet/hedgeWallet.js";
+import { isLocalCopy } from "../wallet/localCopy.js";
 import { simulateRaw, TxRejectedError, type OnSigned } from "../wallet/send.js";
 
 export type HedgeSide = "open" | "unwind";
@@ -399,6 +402,16 @@ function simulatedShortUsd(xstockTicker: string, livePrice: number): number {
 }
 
 /**
+ * An open hedge can be liquidated while nobody is looking at the dashboard, so a real one needs a way to reach
+ * its owner first. Where the money is fake there is nothing to warn about: the test wallet only ever signs on a
+ * local copy of Solana. Closing never asks this.
+ */
+async function assertWarningsArrive(): Promise<void> {
+  if (config.TEST_WALLET || telegramWorks(currentUserId()) || (await isLocalCopy().catch(() => false))) return;
+  throw new RiskLimitError("connect Telegram and send it a test message first (under Account), so a warning about this hedge can reach you");
+}
+
+/**
  * Opens ("open") or closes ("unwind") a short hedge on an xStock. mainnet-live
  * executes it through Kamino + Jupiter; every other mode records the same
  * trade at the live xStock price without signing anything.
@@ -431,6 +444,7 @@ export async function recordHedge(
   };
   // Asked now so a refusal is quick. What counts is asking again below, in the same step as recording the hedge.
   assertAllowed();
+  if (isLiveMode && side === "open") await assertWarningsArrive();
 
   const gap = await getGapReading(upperTicker);
   const entry = { xstockTicker: upperTicker, mint: xstock.mint, side, gapPctAtHedge: gap.gapPct, triggeredBy };

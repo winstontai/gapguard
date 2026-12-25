@@ -17,7 +17,8 @@ vi.hoisted(() => {
 import { classifyPositions, type BrokerPosition } from "../src/brokerage/classify.js";
 import { createMoomooClient, type AuthStore } from "../src/brokerage/moomoo.js";
 import { createSnapTradeClient, signRequest, type SnapTradeClient } from "../src/brokerage/snaptrade.js";
-import { listBrokerAccounts } from "../src/brokerage/store.js";
+import { listAlerts } from "../src/alerts.js";
+import { listBrokerAccounts, removeAccounts, removeMissingAccount } from "../src/brokerage/store.js";
 import { syncMoomoo, syncSnapTrade } from "../src/brokerage/sync.js";
 import { addHolding, clearHoldings, getDb, listHoldings, removeHolding } from "../src/portfolio/db.js";
 import { createTrackedPriceFeed, type LivePrice } from "../src/market/priceFeed.js";
@@ -137,7 +138,7 @@ describe("syncing accounts", () => {
   const held = () => listHoldings().map((h) => [h.ticker, h.shares, h.account]);
 
   beforeEach(() => {
-    getDb().exec("DELETE FROM holdings; DELETE FROM brokerage_accounts;");
+    getDb().exec("DELETE FROM holdings; DELETE FROM brokerage_accounts; DELETE FROM alerts;");
     disabled = false;
     accounts = [{ id: "1", positions: [pos("AAPL", "10"), pos("VTI", "4", "etf")] }];
   });
@@ -190,10 +191,49 @@ describe("syncing accounts", () => {
     expect(held()).toHaveLength(1);
   });
 
-  it("drops holdings of a disconnected account, and ignores bank and paper accounts", async () => {
+  it("keeps holdings and warns once when the broker's list comes back empty or without an account", async () => {
+    accounts.push({ id: "2", positions: [pos("TSLA", "3")] });
+    await syncSnapTrade(client);
+    const before = held();
+    const empty = { ...client, listConnections: async () => [], listAccounts: async () => [] };
+    expect(await syncSnapTrade(empty)).toEqual({ accounts: 2, failed: 2 });
+    await syncSnapTrade(empty);
+    expect(held()).toEqual(before);
+    expect(listBrokerAccounts()).toMatchObject([{ status: "error", missing: true, asOf: "2026-12-24T14:30:00Z" }, { status: "error", missing: true }]);
+    expect(listAlerts().map((a) => a.text)).toEqual([expect.stringContaining("Fidelity ****1, Fidelity ****2 are missing")]);
+
+    const second = accounts.pop()!;
+    expect(await syncSnapTrade(client)).toEqual({ accounts: 2, failed: 1 });
+    expect(listBrokerAccounts().map((a) => [a.status, a.missing])).toEqual([["ok", false], ["error", true]]);
+    accounts.push(second);
+    await syncSnapTrade(client);
+    expect(listBrokerAccounts().map((a) => [a.status, a.missing, a.message])).toEqual([["ok", false, null], ["ok", false, null]]);
+    expect(held()).toEqual(before);
+  });
+
+  it("drops an account whose connection was deleted while others are still listed", async () => {
+    await syncSnapTrade(client);
+    await syncSnapTrade({ ...client, listConnections: async () => [{ id: "c2", disabled: false }], listAccounts: async () => [] });
+    expect(held()).toEqual([]);
+    expect(listBrokerAccounts()).toEqual([]);
+    expect(listAlerts()).toEqual([]);
+  });
+
+  it("lets the user remove a missing account, but not one that is still listed", async () => {
+    await syncSnapTrade(client);
+    expect(removeMissingAccount("1")).toBe(false);
+    expect(held()).toHaveLength(1);
+    accounts = [];
+    await syncSnapTrade(client);
+    expect(removeMissingAccount("1")).toBe(true);
+    expect(held()).toEqual([]);
+    expect(await syncSnapTrade(client)).toEqual({ accounts: 0, failed: 0 });
+  });
+
+  it("ignores bank and paper accounts, also when one was read as an investment account before", async () => {
     await syncSnapTrade(client);
     accounts = [
-      { id: "3", positions: [pos("AAPL", "1")], kind: "deposit" },
+      { id: "1", positions: [pos("AAPL", "1")], kind: "deposit" },
       { id: "4", positions: [pos("AAPL", "1")], paper: true },
     ];
     await syncSnapTrade(client);
@@ -276,7 +316,7 @@ describe("moomoo connection", () => {
   }
 
   beforeEach(() => {
-    getDb().exec("DELETE FROM holdings; DELETE FROM brokerage_accounts;");
+    getDb().exec("DELETE FROM holdings; DELETE FROM brokerage_accounts; DELETE FROM alerts;");
     auth = null;
     scope = "trade:read accid:1";
     clock = 0;
@@ -360,6 +400,17 @@ describe("moomoo connection", () => {
     await syncMoomoo(client);
     expect(listBrokerAccounts()[0]!.status).toBe("error");
     expect(listHoldings()).toHaveLength(1);
+  });
+
+  it("keeps holdings when moomoo lists no accounts, and drops them on a real disconnect", async () => {
+    const client = await signIn();
+    await syncMoomoo(client);
+    expect(await syncMoomoo({ ...client, listAccounts: async () => [] })).toEqual({ accounts: 1, failed: 1 });
+    expect(listHoldings()).toHaveLength(1);
+    expect(listBrokerAccounts()).toMatchObject([{ status: "error", missing: true }]);
+    removeAccounts("moomoo");
+    expect(listHoldings()).toEqual([]);
+    expect(listBrokerAccounts()).toEqual([]);
   });
 
   it("leaves accounts from the other connection alone", async () => {

@@ -71,6 +71,48 @@ describe("signing in on a one-person copy", () => {
     expect(world.messages.some((m) => /Executing/.test(m.text))).toBe(false);
   });
 
+  it("opens no real hedge until Telegram has received a test message, but always lets one be closed", async () => {
+    await weekend((w) => ({ ...live(), ...telegramEnv(w), REQUIRE_SIGN_IN: "true" }));
+    await app.start(SATURDAY);
+    const cookie = await signIn();
+    const ask = async (path: string, body: unknown = {}) => {
+      const res = await post(path, body, cookie);
+      return { status: res.status, error: ((await res.json()) as Json).error as string | undefined };
+    };
+    const open = () => ask("/api/hedge", { ticker: "QQQ", amount: 50 });
+    const works = async () => ((await (await app.raw("/api/state", { headers: { Cookie: cookie } })).json()) as Json).account.telegramWorks;
+
+    expect((await open()).error).toMatch(/connect Telegram/);
+    expect((await ask("/api/unwind", { ticker: "QQQ", amount: "all" })).error).not.toMatch(/Telegram/);
+    expect((await ask("/api/pause", { paused: true })).status).toBe(200);
+    expect((await ask("/api/pause", { paused: false })).status).toBe(200);
+
+    world.blocked = true;
+    expect(await ask("/api/account/telegram/test")).toMatchObject({ status: 400 });
+    expect(await works()).toBe(false);
+    world.blocked = false;
+    expect((await ask("/api/account/telegram/test")).status).toBe(200);
+    expect(world.messages.at(-1)!.text).toMatch(/This is a test/);
+    expect(await works()).toBe(true);
+    // Past Telegram, it stops because no wallet is connected.
+    expect((await open()).error).toMatch(/connect your wallet/);
+
+    // Another bot has to show that it reaches the user too. A new token for the same bot doesn't.
+    for (const [token, still] of [["999999:another-bot", false], ["123456:renewed-token", true]] as const) {
+      await app.kill();
+      world.telegramToken = token;
+      app.change({ TELEGRAM_BOT_TOKEN: token });
+      await app.start(SATURDAY);
+      expect(await works(), token).toBe(still);
+    }
+
+    // Blocked later: the next message that fails shows it.
+    world.blocked = true;
+    await ask("/api/account/telegram/test");
+    expect(await works()).toBe(false);
+    expect((await open()).error).toMatch(/connect Telegram/);
+  });
+
   it("never acts on its own with real money, even if it was allowed to in practice", async () => {
     await weekend(() => ({}));
     await app.start(MORNING);
