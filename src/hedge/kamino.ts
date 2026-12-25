@@ -264,7 +264,7 @@ async function stepsOf(wallet: HedgeWallet, op: KaminoOp): Promise<{ steps: Step
   return { steps, luts: action.luts.map(String) };
 }
 
-/** What three out of four recent transactions on the same accounts would have been outbid by, for a step this size and within the limits above. */
+/** The extra fee for a step this size, within the limits above. `recent` holds the lowest price that got into each recent block for the same accounts; this beats three quarters of them. */
 export function loanFee(recent: number[], units: number): number {
   const sorted = [...recent].sort((a, b) => a - b);
   const price = sorted[Math.floor(sorted.length * 0.75)] ?? 0;
