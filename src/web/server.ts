@@ -46,8 +46,9 @@ import type { LiquidationRisk } from "../hedge/liquidation.js";
 import { currentUserId, OWNER_ID, runAsUser } from "../users/context.js";
 import { BusyError } from "../users/password.js";
 import { AccountError, type Session } from "../users/users.js";
-import { accountView, handleAccount, handleSignedOut, requireConfirmed, sessionOf } from "./auth.js";
+import { accountView, handleAccount, handleSignedOut, hasSignedInBefore, requireConfirmed, sessionOf } from "./auth.js";
 import { checkRequest } from "./guard.js";
+import { publicGaps } from "./gaps.js";
 import { RateLimit, RequestError } from "./rateLimit.js";
 import { buildSession } from "./session.js";
 import { tradesView } from "./trades.js";
@@ -256,11 +257,28 @@ const PAGES: Record<string, { file: string; type: string }> = {
   "GET /app.js": { file: "app.js", type: "text/javascript" },
   "GET /wallet.js": { file: "wallet.js", type: "text/javascript" },
   "GET /account.js": { file: "account.js", type: "text/javascript" },
+  "GET /welcome": { file: "welcome.html", type: "text/html" },
+  "GET /welcome.js": { file: "welcome.js", type: "text/javascript" },
   "GET /login": { file: "login.html", type: "text/html" },
   "GET /login.js": { file: "login.js", type: "text/javascript" },
+  "GET /style.css": { file: "style.css", type: "text/css" },
+  "GET /fonts/archivo.woff2": { file: "fonts/archivo.woff2", type: "font/woff2" },
+  "GET /fonts/public-sans.woff2": { file: "fonts/public-sans.woff2", type: "font/woff2" },
+  "GET /fonts/azeret-mono.woff2": { file: "fonts/azeret-mono.woff2", type: "font/woff2" },
 };
 /** These hold no personal data, and are what someone needs in order to sign in. */
 const SIGN_IN_PAGES = new Set(["GET /login", "GET /login.js"]);
+/** The same for everyone, signed in or not: the introduction and the look. */
+const OPEN_PAGES = new Set(["GET /welcome", "GET /welcome.js", ...Object.keys(PAGES).filter((route) => /\.(css|woff2)$/.test(route))]);
+/** Says only that this browser has been past the introduction. */
+const WELCOMED_COOKIE = "gapguard-welcomed=1";
+
+/** Whether to introduce Gap Guard instead of opening it: until someone has signed in here, or on a copy without sign-in, has added a stock or gone past the introduction. */
+function isNewHere(req: IncomingMessage, url: URL): boolean {
+  if (signInRequired) return !hasSignedInBefore(req);
+  if (url.searchParams.has("open") || (req.headers.cookie ?? "").split(/;\s*/).includes(WELCOMED_COOKIE)) return false;
+  return runAsUser(OWNER_ID, () => listHoldings().length === 0);
+}
 
 const perUser = new RateLimit(240, 60_000);
 /** Each of these makes requests to someone else's service. */
@@ -283,6 +301,7 @@ const CONTENT_SECURITY_POLICY = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
+  "font-src 'self'",
   "img-src 'self' data:",
   "connect-src 'self'",
   "base-uri 'none'",
@@ -444,13 +463,22 @@ export function startWebServer(settingsStore: SettingsStore, protection: () => P
     const page = Object.hasOwn(PAGES, route) ? PAGES[route] : undefined;
     const session = signInRequired ? sessionOf(req) : null;
 
+    if (route === "GET /start") {
+      res.setHeader("Set-Cookie", `${WELCOMED_COOKIE}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${appUrl.startsWith("https:") ? "; Secure" : ""}`);
+      // Marked, so that it opens even in a browser that refuses cookies.
+      return redirect(res, signInRequired ? (session ? "/" : "/login") : "/?open");
+    }
     if (page) {
-      if (signInRequired && !session && !SIGN_IN_PAGES.has(route)) return redirect(res, "/login");
+      if (route === "GET /" && !session && isNewHere(req, url)) return redirect(res, "/welcome");
+      if (signInRequired && !session && !SIGN_IN_PAGES.has(route) && !OPEN_PAGES.has(route)) return redirect(res, "/login");
       if (!signInRequired && SIGN_IN_PAGES.has(route)) return redirect(res, "/");
-      res.writeHead(200, { "Content-Type": `${page.type}; charset=utf-8`, "Cache-Control": "no-cache" });
-      res.end(readFileSync(join(__dirname, page.file), "utf-8"));
+      const font = page.type.startsWith("font/");
+      res.writeHead(200, { "Content-Type": font ? page.type : `${page.type}; charset=utf-8`, "Cache-Control": font ? "max-age=604800" : "no-cache" });
+      res.end(readFileSync(join(__dirname, page.file)));
       return;
     }
+
+    if (route === "GET /api/gaps") return json(res, 200, await publicGaps());
 
     if (signInRequired && /^\/api\/auth\/(options|login|signup|reset)$/.test(url.pathname)) {
       const result = await handleSignedOut(route, req.method === "POST" ? await readJsonBody(req) : {}, req, res);

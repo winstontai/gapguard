@@ -87,7 +87,8 @@ Implemented and verified against live data:
   prints). If the monitor wasn't running for that window, it backfills the tape once from DEX
   history, so the report works without days of prior uptime.
 - **Real shorts on Kamino** in `mainnet-live` (see "How a hedge works").
-- **Local dashboard** on `http://127.0.0.1:8788` with the same state and actions as the bot.
+- **Local dashboard** on `http://127.0.0.1:8788` with the same state and actions as the bot. The first visit opens on an
+  introduction (`/welcome`), until you press **Open Gap Guard** or add a stock.
 - **Risk limits**: per-hedge cap, daily cap, cap on all open hedges, minimum interval, `/pause`, and an LTV ceiling.
 
 ### Verified end to end on a mainnet fork

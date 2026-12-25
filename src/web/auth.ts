@@ -57,6 +57,9 @@ function cookie(token: string, maxAgeMs: number, name = COOKIE): string {
   return `${name}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(maxAgeMs / 1000)}${secure ? "; Secure" : ""}`;
 }
 
+/** Whether anyone has signed in from this browser. Decides only which page to show, so nothing checks that the cookie is real. */
+export const hasSignedInBefore = (req: IncomingMessage): boolean => readCookie(req, DEVICE_COOKIE) !== undefined;
+
 function readCookie(req: IncomingMessage, name: string): string | undefined {
   const found = (req.headers.cookie ?? "").split(/;\s*/).find((part) => part.startsWith(`${name}=`));
   return found?.slice(name.length + 1);

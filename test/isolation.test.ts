@@ -120,17 +120,18 @@ afterAll(() => {
 });
 
 describe("without signing in", () => {
-  it("nothing but the sign-in page, its script and the health check answers", async () => {
+  it("nothing answers but the introduction, the sign-in page and the health check", async () => {
     const visitor = browser();
     for (const path of ["/api/state", "/api/report", "/api/trades", "/api/session", "/api/alerts", "/api/nothing"]) expect((await visitor.get(path)).status, path).toBe(401);
     for (const path of ["hedge", "unwind", "holdings", "holdings/remove", "brokerage/connect", "brokerage/moomoo/disconnect", "brokerage/sync", "wallet/balance", "permission", "proposals/approve", "proposals/decline", "limits", "pause", "auth/logout", "auth/confirm", "account/password", "account/two-factor/start", "account/two-factor/stop", "account/telegram", "account/telegram/test", "account/delete"]) {
       expect((await visitor.post(`/api/${path}`)).status, path).toBe(401);
     }
-    for (const path of ["/", "/app.js", "/account.js", "/wallet.js", "/api/brokerage/moomoo/callback?code=x&state=y"]) {
+    for (const path of ["/app.js", "/account.js", "/wallet.js", "/api/brokerage/moomoo/callback?code=x&state=y"]) {
       const reply = await visitor.get(path);
       expect([reply.status, reply.headers.get("location")], path).toEqual([302, "/login"]);
     }
-    expect((await visitor.get("/login")).status).toBe(200);
+    expect((await visitor.get("/")).headers.get("location")).toBe("/welcome");
+    for (const path of ["/welcome", "/login"]) expect((await visitor.get(path)).status, path).toBe(200);
     expect((await visitor.get("/livez")).body).toEqual({ ok: true });
     expect(Object.keys((await visitor.get("/healthz")).body)).toEqual(["ok", "parts"]);
   });

@@ -1,0 +1,40 @@
+/*
+ * The look every page shares: a printed factsheet. White sheet on pale paper, black rules, small typewriter labels.
+ * Red and green are only losses and gains, and red also marks what is stopped or urgent.
+ */
+@font-face { font-family: Archivo; src: url(/fonts/archivo.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Public Sans"; src: url(/fonts/public-sans.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Azeret Mono"; src: url(/fonts/azeret-mono.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+:root {
+  --paper: #f4f5f3; --sheet: #fff; --hover: #edeeeb; --ink: #14161a; --ink-2: #4a5058; --ink-3: #6b7179; --rule: #c9ccc8; --rule-2: #e2e4e0;
+  --neg: #b4121b; --pos: #1b6b3a;
+  --display: Archivo, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --text: "Public Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --data: "Azeret Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 15px/1.6 var(--text); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, dl, dd { margin: 0; }
+h1 { font: 800 clamp(30px, 4.6vw, 46px)/1.06 var(--display); letter-spacing: -.028em; word-spacing: .05em; text-wrap: balance; }
+h2 { font: 700 21px/1.25 var(--display); letter-spacing: -.018em; text-wrap: balance; }
+h3 { font-size: 15.5px; line-height: 1.4; font-weight: 700; letter-spacing: -.005em; }
+b, strong { font-weight: 600; }
+a { color: var(--ink); text-underline-offset: 2px; text-decoration-thickness: 1px; }
+a:hover { background: var(--hover); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.mark { font: 800 21px/1.3 var(--display); letter-spacing: -.02em; text-transform: uppercase; word-spacing: .1em; color: var(--ink); text-decoration: none; }
+.lbl { font: 500 10.5px/1.6 var(--data); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+.soft { color: var(--ink-2); } .small { font-size: 13.5px; }
+.loss { color: var(--neg); } .gain { color: var(--pos); }
+
+button, input, select { font: inherit; color: inherit; border-radius: 0; }
+button, .button { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 7px 16px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); font-weight: 600; text-decoration: none; cursor: pointer; transition: background .15s, border-color .15s; }
+button:hover, .button:hover { background: var(--hover); border-color: var(--ink-3); }
+button:disabled { opacity: .45; cursor: default; }
+button.main, button.decide, .button.main { background: var(--ink); border-color: var(--ink); color: #fff; } button.main:hover, button.decide:hover, .button.main:hover { background: #33373e; }
+button.stop { color: var(--neg); border-color: var(--neg); } button.stop:hover { background: #fbeeee; border-color: var(--neg); }
+input, select { width: 100%; min-width: 0; min-height: 44px; padding: 8px 11px; border: 1px solid var(--rule); background: var(--sheet); } input:focus, select:focus { border-color: var(--ink); }
+label { display: block; font-weight: 600; font-size: 13.5px; } label > input, label > select { margin-top: 4px; font-weight: 400; font-size: 16px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
