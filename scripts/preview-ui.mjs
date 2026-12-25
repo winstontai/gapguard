@@ -1,6 +1,6 @@
 // Serves the dashboard with made-up holdings and prices, to look at every state without a broker,
 // a wallet or a closed market:  npm run preview:ui  then open http://127.0.0.1:8790/?scene=ask
-// Scenes: ask (default), auto, open, empty, paused, failed, real. Add &wallets=1 for stand-in crypto wallets, or &wallets=refuse for ones that say no. Add &pays= to scene=real for how hedges are paid: see walletAnswer. Nothing here touches the real app or its data.
+// Scenes: ask (default), auto, open, empty, paused, failed, real, missing (accounts whose holdings are in doubt). Add &wallets=1 for stand-in crypto wallets, or &wallets=refuse for ones that say no. Add &pays= to scene=real for how hedges are paid: see walletAnswer. Nothing here touches the real app or its data.
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -87,6 +87,10 @@ function makeState(scene) {
       { id: "a", connectionId: "c1", source: "moomoo", label: "Moomoo ****4821", status: "ok", message: null, asOf: new Date(Date.now() - HOUR).toISOString(),
         uncovered: [{ symbol: "FXAIX", description: "Fidelity 500 Index Fund", units: 41.2, reason: "Mutual funds don't trade around the clock." }] },
       { id: "b", connectionId: "c2", source: "snaptrade", label: "Interactive Brokers ****0937", status: "reconnect", message: "The broker sign-in expired, so these holdings may be out of date.", asOf: null, uncovered: [] },
+      ...(scene === "missing" ? [
+        { id: "c", connectionId: "c3", source: "snaptrade", label: "Fidelity ****3310", status: "error", removable: true, asOf: null, uncovered: [], message: "The broker's list came back without this account, so these holdings may be out of date. If you disconnected it, remove it here." },
+        { id: "d", connectionId: "c3", source: "moomoo", label: "Moomoo ****7702", status: "error", removable: true, asOf: null, uncovered: [], message: "The broker reports no holdings in this account any more. The last known ones stay until a later update confirms it." },
+      ] : []),
     ] },
     permission: { mode: scene === "auto" ? "auto" : "approve", hedgePct: 50, nights: "risky", yearlyCostUsd: 21, available: !live, unavailableReason: live ? "Suggested hedges only run in practice mode for now." : null, note: null,
       failure: scene === "failed" ? "The TSLA hedge failed and won't be tried again. Check your open hedges. The price service didn't answer." : null },
@@ -128,6 +132,7 @@ function apply(s, path, body) {
   if (path === "/api/pause") return Object.assign(s.limits, { paused: body.paused });
   if (path === "/api/proposals/decline") { s.proposals = []; s.holdings[0].protection.status = "watching"; return {}; }
   if (path === "/api/holdings/remove") { s.holdings = s.holdings.filter((h) => h.id !== body.id); return {}; }
+  if (path === "/api/brokerage/remove") { s.brokerage.accounts = s.brokerage.accounts.filter((a) => a.id !== body.id); return { removed: true }; }
   if (path === "/api/proposals/approve" && !s.proposals[0].opensNow) {
     const p = Object.assign(s.proposals[0], { status: "approved" });
     s.holdings[0].protection.status = "planned";
