@@ -19,7 +19,7 @@ import {
   type SnapTradeClient,
   type SnapTradeUser,
 } from "./snaptrade.js";
-import { markSignInExpired, removeAccounts, saveAccounts, type AccountUpdate, type BrokerSource } from "./store.js";
+import { markSignInExpired, removeAccounts, saveAccounts, type AccountUpdate, type BrokerSource, type SaveResult } from "./store.js";
 
 export interface SyncResult {
   accounts: number;
@@ -28,18 +28,39 @@ export interface SyncResult {
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-/** Saves what was read, and tells the user, once, about each account the broker no longer lists. */
-async function apply(source: BrokerSource, updates: AccountUpdate[], isGone?: Parameters<typeof saveAccounts>[2]): Promise<SyncResult> {
-  const { missing, newlyMissing } = saveAccounts(source, updates, isGone);
-  if (newlyMissing.length > 0) {
-    logger.warn({ source, count: newlyMissing.length, userId: currentUserId() }, "accounts missing from the broker's list; keeping the last known holdings");
-    const one = newlyMissing.length === 1;
-    await notifyUser(
-      `*Your holdings may be out of date*\n${escapeMd(newlyMissing.join(", "))} ${one ? "is" : "are"} missing from the broker's list. ` +
-        `Gap Guard keeps the last known holdings. If you disconnected ${one ? "this account" : "these accounts"}, remove ${one ? "it" : "them"} on the dashboard.`
-    ).catch((err) => logger.warn({ err }, "couldn't tell the user about a missing account"));
+const list = (items: string[]) => escapeMd(items.join(", "));
+
+/** What to tell the user after a save, one message for each kind of change. */
+function describeChanges(r: SaveResult): string[] {
+  const out: string[] = [];
+  const twice = new Set(r.newlyTwice);
+  const missing = r.newlyMissing.filter((label) => !twice.has(label));
+  if (missing.length > 0) {
+    out.push(
+      `*Your holdings may be out of date*\nMissing from the broker's list: ${list(missing)}. Gap Guard keeps the last known holdings. ` +
+        `If you disconnected this yourself, remove it on the dashboard.`
+    );
   }
-  return { accounts: updates.length + missing, failed: updates.filter((u) => u.status === "error").length + missing };
+  if (twice.size > 0) {
+    out.push(
+      `*Shares may be counted twice*\nMissing from the broker's list: ${list([...twice])}. Another account holds the same stocks. ` +
+        `If they are the same account, the shares count twice until you remove the missing one on the dashboard.`
+    );
+  }
+  for (const a of r.disconnected) out.push(`*Some shares are no longer watched*\n${escapeMd(a.label)} is no longer connected as an investment account. It held ${list(a.shares)}.`);
+  for (const a of r.emptied) out.push(`*Some shares are no longer watched*\nThe broker reported twice that ${escapeMd(a.label)} holds nothing. Before that it held ${list(a.shares)}.`);
+  return out;
+}
+
+/** Saves what was read, and tells the user, once, about each account whose holdings are in doubt or gone. */
+async function apply(source: BrokerSource, updates: AccountUpdate[], isGone?: Parameters<typeof saveAccounts>[2]): Promise<SyncResult> {
+  const saved = saveAccounts(source, updates, isGone);
+  const changes = describeChanges(saved);
+  if (changes.length > 0) logger.warn({ source, changes: changes.length, userId: currentUserId() }, "accounts missing, emptied or disconnected at the broker");
+  for (const text of changes) await notifyUser(text).catch((err) => logger.warn({ err }, "couldn't tell the user about a broker account"));
+
+  const { missing, unconfirmedZero } = saved;
+  return { accounts: updates.length + missing, failed: updates.filter((u) => u.status === "error").length + missing + unconfirmedZero };
 }
 
 /** Reads every account connected through SnapTrade. Throws, changing nothing, if they can't be listed. */
