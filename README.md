@@ -170,7 +170,8 @@ restart, and every poll after that, Gap Guard looks up what really landed and th
 | Bought back, not repaid | The repay, and the collateral withdrawal on a full close, are finished. |
 | Sent, result not known yet | Waits until it lands or can no longer land. New hedges are refused meanwhile. |
 
-You get a message either way. While `/pause` is on, recovery looks but signs nothing.
+You get a message either way. While `/pause` is on, recovery signs nothing. Once it is
+known what landed, it ends the hedge and says what is left, so you can close it yourself.
 
 **Liquidation alerts.** In `mainnet-live` the loan is checked every poll, day and night. You're
 alerted when a further 25% rise in the shorted xStock would liquidate it, and again, repeating every

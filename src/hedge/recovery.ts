@@ -41,7 +41,8 @@ const attempts = new Map<number, number>();
  *  - nothing landed: the hedge is closed out as failed, and nothing is sent
  *  - borrowed but not sold: the sale is finished if the request is recent, otherwise left flat for the owner
  *  - bought back but not repaid: the repay (and collateral withdrawal) is finished
- * The kill switch still applies: while paused this looks, but signs nothing.
+ * The kill switch still applies: while paused this signs nothing. It still ends the hedge once every transaction's
+ * fate is known, because a pending one would block the user from closing by hand.
  */
 export async function recoverInterruptedHedges(settings: Settings, now = Date.now()): Promise<RecoveryResult[]> {
   if (isHedgeRunning() || listPendingHedges().length === 0) return [];
@@ -143,7 +144,10 @@ async function load(hedge: PendingHedge): Promise<Loaded | RecoveryResult> {
 /** Finishing needs a signature, and nobody may be there to give one, so this doesn't sit waiting for it. */
 const NEEDS_YOU = "Your wallet has to approve the rest.";
 
-const PAUSED = "hedging is paused, so nothing was signed; /resume lets it finish";
+const STOPPED = "Hedging is stopped, so nothing more was signed.";
+
+/** Why the rest has to wait for a person, or null if it can be finished now. */
+const needsPerson = (wallet: HedgeWallet, settings: Settings): string | null => (settings.paused ? STOPPED : wallet.interactive ? NEEDS_YOU : null);
 
 async function recoverOpen(hedge: PendingHedge, settings: Settings, now: number): Promise<RecoveryResult> {
   const loaded = await load(hedge);
@@ -186,10 +190,10 @@ async function recoverOpen(hedge: PendingHedge, settings: Settings, now: number)
         `/unwind ${xstock.ticker} all repays the loan, then /hedge again if you still want it.`
     );
   }
-  if (wallet.interactive) {
-    return stop(hedge, `${qty.toFixed(6)} ${xstock.ticker} was borrowed but not sold, so you are NOT hedged. ${NEEDS_YOU} Close the hedge to repay the loan, then hedge again if you still want it.`);
+  const why = needsPerson(wallet, settings);
+  if (why) {
+    return stop(hedge, `${qty.toFixed(6)} ${xstock.ticker} was borrowed but not sold, so you are NOT hedged. ${why} Close the hedge to repay the loan, then hedge again if you still want it.`);
   }
-  if (settings.paused) return { hedge, outcome: "waiting", message: PAUSED };
 
   const live = await getLivePrice(xstock.mint);
   if (!live) throw new Error(`no live price for ${xstock.ticker} to check the sale against`);
@@ -231,8 +235,8 @@ async function recoverUnwind(hedge: PendingHedge, settings: Settings): Promise<R
   if (closeAll && debt > targetQty * 1.02) {
     return stop(hedge, `the loan is now larger than the one being closed, so it was left alone. /unwind ${xstock.ticker} all closes it.`);
   }
-  if (wallet.interactive) return stop(hedge, `the ${xstock.ticker} hedge is only partly closed. ${NEEDS_YOU} Close it again to finish.`);
-  if (settings.paused) return { hedge, outcome: "waiting", message: PAUSED };
+  const why = needsPerson(wallet, settings);
+  if (why) return stop(hedge, `the ${xstock.ticker} hedge is only partly closed. ${why} Close it again to finish.`);
 
   if (closeAll) {
     const live = await getLivePrice(xstock.mint);
