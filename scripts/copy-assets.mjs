@@ -2,7 +2,8 @@
 import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 
-const pages = ["index.html", "app.js", "wallet.js", "account.js", "login.html", "login.js"];
+const pages = ["index.html", "app.js", "wallet.js", "account.js", "login.html", "login.js", "welcome.html", "welcome.js", "style.css",
+  "fonts/archivo.woff2", "fonts/public-sans.woff2", "fonts/azeret-mono.woff2", "fonts/LICENSE.txt"];
 const migrations = readdirSync("src/portfolio/migrations");
 // A migration that was renamed or removed must not linger from an older build, because every file here is run.
 rmSync("dist/portfolio/migrations", { recursive: true, force: true });

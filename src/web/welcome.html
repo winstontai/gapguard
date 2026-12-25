@@ -2,153 +2,216 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>Gap Guard: what happens to your stocks overnight</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Gap Guard: overnight and weekend protection for real stocks</title>
+<link rel="stylesheet" href="/style.css" />
 <style>
-  /* The dashboard's colours and shapes: see index.html. One ring runs through the page: first a week, then one night of it. */
-  :root {
-    --bg: #10141b; --raised: #232a36; --line: #29313e; --line-strong: #3b4656; --text: #eef1f6; --soft: #a1abbb;
-    --accent: #a4c4f4; --amber: #f0bf6a; --loss: #f0958a; --gain: #7fd6ab; --ease: cubic-bezier(.3, .7, .2, 1);
-    color-scheme: dark;
-  }
-  * { box-sizing: border-box; }
-  html { background: var(--bg); }
-  body { margin: 0; color: var(--text); font: 500 18px/1.55 "Avenir Next", Avenir, "Segoe UI Variable Text", "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; }
-  h1, h2, h3, p, dl, dd { margin: 0; }
-  h2 { font-size: clamp(27px, 3vw, 42px); line-height: 1.14; font-weight: 600; letter-spacing: -.025em; text-wrap: balance; }
-  h3 { font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
-  .soft { color: var(--soft); }
-  .wrap { max-width: 1200px; margin: 0 auto; padding: 0 28px; }
-  .open { display: inline-flex; align-items: center; min-height: 52px; padding: 8px 26px; border-radius: 14px; background: var(--accent); color: #14202f; font-weight: 600; text-decoration: none; transition: background .25s var(--ease); }
-  .open:hover { background: #bcd5fa; }
-  .open.less { min-height: 42px; padding: 6px 18px; border-radius: 12px; font-size: 16px; background: var(--raised); color: var(--text); } .open.less:hover { background: #2e3747; }
-  :focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+  /* The front page. site/index.html is the same page for GitHub, so change both together. */
+  .sheet { max-width: 1000px; margin-inline: auto; background: var(--sheet); border: solid var(--rule-2); border-width: 0 1px; padding-inline: 32px; }
+  p { margin-top: 14px; max-width: 62ch; color: var(--ink-2); } p strong { color: var(--ink); } h2 { font-size: clamp(21px, 2.5vw, 25px); line-height: 1.2; max-width: 26ch; }
 
-  header { position: fixed; inset: 0 0 auto; z-index: 5; pointer-events: none; background: linear-gradient(var(--bg) 40%, transparent); }
-  header .wrap { display: flex; align-items: center; justify-content: space-between; min-height: 80px; } header a { pointer-events: auto; }
-  header b { font-size: 21px; font-weight: 700; letter-spacing: -.02em; }
+  .masthead { display: flex; justify-content: space-between; align-items: end; gap: 18px 32px; padding-block: 24px 14px; border-bottom: 3px solid var(--ink); }
+  .masthead .button { min-height: 40px; }
 
-  /* The ring stays put while the words scroll past it. welcome.js moves it from the middle to the side. */
-  .stage { position: sticky; top: 0; height: 100vh; height: 100svh; margin-bottom: -100vh; margin-bottom: -100svh; overflow: hidden; pointer-events: none; }
-  #ring { position: absolute; left: 50%; top: 50%; width: min(92svh, 98vw, 900px); aspect-ratio: 1; translate: -50% -50%; container-type: inline-size; will-change: transform; }
-  #ring::before { content: ""; position: absolute; inset: -12%; background: radial-gradient(closest-side, #1c2838, transparent); }
-  #ring svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-  #ring text { fill: var(--soft); font-size: 15px; font-weight: 600; text-anchor: middle; dominant-baseline: middle; }
-  .face { position: absolute; inset: 27%; display: grid; place-content: center; justify-items: center; text-align: center; color: var(--soft); font-size: clamp(13px, 2.5cqw, 19px); line-height: 1.35; opacity: 0; transition: opacity .4s var(--ease); }
-  .face.on { opacity: 1; }
-  .face strong { display: block; font-size: 9.4cqw; line-height: 1.15; font-weight: 600; letter-spacing: -.035em; color: var(--text); }
-  .face strong.words { font-size: 6cqw; letter-spacing: -.025em; } .face.yours strong { color: var(--amber); }
-  .loss { color: var(--loss) !important; } .gain { color: var(--gain) !important; }
+  /* The claim on the left, its evidence beside it. */
+  .hero { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); gap: 22px 44px; align-items: start; padding-block: 36px; border-bottom: 1px solid var(--rule-2); }
+  .hero h1 { max-width: 17ch; margin-top: 12px; } h1 .ul { box-shadow: inset 0 -.1em 0 var(--neg); }
+  .standfirst { margin-top: 20px; font-size: 16.5px; } .go { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; } .go .button { min-height: 48px; padding-inline: 20px; }
+  .key { display: flex; gap: 16px; margin: 8px 0 10px; } .key span { display: flex; align-items: center; gap: 6px; } .key i { width: 11px; height: 11px; background: var(--ink); } .key .open { background: none; border: 1px solid var(--rule); } .key .now { background: var(--neg); }
+  .weekgrid { display: grid; grid-template-columns: 28px repeat(24, minmax(0, 1fr)); gap: 1.5px; font: 500 9px/1 var(--data); color: var(--ink-3); }
+  .weekgrid .day { display: flex; align-items: center; } .weekgrid .hr { aspect-ratio: 1 / 1.15; background: var(--ink); } .weekgrid .open { background: none; box-shadow: inset 0 0 0 1px var(--rule); } .weekgrid .edge { background: #9a9ea4; } .weekgrid .now { background: var(--neg); box-shadow: none; } .weekgrid .ax { padding-top: 5px; text-align: center; }
+  .tally { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 20px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--rule); }
+  .tally b { display: block; font: 500 19px/1.4 var(--data); letter-spacing: -.02em; } .tally span { font-size: 13px; color: var(--ink-2); }
 
-  .step { position: relative; z-index: 1; min-height: 118vh; display: flex; align-items: center; }
-  .step > .wrap { width: 100%; } .step .words { max-width: 410px; } .step p { margin-top: 18px; color: var(--soft); }
-  .hero { min-height: 100vh; min-height: 100svh; text-align: center; }
-  .hero h1 { max-width: 11em; margin: 0 auto; font-size: clamp(27px, min(5.4vw, 8svh), 66px); line-height: 1.06; font-weight: 600; letter-spacing: -.035em; } .hero h1 span { display: block; } .hero h1 span + span { color: var(--accent); }
-  .hero p { max-width: 25em; margin: 22px auto 28px; }
-  .key { display: inline-block; width: 18px; height: 4px; margin-right: 8px; border-radius: 2px; vertical-align: middle; background: var(--loss); } .key.other { background: var(--gain); }
+  .row { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 32px; padding-block: 36px; border-bottom: 1px solid var(--rule-2); scroll-margin-top: 10px; } .row > .lbl { padding-top: 6px; } .row:last-of-type { border: 0; }
+  figure { margin: 20px 0 0; } figure svg { display: block; width: 100%; height: auto; border: 1px solid var(--rule-2); } figcaption, .fn { margin-top: 10px; font-size: 13px; color: var(--ink-3); max-width: 62ch; }
+  svg text { font-family: var(--data); }
 
-  .try label { display: flex; justify-content: space-between; align-items: baseline; margin-top: 28px; font-weight: 600; } .try output { font-size: 24px; letter-spacing: -.02em; }
-  .try input { width: 100%; height: 40px; margin: 4px 0 8px; accent-color: var(--accent); cursor: pointer; }
-  .try dl div { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-top: 1px solid var(--line); } .try dd { font-weight: 600; } .try dl div:last-child { font-weight: 600; }
-  .try .note { font-size: 15px; margin-top: 10px; }
+  .tbl { margin-top: 18px; overflow-x: auto; } table { width: 100%; border-collapse: collapse; } th, td { padding: 9px 0 9px 14px; text-align: right; } th:first-child, td:first-child { text-align: left; padding-left: 0; }
+  thead th { border-bottom: 1.5px solid var(--ink); vertical-align: bottom; } tbody td { font: 400 13px/1.6 var(--data); font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--rule-2); } tbody td:first-child { font: 500 14.5px/1.5 var(--text); }
+  tr.sum td { border-top: 1.5px solid var(--ink); border-bottom: 0; font-weight: 500; } td.neg { color: var(--neg); } td.pos { color: var(--pos); } tbody td.wait { font: 400 14px/1.5 var(--text); color: var(--ink-3); }
+  .mon-status { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px; padding: 5px 10px; border: 1px solid var(--rule); color: var(--ink-2); } .mon-status i { width: 8px; height: 8px; background: var(--ink-3); flex: none; } .is-shut i { background: var(--neg); } .is-open i { background: var(--pos); }
 
-  .after { position: relative; z-index: 3; background: var(--bg); padding: 70px 0 0; }
-  .split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 28px 72px; padding-bottom: 120px; }
-  .split > div > p { margin-top: 18px; color: var(--soft); max-width: 42ch; }
-  .rows { margin: 0; padding: 0; list-style: none; } .rows li { padding: 20px 0; border-top: 1px solid var(--line); } .rows li:first-child { padding-top: 4px; border: 0; } .rows p { margin-top: 4px; color: var(--soft); max-width: 60ch; }
-  .last { padding: 40px 0 130px; text-align: center; } .last p { margin: 16px auto 30px; max-width: 40ch; color: var(--soft); }
+  .seq { margin: 18px 0 0; padding: 0; list-style: none; counter-reset: s; border-top: 1.5px solid var(--ink); }
+  .seq li { counter-increment: s; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--rule-2); } .seq li::before { content: counter(s, decimal-leading-zero); padding-top: 5px; font: 500 11px/1.4 var(--data); color: var(--ink-3); } .seq p { margin-top: 4px; }
+  .rec { margin-top: 18px; border-top: 1.5px solid var(--ink); } .rec div { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 4px 20px; padding: 12px 0; border-bottom: 1px solid var(--rule-2); } .rec dt { font-weight: 700; } .rec dd { color: var(--ink-2); }
+  .lim { margin: 16px 0 0; padding: 0; list-style: none; border-top: 1.5px solid var(--ink); } .lim li { padding: 12px 0; border-bottom: 1px solid var(--rule-2); color: var(--ink-2); } .lim b { color: var(--ink); font-weight: 700; }
+  pre { margin: 16px 0 0; padding: 13px 15px; overflow-x: auto; background: var(--paper); border: 1px solid var(--rule-2); font: 12.5px/1.75 var(--data); }
+  .colophon { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-block: 16px 30px; border-top: 3px solid var(--ink); }
 
-  @media (max-width: 900px) {
-    body { font-size: 17px; } .wrap { padding: 0 20px; } header .wrap { min-height: 66px; }
-    /* Words pass under the ring here, so the ring needs its own ground. */
-    .stage { z-index: 2; } .stage::before { content: ""; position: absolute; inset: 0 0 auto; height: calc(var(--foot, 50svh) + 26px); opacity: var(--k, 0); background: linear-gradient(var(--bg) calc(100% - 26px), transparent); }
-    #ring text { font-size: 24px; } .step { min-height: 125svh; align-items: flex-end; padding-bottom: 12svh; } .step .words { max-width: 34em; } .step p { margin-top: 10px; }
-    .hero { min-height: 100svh; align-items: center; padding: 0; } .hero h1 { max-width: 8.6em; } .hero .more { position: absolute; inset: auto 20px 5svh; } .hero p { margin: 0 auto 18px; font-size: 16px; }
-    .try { padding-bottom: 5svh; } .try label { margin-top: 12px; } .try dl div { padding: 6px 0; }
-    .split { grid-template-columns: minmax(0, 1fr); padding-bottom: 84px; }
-  }
-  @media (max-width: 900px) and (min-width: 600px) { .hero h1 { font-size: 44px; } }
-  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  @media (max-width: 900px) { .hero { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-block: 28px; } }
+  @media (max-width: 760px) { .row { grid-template-columns: minmax(0, 1fr); gap: 10px; padding-block: 30px; } .row > .lbl { padding: 0; } .row > .lbl br { display: none; } .rec div { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 700px) { .sheet { padding-inline: 18px; } .masthead .lbl { display: none; } .masthead { align-items: center; padding-block: 14px 12px; } th, td { padding-left: 8px; } thead th { letter-spacing: .04em; font-size: 10px; } .go .button { flex: 1 1 200px; } figure svg text { font-size: 19px; } figure .extra { display: none; } }
 </style>
+<script src="/welcome.js" defer></script>
 </head>
 <body>
-<header><div class="wrap"><b>Gap Guard</b><a class="open less" href="/start">Open Gap Guard</a></div></header>
+<div class="sheet">
+  <header class="masthead">
+    <div><div class="mark">Gap Guard</div><div class="lbl">Overnight and weekend protection for real stocks</div></div>
+    <a class="button main" href="/start">Open Gap Guard</a>
+  </header>
 
 <main>
-<div class="story">
-  <div class="stage" aria-hidden="true">
-    <div id="ring">
-      <svg id="dial" viewBox="-300 -300 600 600"></svg>
-      <div class="face" data-face="look"><span data-time></span><strong class="words">Tonight looks risky</strong>TSLA, $2,000</div>
-      <div class="face yours" data-face="ask"><span data-time></span><strong class="words">Hedge $1,000?</strong>Half of your TSLA</div>
-      <div class="face" data-face="night"><span data-time></span><strong data-sum></strong><span data-parts></span></div>
-      <div class="face" data-face="open"><span data-time></span><strong data-sum></strong><span data-instead></span></div>
+  <section class="hero">
+    <div>
+      <span class="lbl">Summary</span>
+      <h1>The stock market is closed <span class="ul">135 hours</span> a week. Solana isn't.</h1>
+      <p class="standfirst">Tokens that follow US stocks keep trading while the market is shut. Gap Guard reads those prices, shows what your stocks may open at, and can hedge the nights that look risky.</p>
+      <div class="go"><a class="button main" href="/start">Open Gap Guard</a><a class="button" href="#how">See how it works</a></div>
     </div>
-  </div>
-
-  <section class="step hero"><div class="wrap">
-    <h1><span>The market closes.</span> <span>Your stocks keep moving.</span></h1>
-    <div class="more"><p>Gap Guard watches them through the night, and can hedge the nights that look risky.</p>
-    <a class="open" href="/start">Open Gap Guard</a></div>
-  </div></section>
-
-  <section class="step"><div class="wrap"><div class="words">
-    <h2>Before the close, it checks the night ahead</h2>
-    <p>Some nights carry more risk than others, like the ones when a company is expected to report results. Gap Guard checks each stock you hold.</p>
-  </div></div></section>
-
-  <section class="step"><div class="wrap"><div class="words">
-    <h2>It asks you first</h2>
-    <p>If tonight looks risky, it suggests a hedge. You see what it costs and what it could lose, then say yes or no. Or let it act on its own, inside limits you set.</p>
-  </div></div></section>
-
-  <section class="step"><div class="wrap"><div class="words">
-    <h2>Overnight, the hedge pulls the other way</h2>
-    <p>It opens about ten minutes before the close. When your stock falls, the hedge gains. When your stock rises, the hedge loses.</p>
-    <p><span class="key"></span>Your stock<br><span class="key other"></span>The hedge</p>
-  </div></div></section>
-
-  <section class="step"><div class="wrap"><div class="words">
-    <h2>In the morning, it closes the hedge</h2>
-    <p>TSLA opened 5% lower. Without a hedge you would be down $100. With half of it hedged, you are down $51, including about $1 in costs.</p>
-  </div></div></section>
-
-  <section class="step"><div class="wrap"><div class="words try">
-    <h2>Try a different night</h2>
-    <label for="move">TSLA opens<output id="moveOut" for="move">5% lower</output></label>
-    <input id="move" type="range" min="-10" max="10" step="0.5" value="-5" />
-    <dl aria-live="polite">
-      <div><dt>Your $2,000 of TSLA</dt><dd id="stockOut" class="loss">−$100</dd></div>
-      <div><dt>A $1,000 hedge, after costs</dt><dd id="hedgeOut" class="gain">+$49</dd></div>
-      <div><dt>Together</dt><dd id="sumOut" class="loss">−$51</dd></div>
-    </dl>
-    <p class="note">An example, not a forecast. It leaves out differences between the token's price and the stock's.</p>
-  </div></div></section>
-</div>
-
-<div class="after"><div class="wrap">
-  <section class="split">
-    <div><h2>You decide how much it does</h2><p>Connect your broker or type in what you own. Gap Guard can't trade in your broker account and never sees your password.</p></div>
-    <ul class="rows">
-      <li><h3>Ask me first</h3><p>It suggests a hedge before the close and waits for your yes.</p></li>
-      <li><h3>Act on its own</h3><p>It opens and closes hedges inside your limits, without asking.</p></li>
-      <li><h3>Only watch</h3><p>It shows you the moves and never suggests a hedge.</p></li>
-    </ul>
+    <div>
+      <span class="lbl">Exhibit A: one week in New York</span>
+      <div class="key lbl"><span><i></i>Closed</span><span><i class="open"></i>Open</span><span><i class="now"></i>Now</span></div>
+      <div class="weekgrid" id="weekgrid" role="img" aria-label="A week as 168 hours. The market is open for six and a half of them each weekday, and closed for the rest."></div>
+      <div class="tally">
+        <div><b>32</b><span>hours you can trade as usual</span></div>
+        <div><b>135</b><span>hours the market is closed</span></div>
+        <div><b>80%</b><span>of openings called in the right direction</span></div>
+        <div><b>252</b><span>nights and weekends measured</span></div>
+      </div>
+    </div>
   </section>
 
-  <section class="split">
-    <div><h2>Good to know before you start</h2></div>
-    <ul class="rows">
-      <li><h3>Suggested and automatic hedges are practice for now</h3><p>They use real prices, and no money moves. If real money is turned on, you start each hedge yourself and approve it in your wallet.</p></li>
-      <li><h3>It is insurance, not income</h3><p>Expect to lose a little on most nights. In our test, hedging half of each holding on risky nights made the worst nights about 19% smaller, with a likely range of 10 to 27%.</p></li>
-      <li><h3>It can pick the wrong nights</h3><p>We haven't proven that it picks nights better than chance. Holding less of a stock also lowers your risk, without the trading costs.</p></li>
-      <li><h3>Four stocks can be hedged</h3><p>SPY, QQQ, NVDA and TSLA. It can watch others too. Hedges use tokens that follow the stock's price, and those aren't offered in every country.</p></li>
-    </ul>
+  <section class="row" id="live">
+    <div class="lbl">Live<br> gap monitor</div>
+    <div>
+      <h2>What has moved since the last close.</h2>
+      <p>Live token prices against each stock's last closing price. While the market is closed, this is the gap you may wake up to.</p>
+      <div class="mon-status lbl" id="monStatus"><i></i><span>Reading live prices…</span></div>
+      <div class="tbl"><table>
+        <thead><tr><th scope="col" class="lbl">Stock</th><th scope="col" class="lbl">Last close</th><th scope="col" class="lbl">Token now</th><th scope="col" class="lbl">Gap</th></tr></thead>
+        <tbody id="monBody"><tr><td class="wait" colspan="4">Reading live prices…</td></tr></tbody>
+      </table></div>
+      <button id="monAll" type="button" style="margin-top:14px" hidden>Show all</button>
+      <p class="fn" id="monMeta">Largest moves first.</p>
+    </div>
   </section>
 
-  <section class="last"><h2>See your own stocks tonight</h2><p>Add what you hold and Gap Guard starts watching.</p><a class="open" href="/start">Open Gap Guard</a></section>
-</div></div>
+  <section class="row">
+    <div class="lbl">Market closed</div>
+    <div>
+      <h2>The gap is where the risk lives.</h2>
+      <p>Bad results come out after the close. A supplier catches fire on a Saturday. You watch it happen, you know what it means for the stocks you own, and then the market opens at a price that has already absorbed all of it.</p>
+      <p>Large investors hedge this with futures. For someone with 100 shares of NVDA that is a poor fit: <strong>one S&amp;P 500 futures contract covers more than $300,000 of stock</strong>, and stock options don't trade at weekends.</p>
+      <figure>
+        <svg viewBox="0 0 660 200" role="img" aria-label="An example. A price line runs into Friday's close, a dashed line drifts lower over the weekend, and Monday opens 1.8 percent below the close.">
+          <rect x="228" y="16" width="216" height="152" fill="#F4F5F3"/>
+          <path d="M24 168H636M228 16V168M444 16V168" stroke="#C9CCC8"/>
+          <text x="336" y="32" fill="#6B7179" font-size="10" letter-spacing="1" text-anchor="middle">CLOSED 65 HOURS</text>
+          <path d="M24 96L58 84L92 92L126 76L160 82L194 74L228 78M444 134L482 139L520 129L558 141L598 135L636 145" fill="none" stroke="#14161A" stroke-width="1.75"/>
+          <path d="M228 78L272 92L316 88L360 114L404 124L444 131" fill="none" stroke="#B4121B" stroke-width="1.75" stroke-dasharray="4 3"/>
+          <circle cx="228" cy="78" r="3"/><circle cx="444" cy="134" r="3"/>
+          <path d="M458 78V134M453 78H463M453 134H463" stroke="#B4121B"/>
+          <text x="470" y="110" fill="#B4121B" font-size="12" font-weight="500">GAP −1.8%</text>
+          <g fill="#4A5058" font-size="10"><text class="extra" x="24" y="187">FRIDAY</text><text x="228" y="187" text-anchor="middle">FRI CLOSE</text><text x="444" y="187" text-anchor="middle">MON OPEN</text><text class="extra" x="636" y="187" text-anchor="end">MONDAY</text></g>
+        </svg>
+        <figcaption>Exhibit B: an example weekend. The dashed line is the token, which keeps trading while the stock can't.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="row" id="how">
+    <div class="lbl">How it works</div>
+    <div>
+      <h2>A hedge that gains when your stock falls.</h2>
+      <p>Gap Guard borrows the token that follows your stock and sells it. If the price drops overnight, buying it back costs less, and that gain offsets part of your loss. If the price rises, the hedge loses.</p>
+      <ol class="seq">
+        <li><div><h3>You add what you own</h3><p>Type in your stocks or connect a broker account. Gap Guard can only read it. It can't trade there and never sees your password.</p></div></li>
+        <li><div><h3>It looks at the night ahead</h3><p>Before the close, it checks whether tonight looks riskier than usual, or whether a company is expected to report results.</p></div></li>
+        <li><div><h3>It asks you, or acts within your limits</h3><p>You see what the hedge costs and what it could lose. If you say yes, it opens about ten minutes before the close and covers half your holding, unless you choose another share or your dollar limit is lower.</p></div></li>
+        <li><div><h3>It closes the hedge when the market opens</h3><p>Then it shows how far the stock really moved and what the hedge made or lost.</p></div></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="row">
+    <div class="lbl">Your choice</div>
+    <div>
+      <h2>You decide how much it does on its own.</h2>
+      <dl class="rec">
+        <div><dt>Ask me first</dt><dd>It suggests a hedge before the close and waits for your yes.</dd></div>
+        <div><dt>Act on its own</dt><dd>It opens and closes hedges inside the limits you set, without asking.</dd></div>
+        <div><dt>Only watch</dt><dd>It shows you the moves and never suggests a hedge.</dd></div>
+      </dl>
+      <p class="fn">The first two only work with practice hedges for now, so no money moves. With real money turned on, you start each hedge yourself, and your wallet asks you to approve opening it and closing it.</p>
+    </div>
+  </section>
+
+  <section class="row">
+    <div class="lbl">Price test</div>
+    <div>
+      <h2>Do overnight prices predict the open?</h2>
+      <p>They called the direction right 80% of the time. They are only roughly right about the size: the usual miss is two thirds of the gap itself. The table compares them with <strong>assuming no gap at all</strong>.</p>
+      <div class="tbl"><table>
+        <thead><tr><th scope="col" class="lbl">Stock</th><th scope="col" class="lbl">Average miss</th><th scope="col" class="lbl">Assuming no gap</th><th scope="col" class="lbl">Direction right</th></tr></thead>
+        <tbody>
+          <tr><td>SPY</td><td>0.45 pts</td><td>0.56 pts</td><td>40 of 56</td></tr>
+          <tr><td>QQQ</td><td>0.59 pts</td><td>0.98 pts</td><td>51 of 61</td></tr>
+          <tr><td>NVDA</td><td>1.31 pts</td><td>2.68 pts</td><td>51 of 60</td></tr>
+          <tr><td>TSLA</td><td>1.51 pts</td><td>1.67 pts</td><td>49 of 61</td></tr>
+          <tr class="sum"><td>All</td><td>0.97 pts</td><td>1.47 pts</td><td>191 of 238</td></tr>
+        </tbody>
+      </table></div>
+      <p class="fn">252 closed periods over 3 months to December 24, 2026, in percentage points. TSLA is the weakest: in the three months to September 2026 it did worse than assuming no gap.</p>
+    </div>
+  </section>
+
+  <section class="row">
+    <div class="lbl">Hedge test</div>
+    <div>
+      <h2>Does hedging the night work?</h2>
+      <p>As insurance, yes. It made the worst nights smaller, and it cost money. No rule we tested is a way to earn, and it <strong>isn't proven that Gap Guard picks risky nights better than chance</strong>.</p>
+      <div class="tbl"><table>
+        <thead><tr><th scope="col" class="lbl">When it hedges a whole holding</th><th scope="col" class="lbl">Nights hedged</th><th scope="col" class="lbl">Cut from the worst nights</th><th scope="col" class="lbl">Likely range</th></tr></thead>
+        <tbody>
+          <tr><td>Risky nights, before results nights were added</td><td>21%</td><td>22%</td><td>9 to 34%</td></tr>
+          <tr><td>Risky nights and results nights, a later test</td><td>23%</td><td>27%</td><td>14 to 39%</td></tr>
+          <tr><td>Every night</td><td>98%</td><td>57%</td><td>46 to 66%</td></tr>
+        </tbody>
+      </table></div>
+      <p class="fn">Share of the average loss in the worst 5% of 1,418 closed sessions since July 2025, for SPY, QQQ, NVDA and TSLA, with 95% ranges. The later test was made after the first results were known, so it is weaker evidence. Hedging half a holding, which is the default, kept about 70% of the effect at half the cost.</p>
+      <div class="tbl"><table>
+        <thead><tr><th scope="col" class="lbl">Cost of hedging $1,000</th><th scope="col" class="lbl">One night</th><th scope="col" class="lbl">A year of risky nights</th><th scope="col" class="lbl">A year of every night</th></tr></thead>
+        <tbody>
+          <tr><td>TSLA</td><td>$1.01</td><td>$71</td><td>$276</td></tr>
+          <tr><td>SPY</td><td>$1.27</td><td>$72</td><td>$342</td></tr>
+          <tr><td>NVDA</td><td>$2.87</td><td>$168</td><td>$745</td></tr>
+          <tr><td>QQQ</td><td>$5.71</td><td>$307</td><td>$1,460</td></tr>
+        </tbody>
+      </table></div>
+      <p class="fn">Estimated from quotes on December 24, 2026, not real trades, and before what the hedge itself gains or loses. <a href="https://github.com/winstontai/gapguard/blob/main/research/README.md">Read the full test and its weaknesses</a></p>
+    </div>
+  </section>
+
+  <section class="row">
+    <div class="lbl">Limits</div>
+    <div>
+      <h2>What it doesn't do.</h2>
+      <ul class="lim">
+        <li><b>It isn't income.</b> Expect to lose a little on most nights. Holding less of a stock also lowers your risk, without the trading costs.</li>
+        <li><b>Only SPY, QQQ, NVDA and TSLA can be hedged</b> today. Other stocks can be watched.</li>
+        <li><b>The tokens aren't offered everywhere.</b> Kraken, for one, <a href="https://support.kraken.com/articles/xstocks-availability">doesn't offer them</a> in the US, UK, Canada or Australia. You can still see the gaps there, but hedging may not be open to you.</li>
+        <li><b>A big weekend move can block a hedge.</b> The lender's price feed can stall, just when you want the hedge most.</li>
+        <li><b>Broker and wallet connections are new.</b> Neither has been run against a real account yet. Real hedges have only been run on a copy of the live network with fake funds.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="row">
+    <div class="lbl">Start</div>
+    <div>
+      <h2>See what your own stocks do tonight.</h2>
+      <p>Connect a broker or type in what you own, and Gap Guard starts watching. Practice hedges need no wallet and no money.</p>
+      <div class="go"><a class="button main" href="/start">Open Gap Guard</a></div>
+    </div>
+  </section>
 </main>
-<script src="/welcome.js" defer></script>
+
+  <footer class="colophon lbl">
+    <span>Gap Guard, MIT licensed</span>
+    <span><a href="https://github.com/winstontai/gapguard">Source code</a> &nbsp; <a href="https://github.com/winstontai/gapguard/issues">Report a problem</a> &nbsp; <a href="https://github.com/winstontai/gapguard/blob/main/LICENSE">License</a></span>
+  </footer>
+</div>
 </body>
 </html>

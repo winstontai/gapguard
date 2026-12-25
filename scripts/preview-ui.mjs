@@ -185,11 +185,14 @@ createServer(async (req, res) => {
   const s = stateFor(sceneOf(req));
   if (path === "/") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return res.end(readFileSync(page)); }
   if (path === "/start") { res.writeHead(302, { Location: "/" }); return res.end(); }
-  if (path === "/welcome" || path === "/welcome.js") {
-    const file = path === "/welcome" ? "welcome.html" : "welcome.js";
-    res.writeHead(200, { "Content-Type": `text/${file.endsWith("js") ? "javascript" : "html"}; charset=utf-8`, "Cache-Control": "no-store" });
+  const file = { "/welcome": "welcome.html", "/login": "login.html" }[path] ?? path.slice(1);
+  if (/^(welcome|login)\.(html|js)$|^style\.css$|^fonts\/[a-z-]+\.woff2$/.test(file)) {
+    res.writeHead(200, { "Content-Type": { html: "text/html; charset=utf-8", js: "text/javascript", css: "text/css", woff2: "font/woff2" }[file.split(".").at(-1)], "Cache-Control": "no-store" });
     return res.end(readFileSync(new URL(`../src/web/${file}`, import.meta.url)));
   }
+  if (path === "/api/auth/options") return send(200, { signup: "invite", onePerson: false, live: false });
+  if (path === "/api/gaps") return send(200, { open: false, gaps: [["CRCL", 47.91, 48.5], ["NVDA", 141.83, 140.32], ["META", 736.89, 731.22], ["MSFT", 466.63, 463.97], ["QQQ", 680.84, 677.66], ["TSLA", 393.52, 391.81], ["SPY", 740.23, 738.97], ["AAPL", 345.67, 345.08]]
+    .map(([ticker, close, live]) => ({ ticker, close, live, closeDate: "2026-12-24", gapPct: (live / close - 1) * 100 })) });
   if (path === "/app.js") { res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" }); return res.end(readFileSync(appScript)); }
   if (path === "/account.js") { res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" }); return res.end(readFileSync(accountScript)); }
   if (path === "/api/alerts") return send(200, []);

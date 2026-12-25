@@ -29,8 +29,11 @@ describe("signing in on a one-person copy", () => {
     await weekend(() => ({ REQUIRE_SIGN_IN: "true", SIGNUP: "open" }));
     await app.start(SATURDAY);
     expect(app.logs).toContain("nobody can sign in yet");
-    const home = await app.raw("/", { redirect: "manual" });
-    expect(home.headers.get("location")).toBe("/login");
+    const goes = async (path: string, cookie = "") => (await app.raw(path, { redirect: "manual", headers: { Cookie: cookie } })).headers.get("location");
+    expect(await goes("/")).toBe("/welcome");
+    expect(await goes("/start")).toBe("/login");
+    for (const path of ["/welcome", "/welcome.js", "/style.css", "/fonts/archivo.woff2", "/api/gaps"]) expect((await app.raw(path)).status, path).toBe(200);
+    expect(await goes("/app.js")).toBe("/login");
     for (const path of ["/api/state", "/api/trades", "/api/alerts"]) expect((await app.raw(path)).status, path).toBe(401);
     for (const path of ["/api/hedge", "/api/pause", "/api/limits", "/api/permission"]) expect((await post(path, {})).status, path).toBe(401);
     expect(await (await app.raw("/api/auth/options")).json()).toEqual({ signup: "closed", onePerson: true, live: false });
@@ -40,6 +43,10 @@ describe("signing in on a one-person copy", () => {
     const cookie = await signIn();
     const state = await (await app.raw("/api/state", { headers: { Cookie: cookie } })).json() as Json;
     expect(state.account).toMatchObject({ email: EMAIL, owner: true, hosted: false });
+    expect(await goes("/", cookie)).toBeNull();
+    // Someone who has signed in here before goes straight to signing in again, not to the introduction.
+    expect((await post("/api/auth/logout", {}, cookie)).status).toBe(200);
+    expect(await goes("/", cookie)).toBe("/login");
     // This computer only, still.
     expect((await app.raw("/api/state", { headers: { Cookie: cookie, Origin: "https://evil.example" } })).status).toBe(403);
   });
