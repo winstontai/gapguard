@@ -4,9 +4,9 @@
  *
  *   surfpool start --network mainnet
  *   RUN_MODE=mainnet-live SOLANA_RPC_URL=http://127.0.0.1:8899 SOLANA_WS_URL=ws://127.0.0.1:8900 \
- *   DATABASE_PATH=$(mktemp -d)/fork.sqlite npx tsx scripts/fork-wallets.ts approve|away|limited|cancel-open|night-approve|night-limited|own-loan|interest|broken-setup
+ *   DATABASE_PATH=$(mktemp -d)/fork.sqlite npx tsx scripts/fork-wallets.ts approve|away|limited|cancel-open|night-approve|night-limited|own-loan|interest|broken-setup|low-sol
  */
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import { recordHedge } from "../src/hedge/executor.js";
 import { USDC_MINT } from "../src/hedge/jupiter.js";
 import { executeKaminoOp } from "../src/hedge/kamino.js";
@@ -17,12 +17,12 @@ import { SettingsStore } from "../src/settings.js";
 import { pendingApproval } from "../src/wallet/approvals.js";
 import { getRawTokenBalance } from "../src/wallet/balances.js";
 import { getConnection } from "../src/wallet/connection.js";
-import type { HedgeWallet } from "../src/wallet/hedgeWallet.js";
-import { currentLimitedWallet, KEY_LAMPORTS } from "../src/wallet/limitedWallet.js";
+import { buildFor, sendBuilt, type HedgeWallet } from "../src/wallet/hedgeWallet.js";
+import { currentLimitedWallet, KEY_LAMPORTS, limitedWalletAsOwner } from "../src/wallet/limitedWallet.js";
 import { resolveTicker } from "../src/xstocks/resolver.js";
 import { resolveUnderlying } from "../src/xstocks/underlying.js";
 import { moveIn, person, post, proveWallet, signMessage, user, userAddress } from "./fork-person.js";
-import { check, giveTokens } from "./fork-setup.js";
+import { check, giveTokens, swaps } from "./fork-setup.js";
 
 const part = process.argv[2];
 const TICKER = process.env.FORK_TICKER ?? "QQQX";
@@ -284,7 +284,31 @@ if (part === "approve" || part === "away") {
   person.answer = "approve";
   await post("limited/cancel");
   check((await shown()).every((w) => w.status === "cancelled") && currentLimitedWallet() === null, "can be cancelled");
-} else throw new Error("say which part: approve, away, limited, cancel-open, night-approve, night-limited, own-loan, interest or broken-setup");
+} else if (part === "low-sol") {
+  // Swaps through other tokens open accounts for them, which the key pays for out of the wallet's SOL.
+  swaps.direct = false;
+  const plan = await post("limited/plan", { hedgeUsd: SIZE });
+  await post("limited/create", { hedgeUsd: SIZE, usdc: plan.suggestedUsdc, stocks: plan.stocks });
+  const wallet = new PublicKey(currentLimitedWallet()!.address);
+  /** The user takes SOL out of their separate wallet with other software, down to `keep`. */
+  const drainTo = async (keep: number) => {
+    const as = limitedWalletAsOwner(currentLimitedWallet()!);
+    const lamports = (await connection.getBalance(wallet)) - keep;
+    const built = await buildFor(as, [SystemProgram.transfer({ fromPubkey: wallet, toPubkey: user.publicKey, lamports })], [], "Take SOL out");
+    for (const signed of await as.sign([built])) await sendBuilt(signed);
+  };
+  await drainTo(4_000_000);
+  await refused(() => hedge("open", SIZE), /low on SOL/, "no hedge opens without the SOL to close it");
+  check((await loan()).debt === 0, "and nothing was borrowed");
+  await post("limited/add", { usdc: 5 });
+  check((await connection.getBalance(wallet)) >= 2 * KEY_LAMPORTS, "adding money tops up the SOL");
+  const before = await connection.getBalance(wallet);
+  await hedge("open", SIZE);
+  check(before - (await connection.getBalance(wallet)) > 2_000_000, "selling through another token opens an account for it");
+  await drainTo(2_000_000);
+  await hedge("unwind", "all");
+  check((await loan()).debt === 0 && (await connection.getBalance(wallet)) === 2_000_000, "with too little SOL left for that, closing uses a single pool");
+} else throw new Error("say which part: approve, away, limited, cancel-open, night-approve, night-limited, own-loan, interest, broken-setup or low-sol");
 
 console.log("steps", getDb().prepare("SELECT h.id, h.side, h.status, group_concat(s.step || ':' || s.status, ' ') AS steps FROM hedge_ledger h LEFT JOIN hedge_steps s ON s.hedge_id = h.id GROUP BY h.id").all());
 process.exit(0);

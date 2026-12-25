@@ -191,6 +191,27 @@ export async function acceptProgramVersions(): Promise<void> {
   logger.warn({ userId: currentUserId(), swig, lender }, "new program versions accepted");
 }
 
+interface ActionRules {
+  tokenControl(mint: PublicKey): SpendController;
+  solControl(): SpendController;
+}
+
+/** What is left of one of the key's limits. */
+async function leftOf(row: LimitedWalletRow, ruleOf: (action: ActionRules) => SpendController): Promise<{ left: bigint; limit: bigint; refillsInMs: number }> {
+  const connection = getConnection();
+  const [swig, slot] = await Promise.all([fetchSwig(connection, new PublicKey(row.configAddress)), connection.getSlot("confirmed")]);
+  // Actions.tokenSpend(mint) answers with the first rule of any kind, so look for the one that is asked about.
+  const { actions } = limitedRole(swig, row).actions as unknown as { actions: ActionRules[] };
+  const rule = actions.map(ruleOf).find((r) => r.isAllowed);
+  if (!rule) return { left: 0n, limit: 0n, refillsInMs: 0 };
+  const { lastReset, window, recurringLimit, spendLimit } = rule;
+  // Solana only refills it at the first use after the period ends, so until then the stored amount is out of date.
+  const refilled = lastReset !== undefined && window && recurringLimit !== undefined && BigInt(slot) > lastReset + window;
+  const limit = recurringLimit ?? 0n;
+  const slotsToGo = Number((lastReset ?? 0n) + (window ?? 0n) - BigInt(slot));
+  return { left: refilled ? limit : (spendLimit ?? 0n), limit, refillsInMs: Math.max(0, slotsToGo) * (await slotMs()) };
+}
+
 /** The wallet as Gap Guard uses it: its own key, held to the limits. */
 export function limitedHedgeWallet(row: LimitedWalletRow): HedgeWallet {
   const signer = signerOf(row);
@@ -205,19 +226,16 @@ export function limitedHedgeWallet(row: LimitedWalletRow): HedgeWallet {
       if (paused) throw new LimitedWalletError(paused.text);
     },
     wrap: wrapAs(row, (swig) => limitedRole(swig, row).id),
-    async spendable(mint) {
+    spendable: (mint) => leftOf(row, (action) => action.tokenControl(new PublicKey(mint))),
+    async spendableSol() {
       const connection = getConnection();
-      const [swig, slot] = await Promise.all([fetchSwig(connection, new PublicKey(row.configAddress)), connection.getSlot("confirmed")]);
-      // Actions.tokenSpend(mint) answers with the first rule of any kind, so look for the one about this token.
-      const { actions } = limitedRole(swig, row).actions as unknown as { actions: { tokenControl(mint: PublicKey): SpendController }[] };
-      const rule = actions.map((a) => a.tokenControl(new PublicKey(mint))).find((r) => r.isAllowed);
-      if (!rule) return { left: 0n, limit: 0n, refillsInMs: 0 };
-      const { lastReset, window, recurringLimit, spendLimit } = rule;
-      // Solana only refills it at the first use after the period ends, so until then the stored amount is out of date.
-      const refilled = lastReset !== undefined && window && recurringLimit !== undefined && BigInt(slot) > lastReset + window;
-      const limit = recurringLimit ?? 0n;
-      const slotsToGo = Number((lastReset ?? 0n) + (window ?? 0n) - BigInt(slot));
-      return { left: refilled ? limit : (spendLimit ?? 0n), limit, refillsInMs: Math.max(0, slotsToGo) * (await slotMs()) };
+      const [rule, held, fees] = await Promise.all([
+        leftOf(row, (action) => action.solControl()),
+        connection.getBalance(new PublicKey(row.address)),
+        connection.getBalance(signer.publicKey),
+      ]);
+      const free = BigInt(Math.max(0, held - KEEP_LAMPORTS));
+      return { left: free < rule.left ? free : rule.left, feesLeft: BigInt(fees), refillsInMs: rule.refillsInMs, low: free < rule.left };
     },
     async sign(txs) {
       for (const { tx } of txs) tx.sign([signer]);
@@ -431,6 +449,7 @@ function insertRow(config: PublicKey, owner: PublicKey, plan: LimitPlan, neverMa
   return currentLimitedWallet()!;
 }
 
+/** Moves USDC in, and brings the SOL for network costs back up if it has run low. */
 export async function addToLimitedWallet(usdcBase: bigint): Promise<string> {
   const row = currentLimitedWallet();
   if (row?.status !== "active") throw new LimitedWalletError("there is no separate wallet to add to");
@@ -438,11 +457,19 @@ export async function addToLimitedWallet(usdcBase: bigint): Promise<string> {
   await assertHasUsdc(owner, usdcBase);
   const { collateralUsd } = await getKaminoAccount(row.address, []);
   const free = (await getRawTokenBalance(new PublicKey(row.address), USDC_MINT)) + usdcBase;
+  const connection = getConnection();
+  const topUps = await Promise.all(
+    ([[row.address, 2 * KEY_LAMPORTS], [row.signerAddress, FEE_LAMPORTS]] as const).map(async ([to, full]) => {
+      const missing = full - (await connection.getBalance(new PublicKey(to)));
+      return { toPubkey: new PublicKey(to), lamports: missing > full / 4 ? missing : 0 };
+    })
+  );
+  const solMoved = topUps.reduce((sum, t) => sum + t.lamports, 0);
   const move = await buildFor(
     { feePayer: owner },
-    fundingInstructions(owner, new PublicKey(row.address), usdcBase),
+    [...fundingInstructions(owner, new PublicKey(row.address), usdcBase), ...topUps.filter((t) => t.lamports > 0).map((t) => SystemProgram.transfer({ fromPubkey: owner, ...t }))],
     [],
-    `Move ${usdcIn(usdcBase)} USDC from your wallet to the separate wallet.`
+    `Move ${usdcIn(usdcBase)} USDC${solMoved > 0 ? ` and ${sol(solMoved)} SOL for network costs` : ""} from your wallet to the separate wallet.`
   );
   const short = atLeastZero(BigInt(row.securityUsdc) - toRaw(collateralUsd, 6));
   const signed = await requestApproval(owner, [move, ...(short > 0n && short <= free ? await securitySteps(row, collateralUsd) : [])]);

@@ -1,4 +1,5 @@
-import { TransactionMessage, VersionedTransaction, type Connection, type PublicKey } from "@solana/web3.js";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { PublicKey, TransactionMessage, VersionedTransaction, type Connection } from "@solana/web3.js";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
 import { fetchPatiently } from "../market/http.js";
@@ -51,13 +52,16 @@ export async function getQuote(
   inputMint: string,
   outputMint: string,
   amountAtomic: bigint,
-  slippageBps = 50
+  slippageBps = 50,
+  /** Only through a single pool, which never needs a token in between. */
+  directOnly = false
 ): Promise<JupiterQuote> {
   const url = new URL(`${config.JUPITER_SWAP_BASE_URL}/quote`);
   url.searchParams.set("inputMint", inputMint);
   url.searchParams.set("outputMint", outputMint);
   url.searchParams.set("amount", amountAtomic.toString());
   url.searchParams.set("slippageBps", String(slippageBps));
+  if (directOnly) url.searchParams.set("onlyDirectRoutes", "true");
 
   const res = await fetchPatiently(url, { headers: jupiterHeaders() });
   if (!res.ok) {
@@ -86,6 +90,18 @@ export async function getQuote(
     slippageBps,
     raw,
   };
+}
+
+/** How many token accounts this wallet would have to open for the tokens a swap goes through on the way. */
+export async function accountsToOpen(owner: PublicKey, quote: JupiterQuote): Promise<number> {
+  const { routePlan = [] } = quote.raw as { routePlan?: { swapInfo: { inputMint: string; outputMint: string } }[] };
+  const between = [...new Set(routePlan.flatMap((r) => [r.swapInfo.inputMint, r.swapInfo.outputMint]))].filter((m) => m !== quote.inputMint && m !== quote.outputMint);
+  if (between.length === 0) return 0;
+  const connection = getConnection();
+  const mints = between.map((m) => new PublicKey(m));
+  const programs = (await connection.getMultipleAccountsInfo(mints)).map((info) => info?.owner);
+  const accounts = await connection.getMultipleAccountsInfo(mints.map((mint, i) => getAssociatedTokenAddressSync(mint, owner, true, programs[i])));
+  return accounts.filter((a) => a === null).length;
 }
 
 /** Has Jupiter build the swap, and refuses it unless it contains that swap and nothing else. */

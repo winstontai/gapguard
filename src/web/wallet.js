@@ -276,7 +276,7 @@
     const total = wallet.usdc + (wallet.hedgeOpen ? 0 : wallet.securityUsd);
     const most = Math.floor(total * 100) / 100;
     page.ask(`<h2 id="dialogTitle">${into ? "Add money" : "Take money out"}</h2>
-      <p>${into ? "Moves USDC from your own wallet to the separate wallet." : wallet.hedgeOpen
+      <p>${into ? "Moves USDC from your own wallet to the separate wallet, and tops up its SOL for network costs if that has run low." : wallet.hedgeOpen
         ? `The separate wallet has ${usd(wallet.usdc)} USDC free. The security can come out once the open hedge is closed.`
         : `You can take out ${usd(total)} USDC. ${usd(wallet.securityUsd)} of it is security at Kamino. Taking more than ${usd(wallet.usdc)} takes all the security back first, so Gap Guard can't hedge until you add it again, and your wallet asks twice.`}</p>
       <label>USDC<input id="moveUsdc" type="number" min="0.01" step="0.01" ${into ? "" : `max="${most}" value="${most}"`} required></label>

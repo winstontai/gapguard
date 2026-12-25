@@ -358,10 +358,12 @@ the user agrees to go on. If Kamino turns on orders, which the limits don't cove
 If setting it up breaks off, the dashboard shows what is already in it and its addresses. The user can carry on, take the money
 out or cancel it. A new one can't be started from another wallet until then.
 
+A hedge is only opened from the separate wallet if it has the SOL to close it again too. Adding money tops that up.
+
 Gap Guard only closes loans it opened. It won't hedge from a wallet that already has a loan or money of its own
 in Kamino's xStocks market.
 
-`npm run fork:wallets -- approve|away|limited|cancel-open|night-approve|night-limited|own-loan|interest|broken-setup` tests all of this on a local copy of mainnet, and
+`npm run fork:wallets -- approve|away|limited|cancel-open|night-approve|night-limited|own-loan|interest|broken-setup|low-sol` tests all of this on a local copy of mainnet, and
 `npm run fork:refusals` plays a thief with the key and shows what Solana refuses.
 
 ## Setup

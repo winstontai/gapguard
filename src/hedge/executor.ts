@@ -9,7 +9,7 @@ import { assertCanSign, assertOnlyOurLoans, currentHedgeWallet, hedgeWalletAt, l
 import { assertHedgeAllowed, assertLtvAllowed, assertOpenTotalAllowed, assertUnwindAllowed, RiskLimitError } from "./riskLimits.js";
 import { askedNow, stopsPressed, type AskedAt, type Settings } from "../settings.js";
 import { finishHedge, insertHedge, listHedgeFillsBetween, listHedgeSteps, listPendingHedges } from "../portfolio/db.js";
-import { executeSwap, getQuote, precheckSwap, prepareSwap, USDC_MINT, type JupiterQuote } from "./jupiter.js";
+import { accountsToOpen, executeSwap, getQuote, precheckSwap, prepareSwap, USDC_MINT, type JupiterQuote } from "./jupiter.js";
 import { assertBuybackPrice, assertSalePrice, closingPrice, openingPrice } from "./priceCheck.js";
 import { OutcomeUnknownError, runStep, withHedgeLock } from "./journal.js";
 import { executeKaminoOp, getShortContext, prepareKaminoOp, sendKaminoOp, type KaminoAccount, type KaminoOp } from "./kamino.js";
@@ -138,6 +138,26 @@ async function assertRoomFor(wallet: HedgeWallet, needs: { mint: string; amount:
   }
 }
 
+/** What opening an account for a token costs at most, for tokens with a few extensions. */
+const ACCOUNT_LAMPORTS = 2_200_000n;
+/** Routes rarely go through more tokens than this. If one does, closing falls back to a single pool. */
+const ACCOUNTS_TO_CLOSE = 3n;
+/** Kept in the key's own account to pay the network for closing. */
+const FEES_TO_CLOSE = 5_000_000n;
+
+/** A hedge that can't be bought back is the worst outcome, so the SOL for that has to be there before one is opened. */
+async function assertSolToClose(wallet: HedgeWallet, sale: JupiterQuote): Promise<void> {
+  const sol = await wallet.spendableSol?.();
+  if (!sol) return;
+  const needed = (BigInt(await accountsToOpen(wallet.owner, sale)) + ACCOUNTS_TO_CLOSE) * ACCOUNT_LAMPORTS;
+  if (sol.left >= needed && sol.feesLeft >= FEES_TO_CLOSE) return;
+  throw new RiskLimitError(
+    sol.low || sol.feesLeft < FEES_TO_CLOSE
+      ? "the separate wallet is low on SOL for network costs, so a hedge might not be closed again. Add money to it, which tops that up as well"
+      : `the separate wallet's limit for network costs doesn't leave enough to close a hedge again. It refills in about ${Math.max(1, Math.ceil(sol.refillsInMs / 3_600_000))} hours`
+  );
+}
+
 /**
  * Opens a real short: tops USDC collateral up to HEDGE_TARGET_LTV, borrows the
  * xStock from Kamino's xStocks Market, then sells it for USDC through Jupiter.
@@ -197,6 +217,7 @@ async function openShort(
   // Tried before borrowing, so a sale that would be refused is found while there is still no loan.
   const quote = await saleQuote(xstock, qtyBase, live.usd);
   if (!wallet.interactive) await precheckSwap(getConnection(), owner, quote);
+  await assertSolToClose(wallet, quote);
 
   const borrow: KaminoOp = { kind: "borrow", xstockMint: xstock.mint, qtyBase, depositUsdcBase };
   const borrowText =
@@ -241,11 +262,11 @@ async function openShort(
  * Quote for buying at least `needRaw`. The first guess comes from the reference price and the next ones
  * from what Jupiter actually offers, so a wrong price can't make this spend more than the buyback needs.
  */
-async function buybackQuote(xstock: XStockEntry, needRaw: bigint, refPrice: number): Promise<JupiterQuote> {
+async function buybackQuote(xstock: XStockEntry, needRaw: bigint, refPrice: number, directOnly = false): Promise<JupiterQuote> {
   const needQty = Number(needRaw) / 10 ** xstock.decimals;
   let usdcBase = toRawCeil(needQty * refPrice * (1 + SLIPPAGE_BPS / 10_000), USDC_DECIMALS);
   for (let attempt = 0; attempt < 4; attempt++) {
-    const quote = await getQuote(USDC_MINT, xstock.mint, usdcBase, SLIPPAGE_BPS);
+    const quote = await getQuote(USDC_MINT, xstock.mint, usdcBase, SLIPPAGE_BPS, directOnly);
     // otherAmountThreshold is the worst-case output after slippage - it has to cover the repay on its own.
     const worst = BigInt(quote.otherAmountThreshold);
     if (worst >= needRaw && worst * 100n <= needRaw * 103n) {
@@ -297,7 +318,9 @@ export async function closeShort(
     let approvedRepay: BuiltTx[] | undefined;
     if (needRaw > 0n) {
       const needQty = Number(needRaw) / 10 ** xstock.decimals;
-      const quote = await buybackQuote(xstock, needRaw, refPrice);
+      let quote = await buybackQuote(xstock, needRaw, refPrice);
+      const sol = await wallet.spendableSol?.();
+      if (sol && BigInt(await accountsToOpen(owner, quote)) * ACCOUNT_LAMPORTS > sol.left) quote = await buybackQuote(xstock, needRaw, refPrice, true);
       const usdcBase = BigInt(quote.inAmount);
       const usdcHeld = await getRawTokenBalance(owner, USDC_MINT);
       if (usdcBase > usdcHeld) {
