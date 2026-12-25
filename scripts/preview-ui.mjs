@@ -184,6 +184,12 @@ createServer(async (req, res) => {
   const path = new URL(req.url, "http://127.0.0.1").pathname;
   const s = stateFor(sceneOf(req));
   if (path === "/") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return res.end(readFileSync(page)); }
+  if (path === "/start") { res.writeHead(302, { Location: "/" }); return res.end(); }
+  if (path === "/welcome" || path === "/welcome.js") {
+    const file = path === "/welcome" ? "welcome.html" : "welcome.js";
+    res.writeHead(200, { "Content-Type": `text/${file.endsWith("js") ? "javascript" : "html"}; charset=utf-8`, "Cache-Control": "no-store" });
+    return res.end(readFileSync(new URL(`../src/web/${file}`, import.meta.url)));
+  }
   if (path === "/app.js") { res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" }); return res.end(readFileSync(appScript)); }
   if (path === "/account.js") { res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" }); return res.end(readFileSync(accountScript)); }
   if (path === "/api/alerts") return send(200, []);
