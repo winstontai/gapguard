@@ -20,6 +20,21 @@ export function simulatedOpenUsd(now?: { ticker: string; price: number }): numbe
   return total;
 }
 
+/** When the oldest simulated short that is still open was opened, or null without one. */
+export function simulatedOpenSince(): number | null {
+  let oldest: number | null = null;
+  for (const ticker of listHedgedTickers()) {
+    const fills = listHedgeFillsBetween(ticker, 0, Date.now() + 1);
+    let since: number | null = null;
+    fills.forEach((fill, i) => {
+      const openUsd = -hedgePnlAt(fills.slice(0, i + 1), fill.priceUsd).netShares * fill.priceUsd;
+      since = openUsd < DUST_USD ? null : (since ?? fill.ts);
+    });
+    if (since !== null) oldest = Math.min(oldest ?? since, since);
+  }
+  return oldest;
+}
+
 /**
  * Refuses a new live hedge while an earlier one is stuck halfway: the xStock is borrowed, but still in
  * the wallet instead of sold or repaid. That loan costs interest and hedges nothing, so it comes first.
