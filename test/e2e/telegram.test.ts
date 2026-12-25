@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { telegramEnv } from "./app.js";
-import { app, world, weekend, reopen, proposal, shorts, MORNING, EVENING, MINUTE } from "./weekend.js";
+import { app, world, weekend, reopen, proposal, shorts, MORNING, EVENING, MONDAY_OPEN, MINUTE } from "./weekend.js";
 
 describe("Telegram", () => {
   it("delivers the alert, the question, the answer and the closing, and ignores strangers", async () => {
@@ -49,6 +49,25 @@ describe("Telegram", () => {
     await app.settle();
     world.down.telegram = false;
     await app.until("the alert", () => world.messages.find((m) => /Gap alert/.test(m.text)));
+  });
+
+  it("says once that a hedge closed, also when Telegram was down at the time", async () => {
+    await weekend(telegramEnv);
+    await app.start(MORNING);
+    world.prices.QQQX = 480;
+    await app.setClock(EVENING);
+    await app.post("/api/proposals/approve", { id: (await proposal()).id });
+
+    world.down.telegram = true;
+    await reopen(470, 470);
+    await app.until("the hedge to close", async () => (await shorts()).length === 0);
+    world.down.telegram = false;
+    const heard = () => world.messages.filter((m) => /closed the QQQ hedge/.test(m.text));
+    await app.setClock(MONDAY_OPEN + 20 * MINUTE);
+    await app.until("the message", () => heard()[0]);
+    await app.setClock(MONDAY_OPEN + 60 * MINUTE);
+    await app.settle();
+    expect(heard()).toHaveLength(1);
   });
 
   it("keeps protecting when the bot token is wrong", async () => {
