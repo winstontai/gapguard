@@ -263,7 +263,7 @@ function renderAccounts(s) {
     (b.accounts.length === 0 ? `<p class="prose">Connect an account to load your holdings. Gap Guard can only read it. It can't trade there and never sees your broker password.</p>`
       : `<ul class="list">${b.accounts.map((a) => `<li class="plain">
           <div><b>${esc(a.label)}</b><div class="small ${a.status === "ok" || a.status === "pending" ? "soft" : "loss"}">${a.message ? esc(a.message) : a.asOf ? `Updated ${esc(when(a.asOf))}` : "Connected"}</div></div>
-          <div></div><div class="right act">${a.status === "reconnect" ? (a.source === "moomoo" ? `<button data-connect="MOOMOO">Reconnect</button>` : `<button data-connect="" data-connection="${esc(a.connectionId)}">Reconnect</button>`) : a.source === "moomoo" ? `<button class="quiet" data-moomoo-off>Disconnect</button>` : ""}</div>
+          <div></div><div class="right act">${a.status === "reconnect" ? (a.source === "moomoo" ? `<button data-connect="MOOMOO">Reconnect</button>` : `<button data-connect="" data-connection="${esc(a.connectionId)}">Reconnect</button>`) : a.source === "moomoo" ? `<button class="quiet" data-moomoo-off>Disconnect</button>` : ""}${a.missing ? `<button class="quiet" data-forget="${esc(a.id)}">Remove</button>` : ""}</div>
         </li>`).join("")}</ul>`) +
     `<div class="actions">
       ${b.moomooConnected ? "" : `<button class="main" data-connect="MOOMOO">Connect Moomoo</button>`}
@@ -624,6 +624,14 @@ document.addEventListener("click", (e) => {
     return ask(`<h2 id="dialogTitle">Disconnect Moomoo?</h2><p>Its holdings are removed from Gap Guard and are no longer watched.</p>${buttons("Disconnect Moomoo", "Keep it connected")}`, async () => {
       await api("/api/brokerage/moomoo/disconnect", {});
       say("Moomoo is disconnected.");
+      await refresh(); void loadReport();
+    });
+  }
+  if ((v = hit("forget")) !== undefined) {
+    const label = state.brokerage.accounts.find((a) => a.id === v)?.label ?? "this account";
+    return ask(`<h2 id="dialogTitle">Remove ${esc(label)}?</h2><p>Its holdings are removed from Gap Guard and are no longer watched. If the broker lists the account again, it comes back.</p>${buttons("Remove account", "Keep it")}`, async () => {
+      await api("/api/brokerage/remove", { id: v });
+      say(`${label} is removed.`);
       await refresh(); void loadReport();
     });
   }

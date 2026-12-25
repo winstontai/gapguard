@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
+import { notifyUser } from "../alerts.js";
 import { appUrl, config } from "../config.js";
 import { logger } from "../logger.js";
 import { currentUserId, OWNER_ID } from "../users/context.js";
 import { deleteSecret, getSecret, setSecret } from "../users/secrets.js";
+import { escapeMd } from "../telegram/format.js";
 import { forEachUser } from "../users/users.js";
 import { health } from "../ops/health.js";
 import { resolveXStockFor } from "../xstocks/underlying.js";
@@ -17,7 +19,7 @@ import {
   type SnapTradeClient,
   type SnapTradeUser,
 } from "./snaptrade.js";
-import { markSignInExpired, saveAccounts, type AccountUpdate } from "./store.js";
+import { markSignInExpired, removeAccounts, saveAccounts, type AccountUpdate, type BrokerSource } from "./store.js";
 
 export interface SyncResult {
   accounts: number;
@@ -25,10 +27,20 @@ export interface SyncResult {
 }
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
-const summarize = (updates: AccountUpdate[]): SyncResult => ({
-  accounts: updates.length,
-  failed: updates.filter((u) => u.status === "error").length,
-});
+
+/** Saves what was read, and tells the user, once, about each account the broker no longer lists. */
+async function apply(source: BrokerSource, updates: AccountUpdate[], isGone?: Parameters<typeof saveAccounts>[2]): Promise<SyncResult> {
+  const { missing, newlyMissing } = saveAccounts(source, updates, isGone);
+  if (newlyMissing.length > 0) {
+    logger.warn({ source, count: newlyMissing.length, userId: currentUserId() }, "accounts missing from the broker's list; keeping the last known holdings");
+    const one = newlyMissing.length === 1;
+    await notifyUser(
+      `*Your holdings may be out of date*\n${escapeMd(newlyMissing.join(", "))} ${one ? "is" : "are"} missing from the broker's list. ` +
+        `Gap Guard keeps the last known holdings. If you disconnected ${one ? "this account" : "these accounts"}, remove ${one ? "it" : "them"} on the dashboard.`
+    ).catch((err) => logger.warn({ err }, "couldn't tell the user about a missing account"));
+  }
+  return { accounts: updates.length + missing, failed: updates.filter((u) => u.status === "error").length + missing };
+}
 
 /** Reads every account connected through SnapTrade. Throws, changing nothing, if they can't be listed. */
 export async function syncSnapTrade(client: SnapTradeClient): Promise<SyncResult> {
@@ -66,8 +78,10 @@ export async function syncSnapTrade(client: SnapTradeClient): Promise<SyncResult
     })
   );
 
-  saveAccounts("snaptrade", updates);
-  return summarize(updates);
+  // SnapTrade leaves out accounts it can't reach, so one missing account proves nothing. It's gone if its whole
+  // connection was deleted while others are still listed, or if it's listed as something that isn't watched.
+  const listed = new Set(allAccounts.map((a) => a.id));
+  return apply("snaptrade", updates, (a) => listed.has(a.id) || (connections.length > 0 && !byId.has(a.connectionId)));
 }
 
 /** Reads every moomoo account the owner allowed. Same rule: if they can't be listed, nothing changes. */
@@ -93,8 +107,7 @@ export async function syncMoomoo(client: MoomooClient): Promise<SyncResult> {
     );
     // Disconnected while reading: don't bring the accounts back.
     if (!client.isConnected()) return { accounts: 0, failed: 0 };
-    saveAccounts("moomoo", updates);
-    return summarize(updates);
+    return await apply("moomoo", updates);
   } catch (err) {
     if (err instanceof MoomooError && err.kind === "signin") markSignInExpired("moomoo", err.message);
     throw err;
@@ -218,7 +231,7 @@ export async function finishMoomooSignIn(params: { code: string | null; state: s
 
 export function disconnectMoomoo(): void {
   connections().moomoo.disconnect();
-  saveAccounts("moomoo", []);
+  removeAccounts("moomoo");
 }
 
 /** Before an account is deleted: ends its broker connections, at SnapTrade too. Throws if that couldn't be done. */
