@@ -115,7 +115,7 @@ if (part === "approve" || part === "away") {
   check(solSpent <= KEY_LAMPORTS, `costing no more SOL than the key may spend (${solSpent / 1e9})`);
   check(person.asked.length === 0, "without asking the user's wallet");
   await post("limited/resume");
-  await refused(() => hedge("open", SIZE), /refills in about \d+ hours/, "a second one right after is over the limits");
+  await refused(() => hedge("open", SIZE), /earlier hedges used up.*refills in about \d+ hours/, "a second one right after is over the limits");
   console.log(`      separate wallet: ${(await usdc(wallet)).toFixed(2)} USDC, ${(await connection.getBalance(wallet)) / 1e9} SOL; key: ${(await connection.getBalance(new PublicKey(currentLimitedWallet()!.signerAddress))) / 1e9} SOL`);
   person.away = false;
 

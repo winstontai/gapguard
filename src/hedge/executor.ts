@@ -5,10 +5,10 @@ import { getGapReading } from "../market/gap.js";
 import type { TokenPrice } from "../market/priceFeed.js";
 import { hedgePnlAt } from "../market/reconcileMath.js";
 import { assertNothingHalfFinished, simulatedOpenUsd } from "./openShorts.js";
-import { assertCanSign, assertOnlyOurLoans, currentHedgeWallet, hedgeWalletAt, leavesOnlyInterest, loanToClose, mayHoldOurSecurity, readHedgeAccounts, walletToClose } from "./wallets.js";
-import { assertHedgeAllowed, assertLtvAllowed, assertOpenTotalAllowed, assertUnwindAllowed, RiskLimitError } from "./riskLimits.js";
+import { assertCanSign, assertOnlyOurLoans, currentHedgeWallet, leavesOnlyInterest, loanToClose, mayHoldOurSecurity, readHedgeAccounts, walletToClose } from "./wallets.js";
+import { assertHedgeAllowed, assertLtvAllowed, assertOpenTotalAllowed, assertUnwindAllowed, RiskLimitError, WalletSpentError } from "./riskLimits.js";
 import { askedNow, stopsPressed, type AskedAt, type Settings } from "../settings.js";
-import { finishHedge, insertHedge, listHedgeFillsBetween, listHedgeSteps, listPendingHedges } from "../portfolio/db.js";
+import { finishHedge, insertHedge, listHedgeFillsBetween, listPendingHedges } from "../portfolio/db.js";
 import { accountsToOpen, executeSwap, getQuote, precheckSwap, prepareSwap, USDC_MINT, type JupiterQuote } from "./jupiter.js";
 import { assertBuybackPrice, assertSalePrice, closingPrice, openingPrice } from "./priceCheck.js";
 import { OutcomeUnknownError, runStep, withHedgeLock } from "./journal.js";
@@ -126,18 +126,17 @@ export async function sellBorrowed(
 }
 
 /** A limited wallet that runs out halfway leaves a loan with no hedge, so it has to have room for all of it. */
-async function assertRoomFor(wallet: HedgeWallet, needs: { mint: string; amount: bigint }[]): Promise<void> {
+async function assertRoomFor(wallet: HedgeWallet, needs: { mint: string; amount: bigint }[], opening = false): Promise<void> {
   for (const { mint, amount } of needs) {
     const left = await wallet.spendable?.(mint);
     if (left === undefined || left.left >= amount) continue;
-    if (left.limit === 0n) throw new RiskLimitError("the separate wallet wasn't set up for this stock. Take away its access and set it up again to include it");
+    if (left.limit === 0n) throw new WalletSpentError("the separate wallet wasn't set up for this stock. Take away its access and set it up again to include it");
     if (left.limit < amount) {
-      throw new RiskLimitError("this is more than the separate wallet's limit ever allows. Hedge less, or take away its access and set it up again with a bigger one");
+      throw new WalletSpentError("this is more than the separate wallet's limit ever allows. Hedge less, or take away its access and set it up again with a bigger one");
     }
-    throw new RiskLimitError(
-      `the separate wallet's limit doesn't leave enough room for this. It refills in about ${Math.max(1, Math.ceil(left.refillsInMs / 3_600_000))} hours. ` +
-        "To close a hedge sooner, cancel the separate wallet and approve the closing yourself"
-    );
+    const refills = `It refills in about ${Math.max(1, Math.ceil(left.refillsInMs / 3_600_000))} hours`;
+    if (opening) throw new WalletSpentError(`earlier hedges used up part of the separate wallet's limit, and what is left isn't enough to open this one and close it again. ${refills}`);
+    throw new RiskLimitError(`the separate wallet's limit doesn't leave enough room for this. ${refills}. To close a hedge sooner, cancel the separate wallet and approve the closing yourself`);
   }
 }
 
@@ -156,7 +155,7 @@ async function assertSolToClose(wallet: HedgeWallet, sale: JupiterQuote): Promis
   if (!sol) return;
   const needed = (BigInt(await accountsToOpen(wallet.owner, sale)) + ACCOUNTS_TO_CLOSE) * ACCOUNT_LAMPORTS;
   if (sol.left >= needed && sol.feesLeft >= FEES_TO_CLOSE) return;
-  throw new RiskLimitError(
+  throw new WalletSpentError(
     sol.low || sol.feesLeft < FEES_TO_CLOSE
       ? "the separate wallet is low on SOL for network costs, so a hedge might not be closed again. Add money to it, which tops that up as well"
       : `the separate wallet's limit for network costs doesn't leave enough to close a hedge again. It refills in about ${Math.max(1, Math.ceil(sol.refillsInMs / 3_600_000))} hours`
@@ -218,7 +217,7 @@ async function openShort(
   await assertRoomFor(wallet, [
     { mint: USDC_MINT, amount: depositUsdcBase + toRawCeil(usdAmount * 1.05, USDC_DECIMALS) },
     { mint: xstock.mint, amount: (qtyBase * 202n) / 100n },
-  ]);
+  ], true);
   // Tried before borrowing, so a sale that would be refused is found while there is still no loan.
   const quote = await saleQuote(xstock, qtyBase, live.usd);
   if (!wallet.interactive) await precheckSwap(getConnection(), owner, quote);
@@ -551,16 +550,8 @@ export async function recordHedge(
   }
 
   return withHedgeLock(async () => {
-    const [interrupted] = listPendingHedges();
-    if (interrupted) {
-      // Where Gap Guard signs by itself, recovery waits while stopped. With the user's own wallet it ends the hedge without signing.
-      const payer = listHedgeSteps(interrupted.id)[0]?.data.owner;
-      const waitsForResume = current().paused && payer !== undefined && hedgeWalletAt(payer)?.interactive === false;
-      throw new RiskLimitError(
-        waitsForResume
-          ? "an earlier hedge was interrupted and has to be finished first. Resume hedging, and try again once you're told it is settled"
-          : "an earlier hedge was interrupted and is still being recovered - try again once that is settled"
-      );
+    if (listPendingHedges().length > 0) {
+      throw new RiskLimitError("an earlier hedge was interrupted and is still being recovered - try again once that is settled");
     }
     if (side === "open") await assertNothingHalfFinished();
     const wallet = side === "open" ? currentHedgeWallet() : await walletToClose(xstock);

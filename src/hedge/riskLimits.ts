@@ -6,6 +6,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export class RiskLimitError extends Error {}
 
+/** The separate wallet has used up what it may spend or needs more money. Waiting a few minutes won't help, so the user should hear of it. */
+export class WalletSpentError extends RiskLimitError {}
+
 export interface HedgeRequest {
   /** USD notional this hedge would move, not a SOL amount - sizing is off real dollar stock exposure. */
   usdAmount: number;

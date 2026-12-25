@@ -15,7 +15,7 @@ vi.hoisted(() => {
 });
 
 import type { recordHedge } from "../src/hedge/executor.js";
-import { assertHedgeAllowed, assertUnwindAllowed, RiskLimitError } from "../src/hedge/riskLimits.js";
+import { assertHedgeAllowed, assertUnwindAllowed, RiskLimitError, WalletSpentError } from "../src/hedge/riskLimits.js";
 import type { GapReading } from "../src/market/gap.js";
 import { addHolding, clearHoldings, getDb, getLastHedgeTs, getRollingHedgeUsd, insertHedge, insertHedgeStep, settleHedgeStep, listHedgeFillsBetween, listRecentHedges } from "../src/portfolio/db.js";
 import { Protection, type ProtectionDeps } from "../src/protection/engine.js";
@@ -337,6 +337,17 @@ describe("full trust", () => {
     await tick(11);
     expect(ledger().at(-1)).toEqual(["unwind", "TSLAX", 500, "auto:reopen"]);
     expect(messages).toHaveLength(2);
+  });
+
+  it("tells the user once when the separate wallet can't pay for tonight's hedge", async () => {
+    protection = make({ execute: async () => Promise.reject(new WalletSpentError("the limit is used up. It refills in about 20 hours")) });
+    await tick(20);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatch(/TSLA hedge didn't open[^]*refills in about 20 hours/);
+    messages.length = 0;
+    protection = make({ execute: async () => Promise.reject(new RiskLimitError("too soon after the last hedge")) });
+    await tick(5);
+    expect(messages).toEqual([]);
   });
 
   it("closes the rest later when only part could be closed, and says so", async () => {

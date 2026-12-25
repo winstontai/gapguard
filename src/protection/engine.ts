@@ -4,7 +4,7 @@ import { brokerageStatus } from "../brokerage/sync.js";
 import { recordHedge, type HedgeOutcome } from "../hedge/executor.js";
 import { hedgeWalletMode, type HedgeWalletMode } from "../hedge/wallets.js";
 import { simulatedOpenUsd } from "../hedge/openShorts.js";
-import { RiskLimitError } from "../hedge/riskLimits.js";
+import { RiskLimitError, WalletSpentError } from "../hedge/riskLimits.js";
 import { logger } from "../logger.js";
 import { health } from "../ops/health.js";
 import { closedSession, type ClosedSession } from "../market/clock.js";
@@ -117,6 +117,8 @@ export class Protection {
   private readonly deps: ProtectionDeps;
   private readonly tonight = new Map<string, { risk: GapRisk; valueUsd: number }>();
   private readonly reminded = new Map<string, number>();
+  /** Hedges the user was told the separate wallet can't pay for tonight. */
+  private readonly toldSpent = new Set<number>();
   /** Automatic closes that were refused, per xStock. */
   private readonly refused = new Map<string, { times: number; retryAt: number; toldAt: number }>();
   private queue: Promise<unknown> = Promise.resolve();
@@ -384,8 +386,11 @@ export class Protection {
       );
     } catch (err) {
       // Stays waiting with the reason shown, and is tried again on the next check.
-      if (err instanceof RiskLimitError || err instanceof ProtectionError) logger.info({ id, reason: err.message }, "hedge held back");
-      else throw err;
+      if (!(err instanceof RiskLimitError || err instanceof ProtectionError)) throw err;
+      logger.info({ id, reason: err.message }, "hedge held back");
+      if (!(err instanceof WalletSpentError) || this.toldSpent.has(id)) return;
+      this.toldSpent.add(id);
+      await this.deps.notify(`*The ${ticker} hedge didn't open*\n${escapeMd(sentence(err.message))}\nUntil then, ${ticker} has no new hedge.`);
     }
   }
 
@@ -393,7 +398,7 @@ export class Protection {
   private async expire(isLate: (p: Proposal) => boolean): Promise<void> {
     for (const p of this.undecidedOpens().filter(isLate)) {
       if (!moveProposal(p.id, p.status, "expired", this.deps.now())) continue;
-      if (p.status === "approved") await this.deps.notify(`*The ${p.ticker} hedge didn't open*\n${escapeMd(p.blockedReason ?? "Gapguard couldn't open it in the two hours after the close.")}`);
+      if (p.status === "approved" && !this.toldSpent.has(p.id)) await this.deps.notify(`*The ${p.ticker} hedge didn't open*\n${escapeMd(p.blockedReason ?? "Gapguard couldn't open it in the two hours after the close.")}`);
     }
   }
 
