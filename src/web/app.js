@@ -568,7 +568,7 @@ function ask(html, onYes, onNo) {
   dialog.showModal();
 }
 const buttons = (yes, no = "Cancel") => `<div class="choices"><button class="main" value="yes">${yes}</button><button class="quiet" value="" formnovalidate>${no}</button></div>`;
-const done = (out, verb) => `${verb} a ${usd(out.usdAmount)} ${out.live ? "" : "practice "}hedge on ${stockName(out.ticker)} at ${usd(out.priceUsd)}.`;
+const done = (out, verb) => `${verb} a ${usd(out.usdAmount)} ${out.live ? "" : "practice "}hedge on ${stockName(out.ticker)} at ${usd(out.priceUsd)}.${out.rest ? ` ${out.rest}.` : ""}`;
 
 function hedgeDialog(ticker) {
   const s = state, held = groupStocks(s.holdings).find((g) => g.ticker === ticker);

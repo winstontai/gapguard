@@ -313,6 +313,51 @@ describe("full trust", () => {
     expect(ledger().at(-1)).toEqual(["unwind", "TSLAX", 500, "auto:reopen"]);
   });
 
+  it("says so at once when closing is refused, and keeps trying", async () => {
+    let refuse = true, tries = 0;
+    protection = make({
+      execute: async (side, ...rest) => {
+        if (side === "unwind") tries++;
+        if (side === "unwind" && refuse) throw new RiskLimitError("the limit doesn't leave enough room");
+        return execute(side, ...rest);
+      },
+    });
+    await tick(5);
+    expect(ledger()).toHaveLength(1);
+    reopen();
+    messages.length = 0;
+    await tick(1);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatch(/TSLA hedge is still open[^]*doesn't leave enough room/);
+    await tick(60);
+    expect(messages).toHaveLength(1);
+    expect(tries).toBeGreaterThan(5);
+    expect(tries).toBeLessThan(15);
+    refuse = false;
+    await tick(11);
+    expect(ledger().at(-1)).toEqual(["unwind", "TSLAX", 500, "auto:reopen"]);
+    expect(messages).toHaveLength(2);
+  });
+
+  it("closes the rest later when only part could be closed, and says so", async () => {
+    let first = true;
+    protection = make({
+      execute: async (side, ticker, amount, ...rest) => {
+        if (side === "open" || !first) return execute(side, ticker, amount, ...rest);
+        first = false;
+        return { ...(await execute(side, ticker, 400, ...rest)), rest: "About $100.00 of the hedge is still open, because of the limit" };
+      },
+    });
+    await tick(5);
+    reopen();
+    messages.length = 0;
+    await tick(1);
+    expect(messages[0]).toMatch(/closed part of the TSLA hedge[^]*still open, because of the limit/);
+    await tick(12);
+    expect(ledger().map((l) => l[2])).toEqual([500, 400, 100]);
+    expect(messages).toHaveLength(2);
+  });
+
   it("can't get past the per-hedge limit by hedging again and again", async () => {
     store.update({ maxUsdPerHedge: 100 });
     await tick(30);

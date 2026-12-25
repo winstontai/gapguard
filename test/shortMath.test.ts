@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buybackRaw, collateralTopUpUsd, projectedLtv, toRaw, toRawCeil } from "../src/hedge/shortMath.js";
+import { affordableRepay, buybackRaw, collateralTopUpUsd, projectedLtv, toRaw, toRawCeil } from "../src/hedge/shortMath.js";
 
 describe("collateralTopUpUsd", () => {
   // Borrow factor 1.66 is Kamino's live value for QQQx debt against USDC collateral.
@@ -45,5 +45,25 @@ describe("base-unit conversion", () => {
 
   it("ceils collateral so a deposit never comes up short", () => {
     expect(toRawCeil(415.0000001, 6)).toBe(415000001n);
+  });
+});
+
+describe("affordableRepay", () => {
+  const loan = { repayRaw: 1_000_000n, walletRaw: 0n, bufferBps: 50n, costUsdc: 60_000_000n, usdcLeft: 60_000_000n, xstockLeft: 2_000_000n };
+
+  it("closes the share that the money left can buy", () => {
+    const part = affordableRepay({ ...loan, usdcLeft: 45_000_000n });
+    expect(Number(part)).toBeGreaterThan(730_000);
+    expect(Number(part)).toBeLessThan(750_000);
+  });
+  it("counts what the wallet already holds", () => {
+    const part = affordableRepay({ ...loan, walletRaw: 500_000n, usdcLeft: 30_000_000n });
+    expect(Number(part)).toBeGreaterThan(735_000);
+    expect(Number(part)).toBeLessThan(755_000);
+  });
+  it("never repays more than the limit on the stock allows, or than is owed", () => {
+    expect(affordableRepay({ ...loan, xstockLeft: 100_500n })).toBe(100_000n);
+    expect(affordableRepay({ ...loan, usdcLeft: 0n })).toBe(0n);
+    expect(affordableRepay({ ...loan, walletRaw: 2_000_000n })).toBe(1_000_000n);
   });
 });

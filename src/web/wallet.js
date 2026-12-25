@@ -341,6 +341,7 @@
           : `Gap Guard can't use it any more. It still holds ${holds(w)}.`),
         elsewhere ? p(`It belongs to ${short(w.ownerAddress)}. Connect that wallet and use it for hedges to ${unfinished ? "finish this one, or to " : ""}take the money out.`) : null,
         w.paused ? p(`Paused. ${w.paused.text}. An open hedge is still closed as usual.`) : null,
+        w.lowOnSol ? p("It is low on SOL, which pays the network. Without it an open hedge might not be closed. Add money, even just 1 USDC, and the SOL is topped up from your wallet too.") : null,
         el("div", { className: "actions" },
           on ? button("Add money", () => moveMoney(w, true)) : null,
           w.paused?.canGoOn ? button("Let it go on", () => run(() => page.api("/api/wallet/limited/resume", {}), "Gap Guard may hedge from the separate wallet again."), true) : null,

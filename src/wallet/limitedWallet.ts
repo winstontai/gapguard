@@ -191,6 +191,16 @@ export async function acceptProgramVersions(): Promise<void> {
   logger.warn({ userId: currentUserId(), swig, lender }, "new program versions accepted");
 }
 
+/** Warned about well before a hedge is refused for it. */
+const LOW_LAMPORTS = 10_000_000;
+const LOW_FEE_LAMPORTS = 8_000_000;
+
+/** Whether what pays for network costs is running out. Adding money tops it up. */
+export async function lowOnSol(row: LimitedWalletRow): Promise<boolean> {
+  const [wallet, fees] = await Promise.all([row.address, row.signerAddress].map((a) => getConnection().getBalance(new PublicKey(a))));
+  return wallet! < LOW_LAMPORTS || fees! < LOW_FEE_LAMPORTS;
+}
+
 interface ActionRules {
   tokenControl(mint: PublicKey): SpendController;
   solControl(): SpendController;
@@ -465,6 +475,9 @@ export async function addToLimitedWallet(usdcBase: bigint): Promise<string> {
     })
   );
   const solMoved = topUps.reduce((sum, t) => sum + t.lamports, 0);
+  if (solMoved > 0 && (await connection.getBalance(owner)) < solMoved + 5_000_000) {
+    throw new LimitedWalletError(`this also tops up ${sol(solMoved)} SOL for network costs, which is more than your wallet has to spare`);
+  }
   const move = await buildFor(
     { feePayer: owner },
     [...fundingInstructions(owner, new PublicKey(row.address), usdcBase), ...topUps.filter((t) => t.lamports > 0).map((t) => SystemProgram.transfer({ fromPubkey: owner, ...t }))],

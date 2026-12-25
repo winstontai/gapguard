@@ -4,11 +4,11 @@
  *
  *   surfpool start --network mainnet
  *   RUN_MODE=mainnet-live SOLANA_RPC_URL=http://127.0.0.1:8899 SOLANA_WS_URL=ws://127.0.0.1:8900 \
- *   DATABASE_PATH=$(mktemp -d)/fork.sqlite npx tsx scripts/fork-wallets.ts approve|away|limited|cancel-open|night-approve|night-limited|own-loan|interest|broken-setup|low-sol
+ *   DATABASE_PATH=$(mktemp -d)/fork.sqlite npx tsx scripts/fork-wallets.ts approve|away|limited|cancel-open|night-approve|night-limited|own-loan|interest|broken-setup|low-sol|price-jump
  */
 import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import { recordHedge } from "../src/hedge/executor.js";
-import { USDC_MINT } from "../src/hedge/jupiter.js";
+import { executeSwap, getQuote, USDC_MINT } from "../src/hedge/jupiter.js";
 import { executeKaminoOp } from "../src/hedge/kamino.js";
 import { hedgeWalletMode, readHedgeAccounts } from "../src/hedge/wallets.js";
 import { getDb, listPendingHedges } from "../src/portfolio/db.js";
@@ -18,7 +18,7 @@ import { pendingApproval } from "../src/wallet/approvals.js";
 import { getRawTokenBalance } from "../src/wallet/balances.js";
 import { getConnection } from "../src/wallet/connection.js";
 import { buildFor, sendBuilt, type HedgeWallet } from "../src/wallet/hedgeWallet.js";
-import { currentLimitedWallet, KEY_LAMPORTS, limitedWalletAsOwner } from "../src/wallet/limitedWallet.js";
+import { currentLimitedWallet, KEY_LAMPORTS, limitedHedgeWallet, limitedWalletAsOwner } from "../src/wallet/limitedWallet.js";
 import { resolveTicker } from "../src/xstocks/resolver.js";
 import { resolveUnderlying } from "../src/xstocks/underlying.js";
 import { moveIn, person, post, proveWallet, signMessage, user, userAddress } from "./fork-person.js";
@@ -308,7 +308,26 @@ if (part === "approve" || part === "away") {
   await drainTo(2_000_000);
   await hedge("unwind", "all");
   check((await loan()).debt === 0 && (await connection.getBalance(wallet)) === 2_000_000, "with too little SOL left for that, closing uses a single pool");
-} else throw new Error("say which part: approve, away, limited, cancel-open, night-approve, night-limited, own-loan, interest, broken-setup or low-sol");
+} else if (part === "price-jump") {
+  // Prices can't be moved here. Using up part of the USDC limit first does the same: closing costs more than is left.
+  const plan = await post("limited/plan", { hedgeUsd: SIZE });
+  await post("limited/create", { hedgeUsd: SIZE, usdc: plan.suggestedUsdc, stocks: plan.stocks });
+  await hedge("open", SIZE);
+  const opened = (await loan()).debt;
+  await executeSwap(limitedHedgeWallet(currentLimitedWallet()!), await getQuote(USDC_MINT, resolveTicker("SPYX")!.mint, 20_000_000n, 100), "");
+  person.asked.length = 0;
+  const first = await hedge("unwind", "all");
+  const left = (await loan()).debt;
+  console.log(`      ${first.detail}`);
+  check(left > 0 && left < opened * 0.3 && person.asked.length === 0, `it closes what the limit covers (${((1 - left / opened) * 100).toFixed(0)}%) with nobody there`);
+  check(/still open.*refills in about \d+ hours/.test(first.rest ?? ""), "and says what is left and when that can close");
+  await refused(() => hedge("unwind", "all"), /leave enough room|limit/, "the rest has to wait for the limit");
+  check((await loan()).debt >= left, "and stays as it was");
+  await post("limited/cancel");
+  await hedge("unwind", "all");
+  const closed = await loan();
+  check(closed.debt === 0 && closed.collateral < 0.01, "or the user takes over and closes it");
+} else throw new Error("say which part: approve, away, limited, cancel-open, night-approve, night-limited, own-loan, interest, broken-setup, low-sol or price-jump");
 
 console.log("steps", getDb().prepare("SELECT h.id, h.side, h.status, group_concat(s.step || ':' || s.status, ' ') AS steps FROM hedge_ledger h LEFT JOIN hedge_steps s ON s.hedge_id = h.id GROUP BY h.id").all());
 process.exit(0);
