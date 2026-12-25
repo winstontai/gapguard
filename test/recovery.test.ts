@@ -14,6 +14,8 @@ const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const PRICE = 100;
 const settings = { maxUsdPerHedge: 100, maxDailyUsd: 500, minSecondsBetweenHedges: 0, gapAlertThresholdPct: 2, paused: false, protectionMode: "approve" as const, hedgeNights: "risky" as const, hedgePct: 50 };
 
+const stopped = { ...settings, paused: true };
+
 type Op = "borrow" | "sell" | "buyback" | "repay" | "withdraw";
 type Fault = "crash-before-send" | "crash-in-flight" | "crash-after-landing" | "reject" | "timeout-after-landing";
 
@@ -205,8 +207,6 @@ describe("opening a short, interrupted", () => {
     const app = await boot();
     expect((await app.recoverInterruptedHedges(settings))[0]?.outcome).toBe("waiting");
     await expect(app.recordHedge("open", "QQQX", 10, settings, "test")).rejects.toThrow(/still being recovered/);
-    // Gap Guard signs for this wallet, so while stopped it can't finish the hedge either.
-    await expect(app.recordHedge("unwind", "QQQX", "all", { ...settings, paused: true }, "manual:web")).rejects.toThrow(/Resume hedging/);
 
     chain.outcomes.clear(); // the blockhash expires without it landing
     expect((await app.recoverInterruptedHedges(settings))[0]).toMatchObject({ outcome: "stopped" });
@@ -261,13 +261,46 @@ describe("opening a short, interrupted", () => {
     await expect(app.recordHedge("open", "QQQX", 10, settings, "test")).rejects.toThrow(/stopped halfway/);
   });
 
-  it("signs nothing while paused, then finishes on resume", async () => {
+  it("signs nothing while stopped, and lets the user repay by hand without resuming", async () => {
     chain.fault = { op: "sell", fault: "crash-before-send" };
     await runUntilStopped(await boot(), "open", 50);
     const app = await boot();
-    expect((await app.recoverInterruptedHedges({ ...settings, paused: true }))[0]?.outcome).toBe("waiting");
+    expect((await app.recoverInterruptedHedges(stopped))[0]).toMatchObject({ outcome: "stopped", message: expect.stringMatching(/NOT hedged.*stopped, so nothing more was signed.*Close the hedge/) });
     expect(chain.ops).toEqual(["borrow"]);
-    expect((await app.recoverInterruptedHedges(settings))[0]?.outcome).toBe("completed");
+    await app.recordHedge("unwind", "QQQX", "all", stopped, "manual:web");
+    // It buys only the small margin for interest, because the borrowed stock is still there.
+    expect(chain.ops).toEqual(["borrow", "buyback", "repay"]);
+    expect(chain).toMatchObject({ debt: 0n, collateral: 0 });
+    expect(chain.usdc).toBeGreaterThan(499_500_000n);
+  });
+
+  it("still waits for a sent transaction while stopped", async () => {
+    chain.fault = { op: "sell", fault: "crash-in-flight" };
+    await runUntilStopped(await boot(), "open", 50);
+    const app = await boot();
+    expect((await app.recoverInterruptedHedges(stopped))[0]?.outcome).toBe("waiting");
+    await expect(app.recordHedge("unwind", "QQQX", "all", stopped, "manual:web")).rejects.toThrow(/interrupted/);
+    chain.outcomes.clear();
+    expect((await app.recoverInterruptedHedges(stopped))[0]?.outcome).toBe("stopped");
+    await app.recordHedge("unwind", "QQQX", "all", stopped, "manual:web");
+    expect(chain.debt).toBe(0n);
+  });
+
+  it("asks a user who pays from their own wallet to wait, not to resume", async () => {
+    Object.assign(process.env, { TEST_WALLET: "false" });
+    const app = await boot();
+    app.getDb().prepare("INSERT INTO user_wallets (user_id, address, wallet_name, verified_ts) VALUES (1, ?, 'Phantom', 1)").run(chain.owner);
+    const id = app.insertHedge({ ts: Date.now(), xstockTicker: "QQQX", mint: "m", side: "open", usdAmount: 50, priceUsd: 100, gapPctAtHedge: 0, triggeredBy: "manual:web", txSignature: null, status: "pending", notes: null, walletAddress: chain.owner });
+    app.markHedgeStepSent(app.insertHedgeStep(id, "sell", { owner: chain.owner }), "in-flight", 100);
+    const refusal = await app.recordHedge("unwind", "QQQX", "all", stopped, "manual:web").then(() => "", (e: Error) => e.message);
+    expect(refusal).toMatch(/try again once that is settled/);
+    expect(refusal).not.toMatch(/resume/i);
+  });
+
+  it("records a finished hedge as finished, even while stopped", async () => {
+    chain.fault = { op: "sell", fault: "crash-after-landing" };
+    await runUntilStopped(await boot(), "open", 50);
+    expect((await (await boot()).recoverInterruptedHedges(stopped))[0]?.outcome).toBe("completed");
   });
 
   it("will not act from a different wallet", async () => {
@@ -318,6 +351,20 @@ describe("closing a short, interrupted", () => {
     expect(chain.ops).toEqual(["buyback", "repay", "withdraw"]);
     expect(chain).toMatchObject({ debt: 0n, collateral: 0 });
     expect(app.listRecentHedges(1)[0]?.usdAmount).toBeCloseTo(50, 0);
+  });
+
+  it.each([
+    ["buyback", "crash-after-landing"],
+    ["repay", "crash-before-send"],
+  ])("signs nothing after %s %s while stopped, and lets the user finish by hand without buying twice", async (op, fault) => {
+    chain.fault = { op, fault };
+    await runUntilStopped(await boot(), "unwind", "all");
+    const app = await boot();
+    expect((await app.recoverInterruptedHedges(stopped))[0]).toMatchObject({ outcome: "stopped", message: expect.stringMatching(/only partly closed.*Close it again/) });
+    expect(chain.ops).toEqual(["buyback"]);
+    await app.recordHedge("unwind", "QQQX", "all", stopped, "manual:web");
+    expect(chain.ops).toEqual(["buyback", "repay"]);
+    expect(chain).toMatchObject({ debt: 0n, collateral: 0 });
   });
 
   it("finishes a partial unwind without closing the rest", async () => {
