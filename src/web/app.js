@@ -49,6 +49,9 @@ function say(text, ok = true) {
   toastTimer = setTimeout(() => { $("toast").hidePopover(); }, ok ? 6000 : 12000);
 }
 
+/** Set while Close them works through the open hedges. */
+let closing = null;
+
 async function act(fn) {
   if (busy) return;
   busy = true;
@@ -86,8 +89,8 @@ function render() {
   $("paused").hidden = !s.limits.paused;
   const open = s.shorts.positions.length;
   $("pausedText").textContent = `Hedging is stopped. Nothing opens or closes by itself.${s.shorts.error ? " Your open hedges couldn't be loaded, so some may still be open." : open ? ` ${open === 1 ? "1 hedge is" : `${open} hedges are`} still open.` : ""}`;
-  $("closeAllBtn").hidden = !open;
-  $("closeAllBtn").textContent = open === 1 ? "Close it" : "Close them";
+  $("closeAllBtn").hidden = !open && !closing;
+  $("closeAllBtn").textContent = closing ? "Cancel closing" : open === 1 ? "Close it" : "Close them";
 
   // A hedge that broke off may have left a half-finished position, so it shows on every page and in every mode.
   const failure = s.permission?.failure ?? null;
@@ -693,17 +696,22 @@ async function setPaused(paused) {
 // Not through act(), which ignores clicks while something is running: that is when stopping matters most.
 $("pauseBtn").onclick = $("drawerStop").onclick = () => setPaused(true).catch((err) => say(err.message, false));
 $("closeAllBtn").onclick = () => {
+  // Pressing Stop again cancels the one that is running, if nothing was sent for it. The rest aren't started.
+  if (closing) { closing.cancelled = true; return void api("/api/pause", { paused: true }).catch((err) => say(err.message, false)); }
   const tickers = state.shorts.positions.map((p) => p.ticker), names = new Intl.ListFormat("en").format(tickers.map(stockName));
   ask(`<h2 id="dialogTitle">Close ${tickers.length === 1 ? `the ${esc(names)} hedge` : "every open hedge"}?</h2>
     <p>${tickers.length === 1 ? "It closes" : `${esc(names)} close one after another`} at today's price${state.walletMode === "approve" ? ", and your wallet asks you to confirm each one" : ""}. Hedging stays stopped.</p>${buttons(tickers.length === 1 ? "Close hedge" : "Close all")}`, async () => {
-    const failed = [];
+    const failed = [], run = closing = { cancelled: false };
+    $("closeAllBtn").textContent = "Cancel closing";
     for (const ticker of tickers) {
+      if (run.cancelled) { failed.push(`${stockName(ticker)} is still open`); continue; }
       say(`Closing the ${stockName(ticker)} hedge…`);
       // One that fails mustn't keep the others open.
       try { say(done(await api("/api/unwind", { ticker, amount: "all" }), "Closed")); } catch (err) { failed.push(`${stockName(ticker)} is still open: ${err.message}`); }
     }
+    closing = null;
     await refresh();
-    if (failed.length) say(failed.join(" "), false);
+    if (failed.length) say(`${failed.map((f) => f.replace(/\.$/, "")).join(". ")}.`, false);
   });
 };
 $("resumeBtn").onclick = () => act(() => setPaused(false));

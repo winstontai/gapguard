@@ -10,7 +10,7 @@ import { health } from "../ops/health.js";
 import { closedSession, type ClosedSession } from "../market/clock.js";
 import { getGapReading, type GapReading } from "../market/gap.js";
 import { getRollingHedgeUsd, listHedgedTickers, listHedgeFillsBetween, listHoldings } from "../portfolio/db.js";
-import type { Settings, SettingsStore } from "../settings.js";
+import { askedNow, type AskedAt, type Settings, type SettingsStore } from "../settings.js";
 import { currentUserId } from "../users/context.js";
 import { forEachUser } from "../users/users.js";
 import { notifyUser } from "../alerts.js";
@@ -155,10 +155,12 @@ export class Protection {
 
   /** Runs a waiting hedge because the user said yes. */
   approve(id: number): Promise<HedgeOutcome | Scheduled> {
+    // Noted before waiting for a turn and for a price.
+    const asked = askedNow(this.settingsStore.get());
     return this.exclusive(async () => {
       if (!this.deps.available) throw new ProtectionError("Automatic protection only works in simulation for now.");
       const proposal = this.requireUndecided(id);
-      if (proposal.side === "unwind") return this.runUnwind(proposal);
+      if (proposal.side === "unwind") return this.runUnwind(proposal, asked);
       const now = this.deps.now();
       const opensAt = this.deps.session(now).closeAt - OPEN_BEFORE_CLOSE_MS;
       if (now >= opensAt) return this.run(id, "user");
@@ -497,7 +499,7 @@ export class Protection {
     await this.deps.notify(`*Close the ${ticker} hedge?*\n${escapeMd(draft.reason)}\n/approve ${id} closes it. Your wallet will ask you to confirm.`);
   }
 
-  private async runUnwind(proposal: Proposal): Promise<HedgeOutcome> {
+  private async runUnwind(proposal: Proposal, asked: AskedAt): Promise<HedgeOutcome> {
     const { id, xstockTicker } = proposal;
     const { protection, total } = protectionShortShares(listHedgeFillsBetween(xstockTicker, 0, this.deps.now() + 1));
     if (protection === 0) {
@@ -508,7 +510,7 @@ export class Protection {
     if (!moveProposal(id, "pending", "executing", this.deps.now(), "user")) throw new ProtectionError("This hedge has already been decided.");
     try {
       const amount = total - protection < 1e-6 ? "all" : protection * livePrice;
-      const outcome = await this.deps.execute("unwind", xstockTicker, amount, () => this.settingsStore.get(), "approved");
+      const outcome = await this.deps.execute("unwind", xstockTicker, amount, () => this.settingsStore.get(), "approved", asked);
       moveProposal(id, "executing", "executed", this.deps.now(), "user");
       this.reminded.delete(xstockTicker);
       return outcome;

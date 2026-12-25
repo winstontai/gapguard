@@ -1,7 +1,7 @@
 import type { CommandContext, Context } from "grammy";
 import { getBot } from "./bot.js";
 import { appUrl, config, isLiveMode } from "../config.js";
-import { loosens, openLimitUsd, type Settings, type SettingsStore } from "../settings.js";
+import { askedNow, loosens, openLimitUsd, type Settings, type SettingsStore } from "../settings.js";
 import type { Protection } from "../protection/engine.js";
 import {
   addHolding,
@@ -205,11 +205,13 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
       return;
     }
 
+    // Noted before anything is waited for, so a /pause sent after this still cancels it.
+    const asked = askedNow(settingsStore.get());
     // A live hedge is several transactions and can take 20-30s; acknowledge before it starts.
     if (isLiveMode) await ctx.reply(`Executing ${side === "open" ? "short" : "unwind"} on ${ticker}…`);
 
     try {
-      const outcome = await recordHedge(side, resolveXStockFor(ticker) ?? ticker, amount, () => settingsStore.get(), "manual:telegram");
+      const outcome = await recordHedge(side, resolveXStockFor(ticker) ?? ticker, amount, () => settingsStore.get(), "manual:telegram", asked);
       await ctx.reply(describeHedge(outcome));
     } catch (err) {
       logger.warn({ err, ticker, amount, side }, "hedge command refused");

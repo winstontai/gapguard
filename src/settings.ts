@@ -62,6 +62,13 @@ const stops = new Map<number, number>();
 /** How often this user has pressed Stop since the app started, also while it was stopped already. */
 export const stopsPressed = (): number => stops.get(currentUserId()) ?? 0;
 
+/** How things stood when a person asked for something, so that a Stop pressed while it waits its turn still counts against it. */
+export interface AskedAt {
+  paused: boolean;
+  stops: number;
+}
+export const askedNow = (settings: Settings): AskedAt => ({ paused: settings.paused, stops: stopsPressed() });
+
 /**
  * The current user's settings: their own changes on top of the defaults. Read from the database each
  * time, so one store serves every user and a change counts everywhere at once.
