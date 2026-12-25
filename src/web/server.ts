@@ -39,7 +39,7 @@ import {
   syncNow,
 } from "../brokerage/sync.js";
 import { MoomooError } from "../brokerage/moomoo.js";
-import { listBrokerAccounts } from "../brokerage/store.js";
+import { listBrokerAccounts, removeMissingAccount } from "../brokerage/store.js";
 import { SnapTradeError } from "../brokerage/snaptrade.js";
 import { readLiquidationRisk, trackedXStocks } from "../hedge/safety.js";
 import type { LiquidationRisk } from "../hedge/liquidation.js";
@@ -356,6 +356,12 @@ async function handleApi(
   if (url.pathname === "/api/brokerage/moomoo/disconnect") {
     disconnectMoomoo();
     return { disconnected: true };
+  }
+
+  if (url.pathname === "/api/brokerage/remove") {
+    if (typeof body.id !== "string") throw new RequestError("id is required", 400);
+    if (!removeMissingAccount(body.id)) throw new RequestError("This account is still connected, or was already removed.", 400);
+    return { removed: true };
   }
 
   if (url.pathname === "/api/brokerage/sync") return syncNow();
