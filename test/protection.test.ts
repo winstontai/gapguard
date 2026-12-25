@@ -366,23 +366,59 @@ describe("full trust", () => {
     await tick(5);
     reopen();
     tried.length = 0;
-    await tick(3);
-    expect(tried).toEqual(["refused:TSLAX", "refused:TSLAX", "refused:TSLAX"]);
+    await tick(4);
+    expect(tried).toEqual(["refused:TSLAX", "refused:TSLAX", "refused:TSLAX"]); // after 0, 1 and 3 minutes
+    await tick(5 * 60);
+    expect(tried.length).toBeLessThan(30);
     online = true;
-    await tick(5);
+    await tick(15);
     expect(messages).toHaveLength(1);
     expect(messages[0]).toContain("still open");
 
     online = false;
     risky = new Set(); // so the next night brings no hedge of its own
-    await tick(6 * 60);
+    await tick(60);
     refuse = false;
     await tick(11);
     online = true;
     messages.length = 0;
-    await tick(2);
+    await tick(15);
     expect(messages).toHaveLength(1);
     expect(messages[0]).toContain("closed the TSLA hedge");
+  });
+
+  it("drops a warning about a hedge the user has closed themselves, and one that is a day old", async () => {
+    let online = false;
+    const failing = { notify: async (text: string) => online && messages.push(text) > 0 };
+    protection = make({
+      ...failing,
+      execute: async (side, ...rest) => {
+        if (side === "unwind") throw new RiskLimitError("the limit doesn't leave enough room");
+        return execute(side, ...rest);
+      },
+    });
+    await tick(5);
+    reopen();
+    await tick(3);
+    risky = new Set();
+    await execute("unwind", "TSLAX", 500, () => new SettingsStore().get(), "manual:web");
+    online = true;
+    await tick(30);
+    expect(messages.filter((m) => m.includes("still open"))).toEqual([]);
+
+    online = false;
+    let tried = 0;
+    protection = make({ notify: async () => (tried++, false), execute: async () => Promise.reject(new WalletSpentError("the limit is used up")) });
+    risky = new Set(["TSLA"]);
+    now = MONDAY_OPEN + 6.5 * 3_600_000 + 60_000;
+    await tick(1);
+    expect(tried).toBeGreaterThan(0);
+    now += 24 * 3_600_000;
+    risky = new Set();
+    await tick(1);
+    tried = 0;
+    await tick(60);
+    expect(tried).toBe(0);
   });
 
   it("closes the rest later when only part could be closed, and says so", async () => {

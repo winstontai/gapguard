@@ -1,5 +1,5 @@
 import { getDb } from "./portfolio/db.js";
-import { sendTelegram } from "./telegram/bot.js";
+import { tryTelegram } from "./telegram/bot.js";
 import { currentUserId } from "./users/context.js";
 
 const KEPT = 200;
@@ -26,17 +26,18 @@ const undelivered = new Map<string, number>();
 
 /**
  * Tells the current user something: always on their dashboard, and on Telegram if they linked it. False if
- * Telegram should have had it and didn't. A caller that then tries again passes the same `retryKey` each time.
+ * Telegram should have had it and didn't, and trying again may help. A caller that does passes the same `retryKey`
+ * each time. The dashboard keeps the time of the first try unless the text has changed.
  */
 export async function notifyUser(message: string, retryKey?: string): Promise<boolean> {
   const db = getDb();
   const userId = currentUserId();
   const key = `${userId} ${retryKey}`;
   const known = retryKey === undefined ? undefined : undelivered.get(key);
-  const updated = known !== undefined && db.prepare(`UPDATE alerts SET ts = ?, text = ? WHERE id = ?`).run(Date.now(), plainText(message), known).changes === 1;
+  const updated = known !== undefined && db.prepare(`UPDATE alerts SET ts = CASE WHEN text = @text THEN ts ELSE @now END, text = @text WHERE id = @id`).run({ now: Date.now(), text: plainText(message), id: known }).changes === 1;
   const id = updated ? known : Number(db.prepare(`INSERT INTO alerts (user_id, ts, text) VALUES (?, ?, ?)`).run(userId, Date.now(), plainText(message)).lastInsertRowid);
   db.prepare(`DELETE FROM alerts WHERE user_id = ? AND id <= (SELECT id FROM alerts WHERE user_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)`).run(userId, userId, KEPT);
-  const delivered = await sendTelegram(userId, message);
+  const delivered = (await tryTelegram(userId, message)) !== "failed";
   if (delivered) undelivered.delete(key);
   else if (retryKey !== undefined) undelivered.set(key, id);
   return delivered;

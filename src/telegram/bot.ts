@@ -84,22 +84,25 @@ export async function testTelegram(userId: number): Promise<void> {
   setTestedChat(userId, chatId);
 }
 
-/** False if the message should have been sent and wasn't, so an important alert can be retried. */
-export async function sendTelegram(userId: number, text: string): Promise<boolean> {
+export const sendTelegram = async (userId: number, text: string): Promise<boolean> => (await tryTelegram(userId, text)) === "sent";
+
+/** "failed" is worth trying again. "gone" isn't: the user blocked the bot or deleted the chat. Someone without Telegram counts as "sent". */
+export async function tryTelegram(userId: number, text: string): Promise<"sent" | "failed" | "gone"> {
   const chatId = telegramEnabled ? telegramChatOf(userId) : null;
-  if (!chatId) return true;
+  if (!chatId) return "sent";
   try {
     await getBot().api.sendMessage(chatId, text, { parse_mode: "Markdown" });
     health.ok("telegram");
-    return true;
+    return "sent";
   } catch (err) {
     // Someone who blocked the bot is not a breakdown, unless it is the owner.
     const refused = err instanceof GrammyError && (err.error_code === 400 || err.error_code === 403);
     // The bot was blocked or the chat deleted. Other refusals are about one message.
-    if (err instanceof GrammyError && (err.error_code === 403 || /chat not found/i.test(err.description))) setTestedChat(userId, null);
+    const gone = err instanceof GrammyError && (err.error_code === 403 || /chat not found/i.test(err.description));
+    if (gone) setTestedChat(userId, null);
     if (!refused || userId === OWNER_ID) health.failed("telegram", err);
     logger.error({ err, userId }, "failed to send a telegram message");
-    return false;
+    return gone ? "gone" : "failed";
   }
 }
 
