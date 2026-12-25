@@ -66,7 +66,7 @@ a Solana explorer.
 
 | Symptom | What to do |
 | --- | --- |
-| Something looks wrong with hedging | Press **Stop hedging** or send `/pause` first. Open hedges stay open, and don't close at the reopening until you resume. |
+| Something looks wrong with hedging | Press **Stop hedging** or send `/pause` first. Open hedges stay open, and don't close at the reopening until you resume. You can still close them yourself, on the dashboard or with `/unwind`. |
 | `prices` broken, "Too many requests" | Create a free key at https://developers.jup.ag/portal and set `JUPITER_API_KEY`. |
 | `closes` broken | Yahoo's service is unofficial and has no support. Wait, and check whether other Yahoo Finance requests work from that network. |
 | `broker` broken | The last known holdings stay in use, and Auto asks before hedging them. The dashboard gives the reason, usually an expired sign-in. |

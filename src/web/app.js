@@ -49,6 +49,9 @@ function say(text, ok = true) {
   toastTimer = setTimeout(() => { $("toast").hidePopover(); }, ok ? 6000 : 12000);
 }
 
+/** Set while Close them works through the open hedges. */
+let closing = null;
+
 async function act(fn) {
   if (busy) return;
   busy = true;
@@ -84,7 +87,10 @@ function render() {
 
   $("pauseBtn").hidden = $("drawerStop").hidden = s.limits.paused;
   $("paused").hidden = !s.limits.paused;
-  $("pausedText").textContent = `Hedging is stopped. Nothing new will open${s.shorts.positions.length ? ", and open hedges stay open until you resume" : ""}.`;
+  const open = s.shorts.positions.length;
+  $("pausedText").textContent = `Hedging is stopped. Nothing opens or closes by itself.${s.shorts.error ? " Your open hedges couldn't be loaded, so some may still be open." : open ? ` ${open === 1 ? "1 hedge is" : `${open} hedges are`} still open.` : ""}`;
+  $("closeAllBtn").hidden = !open && !closing;
+  $("closeAllBtn").textContent = closing ? "Cancel closing" : open === 1 ? "Close it" : "Close them";
 
   // A hedge that broke off may have left a half-finished position, so it shows on every page and in every mode.
   const failure = s.permission?.failure ?? null;
@@ -155,7 +161,7 @@ function askCard(p, s) {
     <h2>Close the ${esc(p.ticker)} hedge?</h2>
     <p>${esc(p.reason)} Your wallet will ask you to confirm.</p>
     ${p.blockedReason ? `<p class="blocked small">${esc(p.blockedReason)}</p>` : ""}
-    <div class="choices"><button class="decide" data-approve="${esc(p.id)}"${s.limits.paused ? " disabled" : ""}>Close hedge</button></div>
+    <div class="choices"><button class="decide" data-approve="${esc(p.id)}">Close hedge</button></div>
   </article>`;
   const later = !p.opensNow;
   if (p.status === "approved") return `<article class="ask agreed">
@@ -214,7 +220,7 @@ function renderOpenHedges(s) {
   html += `<ul class="list">${sh.positions.map((p) => `<li class="plain">
     <div><b>${esc(stockName(p.ticker))}</b><div class="soft small">${p.usd === null ? "No price" : `${usd(p.usd)} hedged`}${practice() ? ", practice" : ""}</div></div>
     <div class="right">${known(p.pnlUsd) ? `<span class="${tone(p.pnlUsd)}">${signed(p.pnlUsd)}</span><div class="soft small">so far</div>` : ""}</div>
-    <div class="right act"><button data-unwind="${esc(p.ticker)}"${s.limits.paused ? " disabled" : ""}>Close hedge</button></div>
+    <div class="right act"><button data-unwind="${esc(p.ticker)}">Close hedge</button></div>
   </li>`).join("")}</ul>`;
   if (sh.kind === "live" && sh.positions.length && sh.liquidationLtv) {
     if (sh.risk && sh.risk.level !== "ok") {
@@ -331,7 +337,7 @@ function renderGuard(s, stocks) {
   const canHedge = stocks.filter((g) => known(g.gapPct) && g.protection?.status !== "unavailable");
   const risky = canHedge.filter((g) => g.protection?.risk?.risky), unsure = canHedge.filter((g) => g.protection?.risk?.results);
   let now, why = "", stage = -1;
-  if (s.limits.paused) now = "Stopped. It won't open or close anything.";
+  if (s.limits.paused) now = "Stopped. It won't open or close anything by itself.";
   else if (asking.length) {
     now = `Waiting for your answer on ${names(asking.map((p) => p.ticker))}`; stage = 1;
   } else if (proposals.length) {
@@ -689,6 +695,25 @@ async function setPaused(paused) {
 }
 // Not through act(), which ignores clicks while something is running: that is when stopping matters most.
 $("pauseBtn").onclick = $("drawerStop").onclick = () => setPaused(true).catch((err) => say(err.message, false));
+$("closeAllBtn").onclick = () => {
+  // Pressing Stop again cancels the one that is running, if nothing was sent for it. The rest aren't started.
+  if (closing) { closing.cancelled = true; return void api("/api/pause", { paused: true }).catch((err) => say(err.message, false)); }
+  const tickers = state.shorts.positions.map((p) => p.ticker), names = new Intl.ListFormat("en").format(tickers.map(stockName));
+  ask(`<h2 id="dialogTitle">Close ${tickers.length === 1 ? `the ${esc(names)} hedge` : "every open hedge"}?</h2>
+    <p>${tickers.length === 1 ? "It closes" : `${esc(names)} close one after another`} at today's price${state.walletMode === "approve" ? ", and your wallet asks you to confirm each one" : ""}. Hedging stays stopped.</p>${buttons(tickers.length === 1 ? "Close hedge" : "Close all")}`, async () => {
+    const failed = [], run = closing = { cancelled: false };
+    $("closeAllBtn").textContent = "Cancel closing";
+    for (const ticker of tickers) {
+      if (run.cancelled) { failed.push(`${stockName(ticker)} is still open`); continue; }
+      say(`Closing the ${stockName(ticker)} hedge…`);
+      // One that fails mustn't keep the others open.
+      try { say(done(await api("/api/unwind", { ticker, amount: "all" }), "Closed")); } catch (err) { failed.push(`${stockName(ticker)} is still open: ${err.message}`); }
+    }
+    closing = null;
+    await refresh();
+    if (failed.length) say(`${failed.map((f) => f.replace(/\.$/, "")).join(". ")}.`, false);
+  });
+};
 $("resumeBtn").onclick = () => act(() => setPaused(false));
 
 $("modes").onchange = (e) => {

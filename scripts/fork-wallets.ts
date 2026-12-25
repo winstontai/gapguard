@@ -278,6 +278,7 @@ if (part === "approve" || part === "away") {
 
   await post("limited/cancel");
   await post("limited/take", { id: half!.id, usdc: "all" });
+  await giveTokens(userAddress, USDC_MINT, 2_000_000_000);
   person.answer = "approve once, then decline";
   await refused(setUp, /didn't approve/, "another one, stopped before any money moved");
   person.answer = "approve";
