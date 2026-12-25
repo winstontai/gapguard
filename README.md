@@ -54,24 +54,23 @@ xStock moved while the market was shut against how far the stock actually gapped
 points. The baseline is assuming no gap at all — which is what you're stuck with when your broker
 is closed.
 
-248 windows across 3 months (to Sept 2026):
+252 windows across 3 months (to 24 Dec 2026):
 
 | Ticker | Windows | Mean abs error | Baseline | Direction called |
 | --- | --- | --- | --- | --- |
-| SPY | 62 | 0.29pp | 0.40pp | 42/51 (82%) |
-| QQQ | 62 | 0.49pp | 0.81pp | 48/56 (86%) |
-| NVDA | 62 | 0.92pp | 1.14pp | 47/60 (78%) |
-| TSLA | 62 | 1.22pp | 1.06pp | 42/54 (78%) |
-| **All** | **248** | **0.73pp** | **0.85pp** | **179/221 (81%)** |
+| SPY | 63 | 0.45pp | 0.56pp | 40/56 (71%) |
+| QQQ | 63 | 0.59pp | 0.98pp | 51/61 (84%) |
+| NVDA | 63 | 1.31pp | 2.68pp | 51/60 (85%) |
+| TSLA | 63 | 1.51pp | 1.67pp | 49/61 (80%) |
+| **All** | **252** | **0.97pp** | **1.47pp** | **191/238 (80%)** |
 
 Read honestly:
-- **Direction is the real signal.** 81% of the time the tape called which way the stock would open.
-- **Magnitude overshoots.** Predicted moves run consistently larger than the realised gap, so sizing
-  a hedge off the raw predicted move would over-hedge.
-- **It fails on TSLA** — 1.22pp error against a 1.06pp baseline. TSLAx's thinner off-hours liquidity
-  overshoots badly (one weekend predicted +3.66% against a −0.44% actual). The index xStocks are
-  where this works, and they're also the ones Kamino lends at the lowest borrow factor.
-- **xStocks carry a small persistent premium** to the underlying (SPYx +0.56%, QQQx +0.28% on
+- **Direction is the real signal.** 80% of the time the tape called which way the stock would open.
+- **The size is only roughly right.** The usual miss is still two thirds of the gap itself, so sizing a hedge off the raw
+  predicted move is a bad idea.
+- **TSLA is the weakest.** It beat the baseline only slightly here, and in the three months to Sept 2026 it did worse than
+  assuming no gap (1.22pp against 1.06pp). TSLAx's thinner off-hours liquidity overshoots.
+- **xStocks carry a small persistent premium** to the underlying (SPYx +0.67%, QQQx +0.26% on
   average). That's why the report measures move-vs-move rather than comparing price levels, which
   would silently bake the premium into every "error".
 
@@ -289,6 +288,8 @@ there is something to approve. It doesn't touch your data.
 
 As insurance, yes, at a price. Tested on token prices since July 2025, hedging whole holdings on risky nights removed 22% of
 the average loss in the worst 5% of openings (95% interval 9% to 34%). In a later test, adding company results nights raised that to 27% (14% to 39%).
+Gap Guard hedges half a holding unless you change it, which removed 19% (10% to 27%) for half the cost, and your dollar limits
+can make a hedge smaller still.
 It isn't proven that it picks nights better than chance, and it costs money on most of them. Hedging $1,000 on risky nights costs roughly $71 (TSLA) to $307 (QQQ) a year.
 Holding less of a stock lowers the same risk without those costs.
 
@@ -469,8 +470,8 @@ documented rather than silently "fixed".
 
 ## Known limitations
 
-- **The signal is directional, not a magnitude.** See the backtest: the tape overshoots how far the
-  stock will gap, and on TSLA it's worse than assuming no gap at all.
+- **The signal is directional, not a magnitude.** See the backtest: the tape is only roughly right
+  about how far the stock will gap, and on TSLA it has been worse than assuming no gap at all.
 - **Brokerage import depends on moomoo and SnapTrade.** Share counts are only as fresh as the broker's own
   data, and a connection can expire until you sign in again. It hasn't been run against a real account yet.
 - **A short's legs are separate transactions, not atomic.** Opening is borrow then sell; closing is
@@ -497,11 +498,14 @@ documented rather than silently "fixed".
 ## Tests
 
 ```bash
-npm test           # unit tests, no network or wallet needed
+npm test           # unit tests and the whole app against stand-in services, no network or wallet needed
 npm run backtest   # score the tape against real gaps (see above); accepts tickers, e.g. -- QQQ SPY
 npm run fork:e2e   # full hedge cycle against a local mainnet fork
 npm run fork:safety # kill a hedge midway, recover it, and trigger a liquidation alert, on the same fork
 ```
+
+Different npm versions disagree about `package-lock.json`. If `npm install` changed it and you didn't change a package, don't
+commit that: `git checkout package-lock.json`. The tests on GitHub install with npm 10 and 11.
 
 Unit tests cover:
 - the dashboard request guard (CSRF, DNS rebinding, cross-origin, loopback)
