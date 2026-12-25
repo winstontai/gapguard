@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 vi.hoisted(() => {
   Object.assign(process.env, {
@@ -18,7 +18,7 @@ import { classifyPositions, type BrokerPosition } from "../src/brokerage/classif
 import { createMoomooClient, type AuthStore } from "../src/brokerage/moomoo.js";
 import { createSnapTradeClient, signRequest, type SnapTradeClient } from "../src/brokerage/snaptrade.js";
 import { listAlerts } from "../src/alerts.js";
-import { listBrokerAccounts, removeAccounts, removeMissingAccount } from "../src/brokerage/store.js";
+import { listBrokerAccounts, removeAccounts, removeDoubtfulAccount } from "../src/brokerage/store.js";
 import { syncMoomoo, syncSnapTrade } from "../src/brokerage/sync.js";
 import { addHolding, clearHoldings, getDb, listHoldings, removeHolding } from "../src/portfolio/db.js";
 import { createTrackedPriceFeed, type LivePrice } from "../src/market/priceFeed.js";
@@ -116,6 +116,7 @@ describe("classifying positions", () => {
 describe("syncing accounts", () => {
   let accounts: Array<{ id: string; positions: BrokerPosition[] | Error; synced?: boolean; kind?: string; paper?: boolean }>;
   let disabled = false;
+  let brokerTime: string | null;
 
   const client: SnapTradeClient = {
     listConnections: async () => [{ id: "c1", disabled, brokerage: { display_name: "Fidelity" } }],
@@ -131,7 +132,7 @@ describe("syncing accounts", () => {
     listPositions: async (id) => {
       const found = accounts.find((a) => a.id === id)!.positions;
       if (found instanceof Error) throw found;
-      return { positions: found, asOf: "2026-12-24T14:30:00Z" };
+      return { positions: found, asOf: brokerTime };
     },
     createConnectLink: async () => "",
   };
@@ -140,6 +141,7 @@ describe("syncing accounts", () => {
   beforeEach(() => {
     getDb().exec("DELETE FROM holdings; DELETE FROM brokerage_accounts; DELETE FROM alerts;");
     disabled = false;
+    brokerTime = "2026-12-24T14:30:00Z";
     accounts = [{ id: "1", positions: [pos("AAPL", "10"), pos("VTI", "4", "etf")] }];
   });
 
@@ -156,9 +158,91 @@ describe("syncing accounts", () => {
     expect(listHoldings().find((h) => h.ticker === "AAPL")!.id).toBe(firstId);
     expect(listBrokerAccounts()[0]!.uncovered).toEqual([]);
 
-    accounts[0]!.positions = [];
+  });
+
+  it("keeps holdings when an account suddenly reports none, until a newer report confirms it", async () => {
     await syncSnapTrade(client);
-    expect(held()).toEqual([["KO", 7, null]]);
+    const before = held();
+    accounts[0]!.positions = [];
+    // The same report again, then one too close to it, prove nothing.
+    for (const time of ["2026-12-24T14:30:00Z", "2026-12-24T14:30:00Z", "2026-12-24T14:59:00Z"]) {
+      brokerTime = time;
+      expect(await syncSnapTrade(client)).toEqual({ accounts: 1, failed: 1 });
+      expect(held()).toEqual(before);
+    }
+    expect(listBrokerAccounts()).toMatchObject([{ status: "error", missing: false, removable: true, uncovered: [{ symbol: "VTI" }] }]);
+    expect(listAlerts()).toEqual([]);
+
+    brokerTime = "2026-12-24T15:00:00Z";
+    expect(await syncSnapTrade(client)).toEqual({ accounts: 1, failed: 0 });
+    await syncSnapTrade(client);
+    expect(held()).toEqual([]);
+    expect(listBrokerAccounts()).toMatchObject([{ status: "ok", removable: false, uncovered: [] }]);
+    expect(listAlerts().map((a) => a.text)).toEqual([expect.stringContaining("Fidelity ****1 holds nothing. Before that it held 10 AAPL.")]);
+  });
+
+  it("starts over when holdings come back after a report of none", async () => {
+    await syncSnapTrade(client);
+    const stocks = accounts[0]!.positions;
+    for (const [positions, time] of [[[], "2026-12-24T15:00:00Z"], [stocks, "2026-12-24T16:00:00Z"], [[], "2026-12-24T17:00:00Z"]] as const) {
+      accounts[0]!.positions = [...(positions as BrokerPosition[])];
+      brokerTime = time;
+      await syncSnapTrade(client);
+    }
+    expect(held()).toHaveLength(1);
+    expect(listBrokerAccounts()).toMatchObject([{ status: "error", removable: true }]);
+  });
+
+  it("never takes a report of none without a broker time as confirmed, but lets the user remove the account", async () => {
+    await syncSnapTrade(client);
+    accounts[0]!.positions = [];
+    brokerTime = null;
+    await syncSnapTrade(client);
+    await syncSnapTrade(client);
+    expect(held()).toHaveLength(1);
+    expect(removeDoubtfulAccount("1")).toBe(true);
+    await syncSnapTrade(client);
+    expect(held()).toEqual([]);
+    expect(listBrokerAccounts()).toMatchObject([{ status: "ok", removable: false }]);
+  });
+
+  it("warns once that shares may count twice when an account comes back under a new id", async () => {
+    await syncSnapTrade(client);
+    accounts = [{ id: "9", positions: [pos("AAPL", "10")] }];
+    await syncSnapTrade(client);
+    await syncSnapTrade(client);
+    expect(held()).toHaveLength(2);
+    expect(listBrokerAccounts().find((a) => a.missing)!.message).toContain("count twice");
+    expect(listAlerts().map((a) => a.text)).toEqual([expect.stringMatching(/^Shares may be counted twice\nMissing from the broker's list: Fidelity \*\*\*\*1\./)]);
+    expect(removeDoubtfulAccount("1")).toBe(true);
+    expect(held()).toEqual([["AAPL", 10, "Fidelity ****9"]]);
+  });
+
+  it("also warns when the new id only turns up later, but not about an account that was there all along", async () => {
+    // Syncs are minutes apart in the app, and this depends on which account came first.
+    let clock = 1_000;
+    const time = vi.spyOn(Date, "now").mockImplementation(() => (clock += 1_000));
+    onTestFinished(() => time.mockRestore());
+    accounts.push({ id: "2", positions: [pos("AAPL", "3")] });
+    await syncSnapTrade(client);
+    accounts.shift();
+    await syncSnapTrade(client);
+    expect(listAlerts().map((a) => a.text.split("\n")[0])).toEqual(["Your holdings may be out of date"]);
+    accounts.push({ id: "9", positions: [pos("AAPL", "10")] });
+    await syncSnapTrade(client);
+    expect(listAlerts().map((a) => a.text.split("\n")[0])).toEqual(["Shares may be counted twice", "Your holdings may be out of date"]);
+  });
+
+  it("doesn't call shares unwatched when the same account was connected again", async () => {
+    await syncSnapTrade(client);
+    await syncSnapTrade({
+      ...client,
+      listConnections: async () => [{ id: "c2", disabled: false, brokerage: { display_name: "Fidelity" } }],
+      listAccounts: async () => [{ kind: "investment", id: "new", connection_id: "c2", masked_account_number: "****1", is_paper: false, sync_status: { positions: "2026-12-24T14:30:00Z" } }],
+      listPositions: async () => ({ positions: [pos("AAPL", "10")], asOf: brokerTime }),
+    });
+    expect(held()).toEqual([["AAPL", 10, "Fidelity ****1"]]);
+    expect(listAlerts()).toEqual([]);
   });
 
   it("keeps the last known holdings when an account can't be read", async () => {
@@ -200,7 +284,7 @@ describe("syncing accounts", () => {
     await syncSnapTrade(empty);
     expect(held()).toEqual(before);
     expect(listBrokerAccounts()).toMatchObject([{ status: "error", missing: true, asOf: "2026-12-24T14:30:00Z" }, { status: "error", missing: true }]);
-    expect(listAlerts().map((a) => a.text)).toEqual([expect.stringContaining("Fidelity ****1, Fidelity ****2 are missing")]);
+    expect(listAlerts().map((a) => a.text)).toEqual([expect.stringContaining("Missing from the broker's list: Fidelity ****1, Fidelity ****2.")]);
 
     const second = accounts.pop()!;
     expect(await syncSnapTrade(client)).toEqual({ accounts: 2, failed: 1 });
@@ -216,16 +300,16 @@ describe("syncing accounts", () => {
     await syncSnapTrade({ ...client, listConnections: async () => [{ id: "c2", disabled: false }], listAccounts: async () => [] });
     expect(held()).toEqual([]);
     expect(listBrokerAccounts()).toEqual([]);
-    expect(listAlerts()).toEqual([]);
+    expect(listAlerts().map((a) => a.text)).toEqual([expect.stringContaining("Fidelity ****1 is no longer connected as an investment account. It held 10 AAPL.")]);
   });
 
   it("lets the user remove a missing account, but not one that is still listed", async () => {
     await syncSnapTrade(client);
-    expect(removeMissingAccount("1")).toBe(false);
+    expect(removeDoubtfulAccount("1")).toBe(false);
     expect(held()).toHaveLength(1);
     accounts = [];
     await syncSnapTrade(client);
-    expect(removeMissingAccount("1")).toBe(true);
+    expect(removeDoubtfulAccount("1")).toBe(true);
     expect(held()).toEqual([]);
     expect(await syncSnapTrade(client)).toEqual({ accounts: 0, failed: 0 });
   });
