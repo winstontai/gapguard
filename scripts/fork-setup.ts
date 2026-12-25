@@ -10,10 +10,14 @@ if (!["127.0.0.1", "localhost"].includes(new URL(config.SOLANA_RPC_URL).hostname
 await assertLocalCopy();
 
 // A fork freezes each account when it's first touched. Market makers that re-quote every slot refuse to
-// trade against that, so quotes here stick to ordinary liquidity pools. Only these scripts do this.
+// trade against that, so quotes here stick to ordinary liquidity pools. A route through several pools also
+// fails now and then, because each was frozen at a different moment. Only these scripts do this.
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
-  if (input instanceof URL && input.pathname.endsWith("/quote")) input.searchParams.set("dexes", "Raydium CLMM,Whirlpool,Meteora DLMM");
+  if (input instanceof URL && input.pathname.endsWith("/quote")) {
+    input.searchParams.set("dexes", "Raydium CLMM,Whirlpool,Meteora DLMM");
+    input.searchParams.set("onlyDirectRoutes", "true");
+  }
   // Jupiter's free tier allows about one request a second, and these tests may run side by side.
   for (let attempt = 0; ; attempt++) {
     const res = await realFetch(input, init);

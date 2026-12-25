@@ -175,11 +175,14 @@ describe("approving in the wallet", () => {
 });
 
 describe("the separate wallet's limits", () => {
-  it("cover one hedge a day, and grow with its size", () => {
+  it("cover selling, buying back and repaying one hedge, but not its security", () => {
     const x = [{ mint: Keypair.generate().publicKey.toBase58(), decimals: 8, priceUsd: 100, borrowFactor: 1.66 }];
     const usdc = (usd: number) => Number(planLimits(usd, 0.4, x).limits["EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"]) / 1e6;
-    expect(usdc(50)).toBeGreaterThan(50 * 1.66 / 0.4);
-    expect(usdc(50)).toBeLessThan(400);
+    expect(usdc(50)).toBeGreaterThan(50 * 1.05);
+    expect(usdc(50)).toBeLessThan(65);
+    const security = Number(planLimits(50, 0.4, x).securityUsdc) / 1e6;
+    expect(security).toBeGreaterThan((50 * 1.66) / 0.4);
+    expect(security).toBeLessThan(215);
     expect(usdc(100) / usdc(50)).toBeCloseTo(2, 1);
     expect(Object.keys(planLimits(50, 0.4, x).limits)).toHaveLength(2);
   });

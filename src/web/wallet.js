@@ -241,7 +241,7 @@
   const whole = (n) => `$${Math.ceil(n).toLocaleString("en-US")}`;
 
   /** The true worst case, in the place where the user decides. */
-  const worstCase = (plan) => `If someone broke into Gap Guard and stole its key, they could take up to ${whole(plan.atRiskUsd)} of this wallet's money at a time, and the same again whenever the limit refills, so in the end all of it. It refills about every ${hours(plan.refillHours)}, and the first two times can come close together. That key can't touch your own wallet. So only put in what you could stand to lose.`;
+  const worstCase = (plan) => `If someone broke into Gap Guard and stole its key, they could take up to ${whole(plan.atRiskUsd)} and ${plan.atRiskSol} SOL of this wallet's money at a time, and the same again whenever the limit refills, so in the end all of it. It refills about every ${hours(plan.refillHours)}, and the first two times can come close together. That key can't touch your own wallet. So only put in what you could stand to lose.`;
 
   async function setUpLimited() {
     let plan;
@@ -249,10 +249,10 @@
     page.ask(`<h2 id="dialogTitle">Let Gap Guard act on its own</h2>
       <p>Your own wallet always asks you, so it can't hedge while you're away. For that, Gap Guard needs a separate wallet with some money in it. You own it, and you can cancel or empty it whenever you like. It will only work for ${page.esc(plan.stocks.join(", "))}. If you add another stock later, set it up again to include it.</p>
       <label>Biggest hedge it should handle, in dollars (one about every ${hours(plan.refillHours)})<input id="limitedHedge" type="number" min="10" max="1000" step="1" value="50" required></label>
-      <label>USDC to move into it<input id="limitedUsdc" type="number" min="1" max="100000" step="1" value="${Number(plan.suggestedUsdc)}" required></label>
-      <p class="small soft">A hedge needs about four times its size as security, which comes back when it closes. Setting up also moves ${Number(plan.sol)} SOL for network costs, about two thirds of which you can take back.</p>
+      <label>USDC to move into it<input id="limitedUsdc" type="number" min="${Number(plan.suggestedUsdc)}" max="100000" step="1" value="${Number(plan.suggestedUsdc)}" required></label>
+      <p class="small soft">A hedge needs about four times its size as security. You put that up once with the lender, Kamino, where it stays between hedges until you take it out. Setting up also moves ${Number(plan.sol)} SOL for network costs, more than half of which you can take back.</p>
       <p id="limitedWorst"><b>The worst that can happen</b><br><span></span></p>
-      <p class="small soft">Solana itself enforces the limits. It counts them in blocks, so if Solana gets faster they refill sooner. The wallet runs on Swig, a program other people maintain and can update. Your wallet asks you to approve twice.</p>
+      <p class="small soft">Solana itself enforces the limits. It counts them in blocks, so if Solana gets faster they refill sooner. The wallet runs on Swig, a program other people maintain and can update. If a setup stopped halfway, what is already in it counts. Your wallet asks you to approve twice.</p>
       <div class="choices"><button class="main" value="yes">Set it up</button><button class="quiet" value="" formnovalidate>Cancel</button></div>`, async () => {
       const [hedgeUsd, usdc] = [Number(size.value), Number(money.value)];
       await run(() => page.api("/api/wallet/limited/create", { hedgeUsd, usdc, stocks: plan.stocks }), "The separate wallet is ready.");
@@ -265,7 +265,7 @@
       worst.textContent = "Working it out…";
       try {
         plan = await page.api("/api/wallet/limited/plan", { hedgeUsd: Number(size.value) });
-        money.value = plan.suggestedUsdc;
+        money.min = money.value = plan.suggestedUsdc;
         worst.textContent = worstCase(plan);
       } catch (err) { worst.textContent = err.message; }
     });
@@ -273,9 +273,12 @@
 
   function moveMoney(wallet, into) {
     // Shown in whole cents, rounded down. Taking out all that is shown takes the rest with it.
-    const most = Math.floor(wallet.usdc * 100) / 100;
+    const total = wallet.usdc + (wallet.hedgeOpen ? 0 : wallet.securityUsd);
+    const most = Math.floor(total * 100) / 100;
     page.ask(`<h2 id="dialogTitle">${into ? "Add money" : "Take money out"}</h2>
-      <p>${into ? "Moves USDC from your own wallet to the separate wallet." : `The separate wallet has ${usd(wallet.usdc)} USDC free. Security for an open hedge comes back when the hedge closes.`}</p>
+      <p>${into ? "Moves USDC from your own wallet to the separate wallet." : wallet.hedgeOpen
+        ? `The separate wallet has ${usd(wallet.usdc)} USDC free. The security can come out once the open hedge is closed.`
+        : `You can take out ${usd(total)} USDC. ${usd(wallet.securityUsd)} of it is security at Kamino. Taking more than ${usd(wallet.usdc)} takes all the security back first, so Gap Guard can't hedge until you add it again, and your wallet asks twice.`}</p>
       <label>USDC<input id="moveUsdc" type="number" min="0.01" step="0.01" ${into ? "" : `max="${most}" value="${most}"`} required></label>
       <div class="choices"><button class="main" value="yes">${into ? "Add" : "Take out"}</button><button class="quiet" value="" formnovalidate>Cancel</button></div>`, async () => {
       const usdc = Number(field.value);
@@ -285,11 +288,30 @@
     const field = document.getElementById("moveUsdc");
   }
 
-  function cancelLimited() {
+  function cancelLimited(unfinished = false) {
+    if (unfinished) {
+      return page.ask(`<h2 id="dialogTitle">Cancel the separate wallet?</h2>
+      <p>Setting it up stops here. It stays yours, and any money in it stays there until you take it out.</p>
+      <div class="choices"><button class="main" value="yes">Cancel it</button><button class="quiet" value="">Keep it</button></div>`,
+      () => run(() => page.api("/api/wallet/limited/cancel", {}), "Cancelled."));
+    }
     page.ask(`<h2 id="dialogTitle">Take away Gap Guard's access?</h2>
       <p>Gap Guard can no longer use the separate wallet. The money stays in it until you take it out, and an open hedge stays open until you close it and approve that in your wallet.</p>
       <div class="choices"><button class="main" value="yes">Take away access</button><button class="quiet" value="">Keep it</button></div>`,
       () => run(() => page.api("/api/wallet/limited/cancel", {}), "Gap Guard can't use the separate wallet any more."));
+  }
+
+  /** Where the money is, for the day Gap Guard itself is gone. Both are public. */
+  function addresses(w) {
+    const text = `Gap Guard separate wallet\nWallet address: ${w.address}\nSwig config address: ${w.configAddress}\nOwner: ${w.ownerAddress}`;
+    return [
+      el("p", { className: "small soft prose" }, "Keep these two addresses somewhere safe. If Gap Guard is ever gone, they and your own wallet are what you need to reach the money, with other software that supports Swig."),
+      el("p", { className: "small", style: "overflow-wrap:anywhere" }, `Wallet: ${w.address}`, el("br"), `Swig config: ${w.configAddress}`),
+      el("div", { className: "actions" }, el("button", {
+        type: "button", className: "quiet",
+        onclick: () => navigator.clipboard.writeText(text).then(() => page.say("Copied."), () => page.say("Your browser didn't allow copying. Select the addresses instead.", false)),
+      }, "Copy the addresses")),
+    ];
   }
 
   /** What the connected wallet does for hedges, with real money on. */
@@ -305,17 +327,28 @@
     }
     const active = hedging.limited.find((w) => w.status === "active");
     const out = [];
-    for (const w of hedging.limited.filter((x) => x.status !== "creating")) {
-      const on = w.status === "active";
+    const holds = (w) => `${usd(w.usdc)} USDC and ${w.sol.toFixed(3)} SOL of yours, plus ${usd(w.securityUsd)} as security at Kamino`;
+    for (const w of hedging.limited) {
+      const on = w.status === "active", unfinished = w.status === "creating";
+      const dollars = w.usdc + (w.hedgeOpen ? 0 : w.securityUsd) >= 0.01;
+      const takeOut = () => dollars ? moveMoney(w, false) : run(() => page.api("/api/wallet/limited/take", { id: w.id, usdc: "all" }), "The SOL is back in your own wallet.");
+      const elsewhere = w.ownerAddress !== current.address;
       out.push(
-        el("h4", {}, on ? "Separate wallet" : "Separate wallet, access taken away"),
+        el("h4", {}, on ? "Separate wallet" : unfinished ? "Separate wallet, not finished" : "Separate wallet, access taken away"),
         p(on
-          ? `Gap Guard hedges ${w.stocks.join(", ")} from this wallet on its own, up to about ${whole(w.hedgeUsd)} every ${hours(hedging.refillHours)}. It holds ${usd(w.usdc)} USDC, plus the security for any open hedge.`
-          : `Gap Guard can't use it any more. It still holds ${usd(w.usdc)} USDC of yours.`),
+          ? `Gap Guard hedges ${w.stocks.join(", ")} from this wallet on its own, up to about ${whole(w.hedgeUsd)} every ${hours(hedging.refillHours)}. It holds ${usd(w.usdc)} USDC, plus ${usd(w.securityUsd)} as security at Kamino.`
+          : unfinished ? `Setting it up stopped halfway, so Gap Guard can't use it yet. It holds ${holds(w)}.`
+          : `Gap Guard can't use it any more. It still holds ${holds(w)}.`),
+        elsewhere ? p(`It belongs to ${short(w.ownerAddress)}. Connect that wallet and use it for hedges to ${unfinished ? "finish this one, or to " : ""}take the money out.`) : null,
+        w.paused ? p(`Paused. ${w.paused.text}. An open hedge is still closed as usual.`) : null,
         el("div", { className: "actions" },
           on ? button("Add money", () => moveMoney(w, true)) : null,
-          w.usdc >= 0.01 ? button("Take money out", () => moveMoney(w, false), !on) : null,
-          on ? button("Take away access", cancelLimited) : null));
+          w.paused?.canGoOn ? button("Let it go on", () => run(() => page.api("/api/wallet/limited/resume", {}), "Gap Guard may hedge from the separate wallet again."), true) : null,
+          unfinished && !elsewhere && hedging.separateAvailable ? button("Finish setting it up", setUpLimited, true) : null,
+          !elsewhere && (dollars || (!on && w.sol >= 0.002)) ? button("Take money out", takeOut, !on && !unfinished) : null,
+          unfinished ? button("Cancel it", () => cancelLimited(true)) : null,
+          on ? button("Take away access", () => cancelLimited()) : null),
+        ...addresses(w));
     }
     if (!active) {
       const started = hedging.limited.some((w) => w.status === "creating");
@@ -323,7 +356,7 @@
         p(`${current.wallet.name} pays for your hedges and asks you each time: once to open one, and once more to close it.`),
         p("A hedge stays open until you approve closing it. Keep this page open around the market's opening so your wallet can ask.", true),
         hedging.separateAvailable ? null : p("Gap Guard can't act on its own with real money yet. That needs a separate wallet, which is still being tested.", true));
-      out.push(el("div", { className: "actions" }, hedging.separateAvailable ? button(started ? "Finish the separate wallet" : "Let it act while I'm away", setUpLimited) : null, button("Stop using this wallet", () =>
+      out.push(el("div", { className: "actions" }, hedging.separateAvailable && !started ? button("Let it act while I'm away", setUpLimited) : null, button("Stop using this wallet", () =>
         run(() => page.api("/api/wallet/forget", {}), "This wallet no longer pays for hedges."))));
     }
     return out.filter(Boolean);

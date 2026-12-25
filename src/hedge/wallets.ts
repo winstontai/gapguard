@@ -1,6 +1,6 @@
 import { PublicKey } from "@solana/web3.js";
 import { config, isLiveMode } from "../config.js";
-import { listHedgeWallets } from "../portfolio/db.js";
+import { hasHedgedFrom, listHedgeWallets, listOpenedLoans, LOAN_DUST, type OpenedLoan } from "../portfolio/db.js";
 import { assertPageOpen, requestApproval } from "../wallet/approvals.js";
 import type { HedgeWallet } from "../wallet/hedgeWallet.js";
 import { loadKeypair } from "../wallet/keypair.js";
@@ -8,6 +8,7 @@ import { assertLocalCopy } from "../wallet/localCopy.js";
 import { currentLimitedWallet, limitedHedgeWallet, limitedWalletAsOwner, listLimitedWallets } from "../wallet/limitedWallet.js";
 import { verifiedWallet } from "../wallet/ownership.js";
 import { getKaminoAccount, type KaminoAccount } from "./kamino.js";
+import { resolveTicker, type XStockEntry } from "../xstocks/resolver.js";
 import { isHedgeRunning, withHedgeLock } from "./journal.js";
 import { RiskLimitError } from "./riskLimits.js";
 
@@ -80,12 +81,59 @@ export async function readHedgeAccounts(mints: string[]): Promise<{ address: str
   return Promise.all(hedgeAddresses().map(async (address) => ({ address, account: await getKaminoAccount(address, mints) })));
 }
 
-/** This user's wallets that still have a loan, or security with the lender. */
+/** A wallet used only by Gap Guard, so every loan in it is ours. The user's own wallet can hold others. */
+const isDedicated = (address: string) => config.TEST_WALLET || listLimitedWallets().some((w) => w.address === address);
+
+/** This user's wallets that still owe something Gap Guard borrowed. */
 async function walletsWithLoan(): Promise<string[]> {
-  return (await readHedgeAccounts([])).filter(({ account }) => account.debtUsd > 0.01 || account.collateralUsd > 0.01).map((a) => a.address);
+  return (await readHedgeAccounts([]))
+    .filter(({ address, account }) => account.debtUsd > 0.01 && (isDedicated(address) || listOpenedLoans(address).size > 0))
+    .map((a) => a.address);
 }
 
 export const hasOpenLoan = async (): Promise<boolean> => (await walletsWithLoan()).length > 0;
+
+/** Interest up to this part of what was borrowed counts as ours. Anything beyond that is taken to be someone else's loan. */
+const INTEREST_ROOM = 0.1;
+
+/** What Gap Guard's own loan in this wallet can have grown to, in whole tokens. */
+function ownLoan(loan: OpenedLoan | undefined, decimals: number): { left: number; most: number } {
+  const [left, borrowed] = [loan?.left ?? 0n, loan?.borrowed ?? 0n].map((raw) => Number(raw) / 10 ** decimals) as [number, number];
+  return { left, most: left + borrowed * INTEREST_ROOM };
+}
+
+/** How much of what is owed on an xStock is ours to close, in whole tokens: all of it, unless part was borrowed outside Gap Guard. */
+export function loanToClose(wallet: HedgeWallet, xstock: XStockEntry, owedQty: number): number {
+  if (wallet.kind !== "approve") return owedQty;
+  const { left, most } = ownLoan(listOpenedLoans(wallet.owner.toBase58()).get(xstock.ticker), xstock.decimals);
+  return owedQty > most ? left : owedQty;
+}
+
+/** Whether repaying this much leaves only interest. That has to go with it, or nothing would show the rest is ours. */
+export function leavesOnlyInterest(wallet: HedgeWallet, xstock: XStockEntry, repayQty: number): boolean {
+  if (wallet.kind !== "approve") return false;
+  const { left } = ownLoan(listOpenedLoans(wallet.owner.toBase58()).get(xstock.ticker), xstock.decimals);
+  return left > 0 && repayQty >= left - Number(LOAN_DUST) / 10 ** xstock.decimals;
+}
+
+/** Whether money left at the lender with no loan can be security from a hedge, and so be taken back with it. */
+export const mayHoldOurSecurity = (wallet: HedgeWallet): boolean => !wallet.keepsSecurity && (wallet.kind !== "approve" || hasHedgedFrom(wallet.owner.toBase58()));
+
+/** Refuses to hedge from a wallet with a loan or security of the user's own at this lender, because the two would mix. */
+export async function assertOnlyOurLoans(wallet: HedgeWallet): Promise<void> {
+  if (wallet.kind !== "approve") return;
+  const address = wallet.owner.toBase58();
+  const ours = [...listOpenedLoans(address)].flatMap(([ticker, loan]) => {
+    const x = resolveTicker(ticker);
+    return x ? [{ mint: x.mint, most: ownLoan(loan, x.decimals).most }] : [];
+  });
+  const account = await getKaminoAccount(address, ours.map((o) => o.mint));
+  const known = account.debtPricing.reduce((sum, d) => sum + Math.min(d.qty, ours.find((o) => o.mint === d.mint)?.most ?? 0) * d.oraclePriceUsd, 0);
+  if (ours.length > 0 ? account.debtUsd <= known + 1 : account.debtUsd <= 0.01 && account.collateralUsd <= 0.01) return;
+  throw new RiskLimitError(
+    "this wallet already has a loan or money in Kamino's xStocks market that isn't part of an open hedge. Take it out on Kamino first, or pay for hedges from another wallet, so the two don't mix"
+  );
+}
 
 /**
  * Refuses to change the paying wallet while a hedge is open in another, because only that one can close it.
@@ -101,9 +149,15 @@ export async function assertCanPayFrom(address: unknown): Promise<void> {
 }
 
 /** The wallet to close a hedge from: the one that owes this xStock, or failing that one with security left to take back. */
-export async function walletToClose(mint: string): Promise<HedgeWallet> {
+export async function walletToClose({ mint, ticker }: XStockEntry): Promise<HedgeWallet> {
   const accounts = await readHedgeAccounts([mint]);
-  const found = accounts.find(({ account }) => (account.debts.get(mint) ?? 0) > 0) ?? accounts.find(({ account }) => account.collateralUsd > 0.01);
+  const owing = accounts.filter(({ account }) => (account.debts.get(mint) ?? 0) > 0);
+  const active = currentLimitedWallet()?.address;
+  const found =
+    owing.find(({ address }) => isDedicated(address) || listOpenedLoans(address).has(ticker)) ??
+    // The active separate wallet keeps its security on purpose, and money in a wallet never hedged from isn't ours.
+    accounts.find(({ address, account }) => account.debtUsd <= 0.01 && account.collateralUsd > 0.01 && address !== active && hasHedgedFrom(address));
+  if (!found && owing.length > 0) throw new RiskLimitError(`the ${ticker} loan in your wallet wasn't opened by Gap Guard. Close it on Kamino`);
   if (!found) return currentHedgeWallet();
   const wallet = hedgeWalletAt(found.address);
   if (!wallet) throw new RiskLimitError(`that hedge is in the wallet ${found.address}, which isn't connected any more. Connect it and confirm it is yours to close the hedge`);

@@ -16,7 +16,7 @@ import { isSignedBy } from "./signature.js";
 const ANSWER_WITHIN_MS = 50_000;
 /** The dashboard asks every couple of seconds, but a tab in the background is slowed to once a minute. */
 const PAGE_SEEN_WITHIN_MS = 65_000;
-/** Phantom and Solflare may add these to protect the user. They only ever check balances and stop the transaction. */
+/** Phantom and Solflare may add these to protect the user. They check balances and stop the transaction, and can open small accounts that the user pays the deposit for. */
 const LIGHTHOUSE = "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95";
 
 /** The user's wallet didn't sign, so nothing was sent. */

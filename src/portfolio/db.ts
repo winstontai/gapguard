@@ -216,6 +216,52 @@ export function listHedgeSteps(hedgeId: number): HedgeStep[] {
   return rows.map((r) => ({ ...r, data: JSON.parse(r.data) as HedgeStepData }));
 }
 
+// Under a cent. Rounding to whole base units can leave this much on paper after a loan is repaid.
+export const LOAN_DUST = 1_000n;
+
+export interface OpenedLoan {
+  /** Borrowed and not repaid. */
+  left: bigint;
+  /** Everything borrowed since nothing was owed, which is what the interest was charged on. */
+  borrowed: bigint;
+}
+
+/**
+ * What Gap Guard borrowed in this wallet and hasn't repaid, per xStock ticker in base units, without interest.
+ * A wallet can also hold loans its owner took out elsewhere, and those aren't ours to close.
+ */
+export function listOpenedLoans(walletAddress: string): Map<string, OpenedLoan> {
+  const steps = getDb()
+    .prepare(
+      `SELECT h.xstock_ticker AS ticker, s.step, s.data FROM hedge_steps s JOIN hedge_ledger h ON h.id = s.hedge_id
+       WHERE h.user_id = ? AND h.wallet_address = ?
+         AND ((s.step = 'borrow' AND s.status IN ('sent', 'confirmed')) OR (s.step = 'repay' AND s.status = 'confirmed'))
+       ORDER BY s.id`
+    )
+    .all(currentUserId(), walletAddress) as { ticker: string; step: string; data: string }[];
+  const loans = new Map<string, OpenedLoan>();
+  for (const { ticker, step, data } of steps) {
+    const { qtyBase = "0", closeAll } = JSON.parse(data) as HedgeStepData;
+    const loan = loans.get(ticker) ?? { left: 0n, borrowed: 0n };
+    const qty = BigInt(qtyBase);
+    const left = step === "borrow" ? loan.left + qty : closeAll ? 0n : loan.left - qty;
+    if (left > LOAN_DUST) loans.set(ticker, { left, borrowed: step === "borrow" ? loan.borrowed + qty : loan.borrowed });
+    else loans.delete(ticker);
+  }
+  return loans;
+}
+
+/** Whether a hedge ever got as far as putting security up from this wallet. One that was refused doesn't count. */
+export function hasHedgedFrom(walletAddress: string): boolean {
+  const found = getDb()
+    .prepare(
+      `SELECT 1 FROM hedge_steps s JOIN hedge_ledger h ON h.id = s.hedge_id
+       WHERE h.user_id = ? AND h.wallet_address = ? AND s.step = 'borrow' AND s.status IN ('sent', 'confirmed') LIMIT 1`
+    )
+    .get(currentUserId(), walletAddress);
+  return found !== undefined;
+}
+
 // A hedge that failed after its borrow went out still owes that money, so it counts towards the limits.
 const FAILED_AFTER_BORROWING = `(status = 'failed' AND EXISTS (
   SELECT 1 FROM hedge_steps s WHERE s.hedge_id = hedge_ledger.id AND s.step = 'borrow' AND s.status IN ('sent', 'confirmed')))`;

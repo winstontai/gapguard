@@ -4,11 +4,12 @@
  *
  *   surfpool start --network mainnet
  *   RUN_MODE=mainnet-live SOLANA_RPC_URL=http://127.0.0.1:8899 SOLANA_WS_URL=ws://127.0.0.1:8900 \
- *   DATABASE_PATH=$(mktemp -d)/fork.sqlite npx tsx scripts/fork-wallets.ts approve|away|limited|cancel-open|night-approve|night-limited
+ *   DATABASE_PATH=$(mktemp -d)/fork.sqlite npx tsx scripts/fork-wallets.ts approve|away|limited|cancel-open|night-approve|night-limited|own-loan|interest|broken-setup
  */
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { recordHedge } from "../src/hedge/executor.js";
 import { USDC_MINT } from "../src/hedge/jupiter.js";
+import { executeKaminoOp } from "../src/hedge/kamino.js";
 import { hedgeWalletMode, readHedgeAccounts } from "../src/hedge/wallets.js";
 import { getDb, listPendingHedges } from "../src/portfolio/db.js";
 import { Protection } from "../src/protection/engine.js";
@@ -16,11 +17,12 @@ import { SettingsStore } from "../src/settings.js";
 import { pendingApproval } from "../src/wallet/approvals.js";
 import { getRawTokenBalance } from "../src/wallet/balances.js";
 import { getConnection } from "../src/wallet/connection.js";
-import { currentLimitedWallet } from "../src/wallet/limitedWallet.js";
+import type { HedgeWallet } from "../src/wallet/hedgeWallet.js";
+import { currentLimitedWallet, KEY_LAMPORTS } from "../src/wallet/limitedWallet.js";
 import { resolveTicker } from "../src/xstocks/resolver.js";
 import { resolveUnderlying } from "../src/xstocks/underlying.js";
 import { moveIn, person, post, proveWallet, signMessage, user, userAddress } from "./fork-person.js";
-import { check } from "./fork-setup.js";
+import { check, giveTokens } from "./fork-setup.js";
 
 const part = process.argv[2];
 const TICKER = process.env.FORK_TICKER ?? "QQQX";
@@ -94,13 +96,25 @@ if (part === "approve" || part === "away") {
 
   person.asked.length = 0;
   person.away = true;
+  const solBefore = await connection.getBalance(wallet);
+  getDb().prepare("UPDATE limited_wallets SET program_slot = 1").run();
+  await refused(() => hedge("open", SIZE), /Swig.* was changed/, "nothing opens after Swig was changed");
+  await post("limited/resume");
+  getDb().prepare("UPDATE limited_wallets SET lender_slot = 1").run();
+  await refused(() => hedge("open", SIZE), /Kamino's lending program was changed/, "nor after Kamino was changed");
+  await post("limited/resume");
   const opened = await hedge("open", SIZE);
+  // Both changed again with a hedge open: closing it still has to work.
+  getDb().prepare("UPDATE limited_wallets SET program_slot = 1, lender_slot = 1").run();
   console.log("     ", opened.detail);
   check((await loan()).debt > 0, "a hedge opens with nobody there");
   await hedge("unwind", "all");
   const closed = await loan();
-  check(closed.debt === 0 && closed.collateral < 0.01, "and closes");
+  check(closed.debt === 0 && closed.collateral > 200, `and closes, with the security left at Kamino ($${closed.collateral.toFixed(2)})`);
+  const solSpent = solBefore - (await connection.getBalance(wallet));
+  check(solSpent <= KEY_LAMPORTS, `costing no more SOL than the key may spend (${solSpent / 1e9})`);
   check(person.asked.length === 0, "without asking the user's wallet");
+  await post("limited/resume");
   await refused(() => hedge("open", SIZE), /refills in about \d+ hours/, "a second one right after is over the limits");
   console.log(`      separate wallet: ${(await usdc(wallet)).toFixed(2)} USDC, ${(await connection.getBalance(wallet)) / 1e9} SOL; key: ${(await connection.getBalance(new PublicKey(currentLimitedWallet()!.signerAddress))) / 1e9} SOL`);
   person.away = false;
@@ -113,6 +127,7 @@ if (part === "approve" || part === "away") {
   check((await connection.getBalance(signer)) === 0, "the leftover fees went back");
   const had = await usdc(user.publicKey);
   await post("limited/take", { id, usdc: "all" });
+  check((await loan()).collateral < 0.01, "the security came back too");
   check((await usdc(wallet)) === 0 && (await usdc(user.publicKey)) > had, "the money is back in the user's own wallet");
 } else if (part === "cancel-open") {
   const plan = await post("limited/plan", { hedgeUsd: SIZE });
@@ -169,11 +184,107 @@ if (part === "approve" || part === "away") {
     check(person.asked.length === 0, "it closes without asking either");
   }
   const after = await loan();
-  check(after.debt === 0 && after.collateral < 0.01, "the hedge is closed and the security is back");
+  const kept = part === "night-limited";
+  check(after.debt === 0 && (kept ? after.collateral > 200 : after.collateral < 0.01), `the hedge is closed and the security is ${kept ? "kept for the next one" : "back"}`);
   await protection.tick();
   check(protection.proposalsView().length === 0, "and nothing is left to answer");
   console.log("      told:", told);
-} else throw new Error("say which part: approve, away, limited, cancel-open, night-approve or night-limited");
+} else if (part === "own-loan") {
+  // The user's own business with the same lender, which Gap Guard has to leave alone.
+  const own: HedgeWallet = {
+    kind: "approve", owner: user.publicKey, feePayer: user.publicKey, interactive: true,
+    async sign(txs) {
+      for (const { tx } of txs) tx.sign([user]);
+      return txs;
+    },
+  };
+  await executeKaminoOp(own, { kind: "deposit", usdcBase: 100_000_000n }, "");
+  await refused(() => hedge("open", SIZE), /isn't part of an open hedge/, "no hedge from a wallet with the user's own money at Kamino");
+  await refused(() => hedge("unwind", "all"), /no open Kamino short/, "and closing doesn't take that money out");
+  await post("forget");
+  await proveWallet();
+  check(true, "the wallet can still be changed");
+  await executeKaminoOp(own, { kind: "withdrawCollateral", usdcBase: "all" }, "");
+  await hedge("open", SIZE);
+  const ours = (await loan()).debt;
+  await executeKaminoOp(own, { kind: "borrow", xstockMint: xstock.mint, qtyBase: 5_000_000n, depositUsdcBase: 100_000_000n }, "");
+  check((await loan()).debt > ours * 1.5, "later the user borrows more of the same stock themselves");
+  await refused(() => post("forget"), /close your open hedges/, "a hedge of ours still holds the wallet");
+  await hedge("unwind", "all");
+  const left = await loan();
+  check(Math.abs(left.debt - 0.05) < 0.001 && left.collateral > 200, `closing the hedge leaves their own loan (${left.debt.toFixed(4)}) and the security`);
+  await refused(() => hedge("unwind", "all"), /wasn't opened by Gap Guard/, "and closing again doesn't touch it");
+} else if (part === "interest") {
+  // A long wait can't be played here, because Kamino refuses old prices. Writing down that a little less was
+  // borrowed looks the same from here: more is owed than Gap Guard's records say.
+  const earns = (part: number) =>
+    getDb().prepare("UPDATE hedge_steps SET data = json_set(data, '$.qtyBase', CAST(CAST(json_extract(data, '$.qtyBase') * ? AS INTEGER) AS TEXT)) WHERE step = 'borrow'").run(1 - part);
+  await hedge("open", SIZE);
+  const opened = (await loan()).debt;
+  earns(0.02);
+  await hedge("unwind", SIZE * 0.92);
+  const rest = await loan();
+  check(rest.debt > opened * 0.05 && rest.debt < opened * 0.12, `most of it is closed (${rest.debt.toFixed(6)} of ${opened.toFixed(6)} left)`);
+  await hedge("unwind", "all");
+  const closed = await loan();
+  check(closed.debt === 0 && closed.collateral < 0.01, "closing the rest takes the interest with it, and the security comes back");
+  // The same, with the last part closed by amount: it covers what was borrowed, but not the interest.
+  await hedge("open", SIZE);
+  earns(0.02);
+  await hedge("unwind", SIZE * 0.99);
+  const all = await loan();
+  check(all.debt === 0 && all.collateral < 0.01, "so does closing all that was borrowed by amount");
+} else if (part === "broken-setup") {
+  const plan = await post("limited/plan", { hedgeUsd: SIZE });
+  const setUp = () => post("limited/create", { hedgeUsd: SIZE, usdc: plan.suggestedUsdc, stocks: plan.stocks });
+  const send = connection.sendRawTransaction.bind(connection);
+  let sent = 0;
+  // The wallet is made and the money moved. Then the network goes away.
+  connection.sendRawTransaction = async (...args) => {
+    if (++sent > 2) throw new Error("the network is down");
+    return send(...args);
+  };
+  await refused(setUp, /network is down/, "setting up breaks off after the money moved");
+  connection.sendRawTransaction = send;
+  const shown = async () => (await post("hedging")).limited as { id: number; address: string; configAddress: string; status: string; usdc: number; sol: number }[];
+  const [half] = await shown();
+  check(half?.status === "creating" && half.usdc === plan.suggestedUsdc && half.configAddress.length > 30, `the dashboard shows it, with its addresses and ${half?.usdc} USDC`);
+
+  const other = Keypair.generate();
+  await proveWallet(other);
+  await refused(setUp, /already started a separate wallet from/, "a new one can't be started from another wallet");
+  check((await shown())[0]?.address === half!.address, "and the first is still there");
+  await proveWallet();
+
+  const had = await usdc(user.publicKey);
+  await post("limited/take", { id: half!.id, usdc: "all" });
+  check((await usdc(user.publicKey)) === had + half!.usdc && (await shown())[0]!.sol < 0.002, "the money can be taken out before it is finished");
+
+  sent = 0;
+  connection.sendRawTransaction = async (...args) => {
+    if (++sent > 1) throw new Error("the network is down");
+    return send(...args);
+  };
+  await refused(setUp, /network is down/, "it breaks off again after the money moved");
+  connection.sendRawTransaction = send;
+  // Everything the user has left is less than the full amount, which is already in there.
+  await giveTokens(userAddress, USDC_MINT, 1_000_000);
+  await setUp();
+  const [finished] = await shown();
+  check(finished?.address === half!.address && finished.status === "active" && hedgeWalletMode() === "limited", "carrying on finishes the same wallet, without moving the money twice");
+  await hedge("open", SIZE);
+  await hedge("unwind", "all");
+  check((await loan()).debt === 0, "and it can hedge");
+
+  await post("limited/cancel");
+  await post("limited/take", { id: half!.id, usdc: "all" });
+  await giveTokens(userAddress, USDC_MINT, 2_000_000_000);
+  person.answer = "approve once, then decline";
+  await refused(setUp, /didn't approve/, "another one, stopped before any money moved");
+  person.answer = "approve";
+  await post("limited/cancel");
+  check((await shown()).every((w) => w.status === "cancelled") && currentLimitedWallet() === null, "can be cancelled");
+} else throw new Error("say which part: approve, away, limited, cancel-open, night-approve, night-limited, own-loan, interest or broken-setup");
 
 console.log("steps", getDb().prepare("SELECT h.id, h.side, h.status, group_concat(s.step || ':' || s.status, ' ') AS steps FROM hedge_ledger h LEFT JOIN hedge_steps s ON s.hedge_id = h.id GROUP BY h.id").all());
 process.exit(0);

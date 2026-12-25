@@ -268,7 +268,7 @@ const outside = new RateLimit(20, 10 * 60_000);
 const OUTSIDE_ROUTES = new Set(["/api/brokerage/sync", "/api/brokerage/connect", "/api/wallet/balance", "/api/account/telegram", "/api/account/telegram/test"]);
 
 /** Linking a wallet, or giving Gap Guard its own way into one. Taking that away again never needs a password. */
-const WALLET_ROUTES_CONFIRMED = new Set(["/api/wallet/prove/finish", "/api/wallet/limited/create"]);
+const WALLET_ROUTES_CONFIRMED = new Set(["/api/wallet/prove/finish", "/api/wallet/limited/create", "/api/wallet/limited/resume"]);
 
 /**
  * When Gap Guard signs by itself, no wallet asks before real money is spent, so the password does. Only for

@@ -50,7 +50,7 @@ export async function moveIn(ticker: string, xstockTicker: string): Promise<void
   pendingApproval(userAddress);
 }
 
-export async function proveWallet(): Promise<void> {
-  const { message } = await post("prove/start", { address: userAddress });
-  await post("prove/finish", { signature: signMessage(message), wallet: "Phantom" });
+export async function proveWallet(key = user): Promise<void> {
+  const { message } = await post("prove/start", { address: key.publicKey.toBase58() });
+  await post("prove/finish", { signature: signMessage(message, key), wallet: "Phantom" });
 }

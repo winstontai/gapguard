@@ -32,7 +32,7 @@ vi.mock("../src/hedge/kamino.js", async (original) => ({ ...(await original<obje
 
 import { recordHedge } from "../src/hedge/executor.js";
 import { assertSafeToForget, hedgeWalletMode } from "../src/hedge/wallets.js";
-import { getDb } from "../src/portfolio/db.js";
+import { getDb, insertHedge, insertHedgeStep, settleHedgeStep } from "../src/portfolio/db.js";
 import type { Protection } from "../src/protection/engine.js";
 import { insertProposal } from "../src/protection/proposals.js";
 import { SettingsStore } from "../src/settings.js";
@@ -116,9 +116,12 @@ describe("before an account is deleted", () => {
   it("an open hedge has to be closed", async () => {
     ownWallet();
     await expect(check()).resolves.toBeUndefined();
-    loan.debtUsd = 20;
+    // A loan or deposit the user has at the same lender themselves is theirs to keep.
+    Object.assign(loan, { debtUsd: 20, collateralUsd: 60 });
+    await expect(check()).resolves.toBeUndefined();
+    const id = runAsUser(OWNER_ID, () => insertHedge({ ts: 1, xstockTicker: "QQQX", mint: "m", side: "open", usdAmount: 20, priceUsd: 100, gapPctAtHedge: 0, triggeredBy: "test", txSignature: "s", status: "confirmed", notes: null, walletAddress: "mine" }));
+    runAsUser(OWNER_ID, () => settleHedgeStep(insertHedgeStep(id, "borrow", { owner: "mine", qtyBase: "20000000" }), "confirmed"));
     await expect(check()).rejects.toThrow("close your open hedges");
-    Object.assign(loan, { debtUsd: 0, collateralUsd: 20 });
-    await expect(check()).rejects.toThrow("close your open hedges");
+    getDb().exec("DELETE FROM hedge_steps; DELETE FROM hedge_ledger");
   });
 });
