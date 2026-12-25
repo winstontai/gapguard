@@ -49,4 +49,25 @@ describe("when a service goes down", () => {
     expect((await proposal()).blockedReason).toMatch(/couldn't be read/);
     expect(await shorts()).toEqual([]);
   });
+
+  it("says after a sleep that nothing was watched, instead of reporting a breakdown", async () => {
+    await weekend();
+    await app.start(MORNING);
+    await app.settle();
+    let now = MORNING + 3 * 60 * MINUTE;
+    await app.setClock(now);
+    await app.settle();
+    expect((await app.get("/healthz")).ok).toBe(true);
+    // Awake for a few minutes, in steps too short to be a sleep.
+    for (let i = 0; i < 4; i++) {
+      await app.setClock((now += 50_000));
+      await new Promise((done) => setTimeout(done, 500));
+    }
+    const alerts = await app.until("the message about the sleep", async () => {
+      const alerts = await app.get("/api/alerts");
+      return alerts.some((a: { text: string }) => /Nothing was watched while the computer slept/.test(a.text)) && alerts;
+    });
+    expect(alerts.some((a: { text: string }) => /not working/.test(a.text))).toBe(false);
+    expect(app.logs).not.toContain("needs attention");
+  });
 });
