@@ -360,7 +360,7 @@ If setting it up breaks off, the dashboard shows what is already in it and its a
 out or cancel it. A new one can't be started from another wallet until then.
 
 A hedge is only opened from the separate wallet if it has the SOL to close it again too. Adding money tops that up, and the
-user is told when it runs low. It pays the network at most 0.0015 SOL extra per swap. The USDC limit is 1.2 times the biggest hedge. If the stock rises by more than that covers,
+user is told when it runs low. It pays the network at most 0.0015 SOL extra per swap and 0.0004 per loan step. The USDC limit is 1.2 times the biggest hedge. If the stock rises by more than that covers,
 Gap Guard closes as much as the limit allows and the rest once it refills, and tells the user, who can also close the rest themselves.
 A higher limit would close more at once, but would let a stolen key take more.
 

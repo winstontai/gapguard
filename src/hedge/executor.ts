@@ -144,8 +144,11 @@ async function assertRoomFor(wallet: HedgeWallet, needs: { mint: string; amount:
 const ACCOUNT_LAMPORTS = 2_200_000n;
 /** Routes rarely go through more tokens than this. If one does, closing falls back to a single pool. */
 const ACCOUNTS_TO_CLOSE = 3n;
-/** In the key's own account before opening: the sale and the buyback at the most each may cost (MAX_SWAP_FEE_LAMPORTS), and the small fixed fees. */
-const FEES_TO_CLOSE = 5_000_000n;
+/**
+ * In the key's own account before opening: the sale and the buyback at the most each may cost
+ * (MAX_SWAP_FEE_LAMPORTS), borrowing and repaying at theirs (MAX_LOAN_FEE_LAMPORTS), the small fixed fees, and the 0.0009 SOL an account can't go below.
+ */
+export const FEES_TO_CLOSE = 5_000_000n;
 /** Below this, or below a tenth of what is open, closing part of a hedge isn't worth the fees. */
 const MIN_PART_USD = 1;
 

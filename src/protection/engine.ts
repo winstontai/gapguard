@@ -50,6 +50,16 @@ import { getGapRisk } from "./riskFeed.js";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const REMIND_EVERY_MS = 60 * 60_000;
 const DUST_USD = 1;
+/** A message that doesn't arrive is tried less often, but never less than this, and for a day at most. */
+const RESEND_WITHIN_MS = 15 * 60_000;
+const RESEND_FOR_MS = 24 * 60 * 60_000;
+interface Unsent {
+  text: string;
+  whileOpen?: string;
+  since: number;
+  times: number;
+  retryAt: number;
+}
 /** A close that keeps being refused is tried less often, but never less than this. */
 const RETRY_CLOSE_WITHIN_MS = 10 * 60_000;
 const REPEAT_REFUSED_MS = 6 * 60 * 60_000;
@@ -74,7 +84,7 @@ export interface ProtectionDeps {
   execute: typeof recordHedge;
   /** Labels of brokerage accounts whose share counts may be out of date. */
   staleAccounts: () => Set<string>;
-  /** False: it should have reached the user and didn't. `retryKey` marks one that is sent again until it does. */
+  /** False: it should have reached the user and didn't, and is worth trying again with the same `retryKey`. */
   notify: (text: string, retryKey?: string) => Promise<boolean>;
   walletMode: () => HedgeWalletMode;
   /** False switches everything off, whatever the settings say. */
@@ -118,8 +128,8 @@ export class Protection {
   private readonly deps: ProtectionDeps;
   private readonly tonight = new Map<string, { risk: GapRisk; valueUsd: number }>();
   private readonly reminded = new Map<string, number>();
-  /** Messages that didn't arrive, by retry key. Sent again on every check. */
-  private readonly unsent = new Map<string, string>();
+  /** Messages that didn't arrive, by retry key. */
+  private readonly unsent = new Map<string, Unsent>();
   /** Hedges the user was told the separate wallet can't pay for tonight. */
   private readonly toldSpent = new Set<number>();
   /** Automatic closes that were refused, per xStock. */
@@ -139,8 +149,8 @@ export class Protection {
   tick(): Promise<void> {
     return this.exclusive(async () => {
       if (!this.deps.available) return;
-      for (const [key, text] of [...this.unsent]) await this.tell(key, text);
       const now = this.deps.now();
+      await this.resend(now);
       await this.expire((p) => p.sessionEnd <= now);
       const settings = this.settingsStore.get();
       if (settings.paused) return;
@@ -461,14 +471,31 @@ export class Protection {
     }
   }
 
-  /** For what the user has to know: tried again until it arrives. A newer message with the same key replaces it. */
-  private async tell(key: string, text: string): Promise<void> {
+  /** Tries again what didn't arrive, less and less often, and drops what is no longer true or too old to matter. */
+  private async resend(now: number): Promise<void> {
+    for (const [key, message] of [...this.unsent]) {
+      const over = message.whileOpen !== undefined && protectionShortShares(listHedgeFillsBetween(message.whileOpen, 0, now + 1)).protection === 0;
+      if (over || now - message.since >= RESEND_FOR_MS) this.unsent.delete(key);
+      else if (now >= message.retryAt) await this.tell(key, message.text, message.whileOpen, message);
+    }
+  }
+
+  /**
+   * For what the user has to know: tried again until it arrives. A newer message with the same key replaces it.
+   * `whileOpen` is the hedge that has to be open still for the message to be true.
+   */
+  private async tell(key: string, text: string, whileOpen?: string, earlier?: Unsent): Promise<void> {
     const arrived = await this.deps.notify(text, key).catch((err: unknown) => {
       logger.error({ err, key }, "couldn't send a message");
       return false;
     });
-    if (arrived) this.unsent.delete(key);
-    else this.unsent.set(key, text);
+    if (arrived) {
+      this.unsent.delete(key);
+      return;
+    }
+    const now = this.deps.now();
+    const times = (earlier?.times ?? 0) + 1;
+    this.unsent.set(key, { text, whileOpen, since: earlier?.since ?? now, times, retryAt: now + Math.min(RESEND_WITHIN_MS, 60_000 * 2 ** (times - 1)) });
   }
 
   /**
@@ -510,7 +537,8 @@ export class Protection {
         await this.tell(
           `closed:${xstockTicker}`,
           `*${outcome.live ? "" : "Simulated: "}closed ${outcome.rest ? "part of " : ""}the ${underlyingTicker} hedge*\nThe market has reopened. Bought back ${usd(outcome.usdAmount)} at ${usd(outcome.priceUsd)}.` +
-            (outcome.rest ? `\n${escapeMd(outcome.rest)}.` : "")
+            (outcome.rest ? `\n${escapeMd(outcome.rest)}.` : ""),
+          outcome.rest ? xstockTicker : undefined
         );
       } catch (err) {
         logger.error({ err, xstockTicker }, "closing a hedge failed, will retry on the next check");
@@ -526,7 +554,7 @@ export class Protection {
     this.refused.set(xstockTicker, { times, retryAt: now + Math.min(RETRY_CLOSE_WITHIN_MS, 60_000 * 2 ** (times - 1)), toldAt: tell ? now : before.toldAt });
     if (!tell) return;
     const why = sentence(err instanceof Error ? err.message : String(err));
-    await this.tell(`refused:${xstockTicker}`, `*The ${ticker} hedge is still open*\nThe market has reopened, but closing it didn't work. ${escapeMd(why)}\nGapguard keeps trying. Until it closes, it loses money whenever ${ticker} rises.`);
+    await this.tell(`refused:${xstockTicker}`, `*The ${ticker} hedge is still open*\nThe market has reopened, but closing it didn't work. ${escapeMd(why)}\nGapguard keeps trying. Until it closes, it loses money whenever ${ticker} rises.`, xstockTicker);
   }
 
   /** For a wallet only the user can sign with. The hedge counts as open until their close has gone through. */

@@ -1,5 +1,5 @@
 import { address, createNoopSigner, createSolanaRpc } from "@solana/kit";
-import { PublicKey, TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import {
   DEFAULT_RECENT_SLOT_DURATION_MS,
   FloatRateReserveKind,
@@ -12,6 +12,7 @@ import {
   type KaminoReserve,
 } from "@kamino-finance/klend-sdk";
 import { config } from "../config.js";
+import { logger } from "../logger.js";
 import { getConnection } from "../wallet/connection.js";
 import { buildFor, loadTables, sendAll, TooLargeError, type BuiltTx, type HedgeWallet } from "../wallet/hedgeWallet.js";
 import { TxRejectedError, type OnSigned } from "../wallet/send.js";
@@ -19,6 +20,12 @@ import { USDC_MINT } from "./jupiter.js";
 
 const rpc = createSolanaRpc(config.SOLANA_RPC_URL);
 const EXTRA_COMPUTE_UNITS = 1_000_000;
+/**
+ * The most, and the least, a lending step pays the network extra, so it isn't left behind when the market is busy.
+ * The separate wallet keeps enough for borrowing and repaying at the most (FEES_TO_CLOSE in executor.ts).
+ */
+export const MAX_LOAN_FEE_LAMPORTS = 400_000;
+const MIN_LOAN_FEE_LAMPORTS = 10_000;
 // refreshAll() reloads every reserve; one hedge touches the market 3-5 times in a few seconds, which
 // public RPC rate-limits. Reserve state that's seconds old is fine: each transaction refreshes the
 // reserves on-chain, and obligations are always fetched fresh.
@@ -257,6 +264,29 @@ async function stepsOf(wallet: HedgeWallet, op: KaminoOp): Promise<{ steps: Step
   return { steps, luts: action.luts.map(String) };
 }
 
+/** The extra fee for a step this size, within the limits above. `recent` holds the lowest price that got into each recent block for the same accounts; this beats three quarters of them. */
+export function loanFee(recent: number[], units: number): number {
+  const sorted = [...recent].sort((a, b) => a - b);
+  const price = sorted[Math.floor(sorted.length * 0.75)] ?? 0;
+  return Math.min(MAX_LOAN_FEE_LAMPORTS, Math.max(MIN_LOAN_FEE_LAMPORTS, Math.ceil((price * units) / 1e6)));
+}
+
+/** The instruction that sets the extra fee, or none if the step doesn't say how much compute it may use. */
+async function feeFor(ixs: TransactionInstruction[]): Promise<TransactionInstruction[]> {
+  const limit = ixs.find((ix) => ix.programId.equals(ComputeBudgetProgram.programId) && ix.data[0] === 2);
+  if (!limit) return [];
+  const units = Math.min(1_400_000, limit.data.readUInt32LE(1));
+  const written = new Map(ixs.flatMap((ix) => ix.keys.filter((k) => k.isWritable).map((k) => [k.pubkey.toBase58(), k.pubkey] as const)));
+  const recent = await getConnection()
+    .getRecentPrioritizationFees({ lockedWritableAccounts: [...written.values()].slice(0, 128) })
+    .catch((err: unknown) => {
+      logger.warn({ err }, "couldn't read recent network fees, paying the most a loan step may");
+      return null;
+    });
+  const lamports = recent ? loanFee(recent.map((r) => r.prioritizationFee), units) : MAX_LOAN_FEE_LAMPORTS;
+  return [ComputeBudgetProgram.setComputeUnitPrice({ microLamports: Math.floor((lamports * 1e6) / units) })];
+}
+
 /** Opens these accounts in as few transactions as they fit in. */
 async function packSetup(setup: TransactionInstruction[], build: (ixs: TransactionInstruction[], what: string) => Promise<BuiltTx>): Promise<BuiltTx[]> {
   const built: BuiltTx[] = [];
@@ -285,14 +315,21 @@ export async function prepareKaminoOp(wallet: HedgeWallet, op: KaminoOp, text: s
   // Kamino can list a table that doesn't exist yet, and a table can't be used by the transaction that creates it.
   const tables = await loadTables(getConnection(), luts.map((a) => new PublicKey(a)));
   const build = (ixs: TransactionInstruction[], what: string) => buildFor(wallet, ixs, tables, what);
+  const fee = await feeFor(steps.map((s) => s.ix));
   try {
-    return [await build(steps.map((s) => s.ix), text)];
+    return [await build([...fee, ...steps.map((s) => s.ix)], text)];
   } catch (err) {
     if (!(err instanceof TooLargeError)) throw err;
   }
   const setup = steps.filter((s) => SETUP.test(s.label)).map((s) => s.ix);
   const main = steps.filter((s) => !SETUP.test(s.label)).map((s) => s.ix);
-  return [...(await packSetup(setup, build)), await build(main, text)];
+  const last = await build([...fee, ...main], text).catch((err: unknown) => {
+    // Better without the extra fee than not at all.
+    if (!(err instanceof TooLargeError) || fee.length === 0) throw err;
+    logger.warn({ op: op.kind }, "no room for the extra network fee");
+    return build(main, text);
+  });
+  return [...(await packSetup(setup, build)), last];
 }
 
 const sameStep = (ix: TransactionInstruction) => [ix.programId, ...ix.keys.map((k) => k.pubkey), ix.data.toString("hex")].join();

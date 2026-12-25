@@ -197,6 +197,8 @@ export async function acceptProgramVersions(): Promise<void> {
 }
 
 /** Warned about well before a hedge is refused for it. */
+/** A top-up smaller than this wouldn't pay for anything. */
+const WORTH_MOVING_LAMPORTS = 1_000_000;
 const LOW_LAMPORTS = 10_000_000;
 const LOW_FEE_LAMPORTS = 8_000_000;
 
@@ -466,8 +468,8 @@ function insertRow(config: PublicKey, owner: PublicKey, plan: LimitPlan, neverMa
 }
 
 /**
- * Moves USDC in, and brings the SOL for network costs back up if it has run low. The USDC moves even if the user can't
- * spare the SOL, because it may be what closing a hedge is waiting for. `solStillLow` then says so.
+ * Moves USDC in, and brings the SOL for network costs back up as far as the user can spare it. The USDC moves even if
+ * they can't spare any, because it may be what closing a hedge is waiting for. `solStillLow` then says so.
  */
 export async function addToLimitedWallet(usdcBase: bigint): Promise<{ signature: string; solStillLow: boolean }> {
   const row = currentLimitedWallet();
@@ -483,9 +485,10 @@ export async function addToLimitedWallet(usdcBase: bigint): Promise<{ signature:
   for (const [to, full] of [[row.signerAddress, FEE_LAMPORTS], [row.address, 2 * KEY_LAMPORTS]] as const) {
     const toPubkey = new PublicKey(to);
     const missing = full - (await connection.getBalance(toPubkey));
-    if (missing <= full / 4 || missing > spare) continue;
-    topUps.push({ toPubkey, lamports: missing });
-    spare -= missing;
+    const lamports = Math.min(missing, spare);
+    if (missing <= full / 4 || lamports < WORTH_MOVING_LAMPORTS) continue;
+    topUps.push({ toPubkey, lamports });
+    spare -= lamports;
   }
   const solMoved = topUps.reduce((sum, t) => sum + t.lamports, 0);
   const move = await buildFor(

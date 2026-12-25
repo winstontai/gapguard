@@ -30,6 +30,9 @@ const { checkSwapContents, checkSwapEffects } = await import("../src/hedge/swapC
 const { withMoreCompute } = await import("../src/wallet/hedgeWallet.js");
 const { getQuote } = await import("../src/hedge/jupiter.js");
 const { RiskLimitError } = await import("../src/hedge/riskLimits.js");
+const { loanFee, MAX_LOAN_FEE_LAMPORTS } = await import("../src/hedge/kamino.js");
+const { FEES_TO_CLOSE } = await import("../src/hedge/executor.js");
+const { MAX_SWAP_FEE_LAMPORTS } = await import("../src/wallet/limitedWallet.js");
 
 interface Fixture {
   owner: string;
@@ -79,6 +82,16 @@ describe("what a swap may pay the network", () => {
     await expect(check(1_600_000)).resolves.toBeDefined();
     await expect(check(1_600_000, 1_500_000)).rejects.toThrow(/priority fee/);
     await expect(check(1_500_000, 1_500_000)).resolves.toBeDefined();
+  });
+
+  it("follows recent fees for loans, within limits, and the reserve covers the most of everything", () => {
+    expect(loanFee([], 1_000_000)).toBe(10_000);
+    expect(loanFee([0, 0, 0, 50_000], 1_000_000)).toBe(50_000);
+    expect(loanFee([90_000, 1, 2, 3, 4], 1_000_000)).toBe(10_000);
+    expect(loanFee([10_000_000, 10_000_000], 1_000_000)).toBe(MAX_LOAN_FEE_LAMPORTS);
+    const accountMinimum = 890_880;
+    const signatures = 12 * 5_000;
+    expect(2 * MAX_SWAP_FEE_LAMPORTS + 2 * MAX_LOAN_FEE_LAMPORTS + accountMinimum + signatures).toBeLessThanOrEqual(Number(FEES_TO_CLOSE));
   });
 
   it("doesn't grow with the compute a smart wallet adds", () => {

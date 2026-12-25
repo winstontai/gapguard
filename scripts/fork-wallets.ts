@@ -9,7 +9,7 @@
 import { Keypair, PublicKey, sendAndConfirmTransaction, SystemProgram, Transaction } from "@solana/web3.js";
 import { recordHedge } from "../src/hedge/executor.js";
 import { executeSwap, getQuote, USDC_MINT } from "../src/hedge/jupiter.js";
-import { executeKaminoOp } from "../src/hedge/kamino.js";
+import { executeKaminoOp, MAX_LOAN_FEE_LAMPORTS } from "../src/hedge/kamino.js";
 import { hedgeWalletMode, readHedgeAccounts } from "../src/hedge/wallets.js";
 import { getDb, listPendingHedges } from "../src/portfolio/db.js";
 import { Protection } from "../src/protection/engine.js";
@@ -304,11 +304,14 @@ if (part === "approve" || part === "away") {
   const elsewhere = Keypair.generate();
   const pay = (from: Keypair, to: PublicKey, lamports: number) =>
     sendAndConfirmTransaction(connection, new Transaction().add(SystemProgram.transfer({ fromPubkey: from.publicKey, toPubkey: to, lamports })), [from]);
-  await pay(user, elsewhere.publicKey, solOfUser - 7_000_000);
+  await pay(user, elsewhere.publicKey, solOfUser - 8_000_000);
+  const solBefore = await connection.getBalance(wallet);
   const usdcBefore = await usdc(wallet);
   const added = await post("limited/add", { usdc: 5 });
-  check(Math.abs((await usdc(wallet)) - usdcBefore - 5) < 0.01 && added.solStillLow === true, "money still moves when the user can't spare SOL, and the answer says SOL is low");
-  await pay(elsewhere, user.publicKey, solOfUser - 8_000_000);
+  check(Math.abs((await usdc(wallet)) - usdcBefore - 5) < 0.01 && added.solStillLow === true, "money still moves when the user can't spare enough SOL, and the answer says SOL is low");
+  const solAdded = (await connection.getBalance(wallet)) - solBefore;
+  check(solAdded > 2_000_000 && solAdded < 3_000_000, `and as much SOL as they can spare moves with it (${solAdded / 1e9})`);
+  await pay(elsewhere, user.publicKey, solOfUser - 9_000_000);
   check((await post("limited/add", { usdc: 5 })).solStillLow === false, "and no longer says so once it is topped up");
   check((await connection.getBalance(wallet)) >= 2 * KEY_LAMPORTS, "adding money tops up the SOL");
   const before = await connection.getBalance(wallet);
@@ -320,6 +323,10 @@ if (part === "approve" || part === "away") {
 } else if (part === "refused-buyback") {
   const plan = await post("limited/plan", { hedgeUsd: SIZE });
   await post("limited/create", { hedgeUsd: SIZE, usdc: plan.suggestedUsdc, stocks: plan.stocks });
+  // As if the lending market were very busy.
+  connection.getRecentPrioritizationFees = async () => [{ slot: 1, prioritizationFee: 50_000_000 }];
+  const keyAccount = new PublicKey(currentLimitedWallet()!.signerAddress);
+  const feesBefore = await connection.getBalance(keyAccount);
   await hedge("open", SIZE);
   // The first buyback Jupiter builds pays out to someone else, so it is refused before anything is signed.
   const plain = globalThis.fetch;
@@ -336,6 +343,8 @@ if (part === "approve" || part === "away") {
   globalThis.fetch = plain;
   check(built === 2 && singlePool > 0, "a buyback refused before it was sent is tried once more, through a single pool");
   check((await loan()).debt === 0, "and closes the hedge");
+  const paid = feesBefore - (await connection.getBalance(keyAccount));
+  check(paid >= 2 * MAX_LOAN_FEE_LAMPORTS && paid < 4_000_000, `in a busy market borrowing and repaying pay the most they may, and no more (${paid / 1e9} SOL for the whole hedge)`);
   const buybacks = getDb().prepare("SELECT status FROM hedge_steps WHERE step = 'buyback'").all() as { status: string }[];
   check(buybacks.length === 1 && buybacks[0]!.status === "confirmed", "and is written down as one buyback");
 } else if (part === "price-jump") {

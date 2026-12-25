@@ -296,6 +296,29 @@ describe("alerts", () => {
     vi.unstubAllEnvs();
   });
 
+  it("aren't tried again once the user has blocked the bot, and keep their time while they wait", async () => {
+    vi.resetModules();
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "1:token");
+    const [alerts, bot, context, db, users, { GrammyError }] = await Promise.all([import("../src/alerts.js"), import("../src/telegram/bot.js"), import("../src/users/context.js"), import("../src/portfolio/db.js"), import("../src/users/users.js"), import("grammy")]);
+    let answer: Error = new Error("down");
+    vi.spyOn(bot.getBot().api, "sendMessage").mockImplementation((async () => Promise.reject(answer)) as never);
+    users.linkTelegram("10", users.issueCode("telegram", 1, DAY));
+    await context.runAsUser(1, async () => {
+      expect(await alerts.notifyUser("still open", "refused:X")).toBe(false);
+      const shown = () => alerts.listAlerts().find((a) => a.text.startsWith("still open"))!;
+      db.getDb().prepare("UPDATE alerts SET ts = 5 WHERE id = ?").run(shown().id);
+      expect(await alerts.notifyUser("still open", "refused:X")).toBe(false);
+      expect(shown().ts).toBe(5);
+      expect(await alerts.notifyUser("still open, and more", "refused:X")).toBe(false);
+      expect(shown().ts).toBeGreaterThan(5);
+      answer = new GrammyError("x", { ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" }, "sendMessage", {});
+      expect(await alerts.notifyUser("still open", "refused:X")).toBe(true);
+      expect(await bot.sendTelegram(1, "test")).toBe(false);
+    });
+    db.getDb().close();
+    vi.unstubAllEnvs();
+  });
+
   it("keep the latest 200", async () => {
     const user = await newUser();
     await runAsUser(user, async () => {
