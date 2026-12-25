@@ -64,12 +64,14 @@ export function telegramChatOf(userId: number): string | null {
   return getUser(userId)?.telegramChatId ?? (userId === OWNER_ID && config.TELEGRAM_OWNER_CHAT_ID ? config.TELEGRAM_OWNER_CHAT_ID : null);
 }
 
-const setTestedChat = (userId: number, chatId: string | null) => getDb().prepare(`UPDATE users SET telegram_tested_chat = ? WHERE id = ?`).run(chatId, userId);
+/** A chat with one bot says nothing about another. The number before the colon in the token is the bot's id. */
+const withBot = (chatId: string) => `${config.TELEGRAM_BOT_TOKEN.split(":")[0]}/${chatId}`;
+const setTestedChat = (userId: number, chatId: string | null) => getDb().prepare(`UPDATE users SET telegram_tested_chat = ? WHERE id = ?`).run(chatId && withBot(chatId), userId);
 
-/** Whether a test message has reached the chat this user has now, and nothing has shown since that it is gone. */
+/** Whether a test message has reached the chat this user has now, from the bot in use, and nothing has shown since that it is gone. */
 export function telegramWorks(userId: number): boolean {
   const chatId = telegramEnabled ? telegramChatOf(userId) : null;
-  return chatId !== null && getDb().prepare(`SELECT telegram_tested_chat FROM users WHERE id = ?`).pluck().get(userId) === chatId;
+  return chatId !== null && getDb().prepare(`SELECT telegram_tested_chat FROM users WHERE id = ?`).pluck().get(userId) === withBot(chatId);
 }
 
 /** Sends the test message that has to arrive before a real hedge can open. */

@@ -128,7 +128,7 @@ not open them, resume or raise limits.
 
 In `mainnet-live` this isn't optional. No real hedge opens until a test message has reached the chat, because a warning that
 a hedge is near liquidation has to reach someone: press **Account**, then **Send a test**. Do it again after changing the
-chat, or after blocking the bot. Closing hedges and pausing work without Telegram.
+bot or the chat, or after blocking the bot. Closing hedges and pausing work without Telegram.
 
 ## Tests
 
