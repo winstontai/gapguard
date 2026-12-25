@@ -240,7 +240,9 @@ SnapTrade also offers Moomoo, for US and Canadian accounts only. Use one route, 
   holdings stay. The account is marked as possibly out of date, you get one alert, automatic protection asks before
   acting on it, and a **Remove** button appears. A SnapTrade account goes by itself only when its connection was deleted
   while others are still listed, and you get an alert with the shares that are no longer watched. If the same account
-  comes back under a new id, its shares count twice until you remove the old one, and the alert says so. If you disconnect your last broker there, press **Remove** here.
+  comes back under a new id in the same connection, its shares count twice until you remove the old one, and the alert
+  says so. If you connect it again, the old holdings stay until the new connection has loaded. If you disconnect your
+  last broker there, press **Remove** here.
 - **If an account that held stocks suddenly reports none**, the last known holdings stay, marked as possibly out of date,
   until a report at least 30 minutes newer says the same. Then they are dropped and you get an alert.
 - **Where the moomoo sign-in is kept:** encrypted in the database. The key is in `data/secret.key`, readable only by

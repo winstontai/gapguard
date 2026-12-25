@@ -30,6 +30,7 @@ export type AccountUpdate = Omit<BrokerAccount, "uncovered" | "asOf" | "source" 
 
 const MISSING_MESSAGE = "The broker's list came back without this account, so these holdings may be out of date. If you disconnected it, remove it here.";
 const TWICE_MESSAGE = "The broker's list came back without this account, and another one holds the same stocks. If they are the same account, its shares count twice until you remove this one.";
+const REPLACED_MESSAGE = "This account was connected again, and the new connection hasn't loaded yet. The last known holdings stay until it has.";
 const ZERO_MESSAGE = "The broker reports no holdings in this account any more. The last known ones stay until a later update confirms it.";
 
 // Two reads close together can both hit the same fault, and some brokers stamp every read with the current time.
@@ -107,11 +108,20 @@ export function saveAccounts(
         )
         .all(userId, source) as StoredAccount[];
     const before = new Map(readStored().map((a) => [a.id, a]));
+    const awaitingReplacement = new Set<string>();
     for (const account of before.values()) {
       if (listed.has(account.id) || !isGone(account)) continue;
       const shares = describeShares(account.id);
-      // Connecting the same account again replaces it, so its shares are still watched.
-      if (shares.length > 0 && !updates.some((u) => sameNumber(u.label, account.label))) result.disconnected.push({ label: account.label, shares });
+      if (shares.length > 0) {
+        // Connecting the same account again replaces it, but only once the new one has loaded are its shares watched.
+        const replacements = updates.filter((u) => sameNumber(u.label, account.label));
+        const hasLoaded = replacements.some((u) => (u.positions ? u.positions.covered.length + u.positions.uncovered.length > 0 : heldIn(u.id).length > 0));
+        if (!hasLoaded && replacements.some((u) => u.positions === null)) {
+          awaitingReplacement.add(account.id);
+          continue;
+        }
+        if (!hasLoaded) result.disconnected.push({ label: account.label, shares });
+      }
       dropAccount(account.id, now);
     }
 
@@ -177,10 +187,12 @@ export function saveAccounts(
           heldIn(other.id).some((h) => tickers.has(h.ticker))
       );
       result.missing++;
-      if (account.missingTs === null) result.newlyMissing.push(account.label);
+      // The user has just connected it again, so there is nothing to ask of them.
+      const replaced = awaitingReplacement.has(account.id);
+      if (account.missingTs === null && !replaced) result.newlyMissing.push(account.label);
       if (twice && !account.countedTwice) result.newlyTwice.push(account.label);
       db.prepare(`UPDATE brokerage_accounts SET status = 'error', message = ?, missing_ts = ?, counted_twice = ? WHERE user_id = ? AND id = ?`).run(
-        twice ? TWICE_MESSAGE : MISSING_MESSAGE,
+        twice ? TWICE_MESSAGE : replaced ? REPLACED_MESSAGE : MISSING_MESSAGE,
         missingSince,
         twice ? 1 : 0,
         userId,

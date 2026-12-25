@@ -233,16 +233,46 @@ describe("syncing accounts", () => {
     expect(listAlerts().map((a) => a.text.split("\n")[0])).toEqual(["Shares may be counted twice", "Your holdings may be out of date"]);
   });
 
-  it("doesn't call shares unwatched when the same account was connected again", async () => {
-    await syncSnapTrade(client);
-    await syncSnapTrade({
+  describe("when the same account is connected again under a new connection", () => {
+    const reconnected = (positions: BrokerPosition[] | Error, synced = true): SnapTradeClient => ({
       ...client,
       listConnections: async () => [{ id: "c2", disabled: false, brokerage: { display_name: "Fidelity" } }],
-      listAccounts: async () => [{ kind: "investment", id: "new", connection_id: "c2", masked_account_number: "****1", is_paper: false, sync_status: { positions: "2026-12-24T14:30:00Z" } }],
-      listPositions: async () => ({ positions: [pos("AAPL", "10")], asOf: brokerTime }),
+      listAccounts: async () => [{ kind: "investment", id: "new", connection_id: "c2", masked_account_number: "****1", is_paper: false, sync_status: { positions: synced ? "2026-12-24T14:30:00Z" : null } }],
+      listPositions: async () => {
+        if (positions instanceof Error) throw positions;
+        return { positions, asOf: brokerTime };
+      },
     });
-    expect(held()).toEqual([["AAPL", 10, "Fidelity ****1"]]);
-    expect(listAlerts()).toEqual([]);
+
+    it("replaces the old one without an alert", async () => {
+      await syncSnapTrade(client);
+      await syncSnapTrade(reconnected([pos("AAPL", "12")]));
+      expect(held()).toEqual([["AAPL", 12, "Fidelity ****1"]]);
+      expect(listBrokerAccounts().map((a) => a.id)).toEqual(["new"]);
+      expect(listAlerts()).toEqual([]);
+    });
+
+    it.each([
+      ["is still loading", reconnected([], false)],
+      ["can't be read", reconnected(new Error("busy"))],
+    ])("keeps the old holdings while the new one %s, then replaces them", async (_, notLoaded) => {
+      await syncSnapTrade(client);
+      await syncSnapTrade(notLoaded);
+      await syncSnapTrade(notLoaded);
+      expect(held()).toEqual([["AAPL", 10, "Fidelity ****1"]]);
+      expect(listBrokerAccounts().find((a) => a.id === "1")).toMatchObject({ status: "error", missing: true, message: expect.stringContaining("hasn't loaded yet") });
+      await syncSnapTrade(reconnected([pos("AAPL", "12")]));
+      expect(held()).toEqual([["AAPL", 12, "Fidelity ****1"]]);
+      expect(listBrokerAccounts().map((a) => a.id)).toEqual(["new"]);
+      expect(listAlerts()).toEqual([]);
+    });
+
+    it("says so when the new one turns out to hold nothing", async () => {
+      await syncSnapTrade(client);
+      await syncSnapTrade(reconnected([]));
+      expect(held()).toEqual([]);
+      expect(listAlerts().map((a) => a.text)).toEqual([expect.stringContaining("It held 10 AAPL.")]);
+    });
   });
 
   it("keeps the last known holdings when an account can't be read", async () => {
