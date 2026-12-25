@@ -1,8 +1,7 @@
 import { config, isLiveMode } from "../config.js";
 import { getKaminoAccount, getShortContext } from "../hedge/kamino.js";
 import { toRawCeil } from "../hedge/shortMath.js";
-import { isHedgeRunning, withHedgeLock } from "../hedge/journal.js";
-import { assertCanPayFrom, hasOpenLoan, hedgeWalletMode } from "../hedge/wallets.js";
+import { assertCanPayFrom, betweenHedges, hasOpenLoan, hedgeWalletMode } from "../hedge/wallets.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
 import { USDC_MINT } from "../hedge/jupiter.js";
 import { logger } from "../logger.js";
@@ -79,12 +78,6 @@ async function makePlan(hedgeUsd: number): Promise<LimitPlan & { atRiskUsd: numb
 /** Real money waits until the owner of the project decides that this is ready for it. */
 async function assertSeparateWalletAllowed(): Promise<void> {
   if (!(await isLocalCopy())) throw new RiskLimitError("the separate wallet isn't available with real money yet, because it needs more testing first. Your own wallet can pay, and asks you each time");
-}
-
-/** Changing who pays can't overlap with a hedge, which would then be left in a wallet nobody is asked about. */
-function betweenHedges<T>(fn: () => Promise<T>): Promise<T> {
-  if (isHedgeRunning()) throw new RiskLimitError("a hedge is being opened or closed right now. Try again when it is done");
-  return withHedgeLock(fn);
 }
 
 async function overview(): Promise<unknown> {

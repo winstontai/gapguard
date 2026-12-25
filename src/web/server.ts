@@ -27,6 +27,7 @@ import {
 } from "../portfolio/db.js";
 import { recordHedge } from "../hedge/executor.js";
 import { RiskLimitError } from "../hedge/riskLimits.js";
+import { getProposal } from "../protection/proposals.js";
 import { hedgeAddresses, hedgeWalletMode, readHedgeAccounts } from "../hedge/wallets.js";
 import {
   brokerageStatus,
@@ -38,7 +39,7 @@ import {
   syncNow,
 } from "../brokerage/sync.js";
 import { MoomooError } from "../brokerage/moomoo.js";
-import { listBrokerAccounts } from "../brokerage/store.js";
+import { listBrokerAccounts, removeMissingAccount } from "../brokerage/store.js";
 import { SnapTradeError } from "../brokerage/snaptrade.js";
 import { readLiquidationRisk, trackedXStocks } from "../hedge/safety.js";
 import type { LiquidationRisk } from "../hedge/liquidation.js";
@@ -264,10 +265,18 @@ const SIGN_IN_PAGES = new Set(["GET /login", "GET /login.js"]);
 const perUser = new RateLimit(240, 60_000);
 /** Each of these makes requests to someone else's service. */
 const outside = new RateLimit(20, 10 * 60_000);
-const OUTSIDE_ROUTES = new Set(["/api/brokerage/sync", "/api/brokerage/connect", "/api/wallet/balance", "/api/account/telegram"]);
+const OUTSIDE_ROUTES = new Set(["/api/brokerage/sync", "/api/brokerage/connect", "/api/wallet/balance", "/api/account/telegram", "/api/account/telegram/test"]);
 
 /** Linking a wallet, or giving Gap Guard its own way into one. Taking that away again never needs a password. */
 const WALLET_ROUTES_CONFIRMED = new Set(["/api/wallet/prove/finish", "/api/wallet/limited/create", "/api/wallet/limited/resume"]);
+
+/**
+ * When Gap Guard signs by itself, no wallet asks before real money is spent, so the password does. Only for
+ * opening a hedge: closing one must never have to wait for it.
+ */
+function confirmOpening(session: Session | null): void {
+  if (hedgeWalletMode() === "limited") requireConfirmed(session);
+}
 
 /** Nothing may load from, or be sent to, anywhere but this dashboard, and no other site may show it inside its own page. */
 const CONTENT_SECURITY_POLICY = [
@@ -319,6 +328,7 @@ async function handleApi(
     if (!ticker || (amount !== "all" && (!Number.isFinite(amount) || amount <= 0))) {
       throw new RequestError("ticker and a positive amount (or 'all' to unwind) are required", 400);
     }
+    if (side === "open") confirmOpening(session);
     return recordHedge(side, resolveXStockFor(ticker) ?? ticker, amount, () => settingsStore.get(), "manual:web");
   }
 
@@ -348,6 +358,12 @@ async function handleApi(
     return { disconnected: true };
   }
 
+  if (url.pathname === "/api/brokerage/remove") {
+    if (typeof body.id !== "string") throw new RequestError("id is required", 400);
+    if (!removeMissingAccount(body.id)) throw new RequestError("This account is still connected, or was already removed.", 400);
+    return { removed: true };
+  }
+
   if (url.pathname === "/api/brokerage/sync") return syncNow();
 
   if (url.pathname.startsWith("/api/wallet/")) {
@@ -371,7 +387,10 @@ async function handleApi(
   if (url.pathname === "/api/proposals/approve" || url.pathname === "/api/proposals/decline") {
     const id = Number(body.id);
     if (!Number.isInteger(id)) throw new RequestError("id is required", 400);
-    if (url.pathname.endsWith("approve")) return protection().approve(id);
+    if (url.pathname.endsWith("approve")) {
+      if (getProposal(id)?.side !== "unwind") confirmOpening(session);
+      return protection().approve(id);
+    }
     protection().decline(id);
     return { declined: true };
   }

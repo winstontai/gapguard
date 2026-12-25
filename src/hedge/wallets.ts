@@ -9,6 +9,7 @@ import { currentLimitedWallet, limitedHedgeWallet, limitedWalletAsOwner, listLim
 import { verifiedWallet } from "../wallet/ownership.js";
 import { getKaminoAccount, type KaminoAccount } from "./kamino.js";
 import { resolveTicker, type XStockEntry } from "../xstocks/resolver.js";
+import { isHedgeRunning, withHedgeLock } from "./journal.js";
 import { RiskLimitError } from "./riskLimits.js";
 
 /**
@@ -148,6 +149,22 @@ export async function walletToClose({ mint, ticker }: XStockEntry): Promise<Hedg
   const wallet = hedgeWalletAt(found.address);
   if (!wallet) throw new RiskLimitError(`that hedge is in the wallet ${found.address}, which isn't connected any more. Connect it and confirm it is yours to close the hedge`);
   return wallet;
+}
+
+/** Changing who pays can't overlap with a hedge, which would then be left in a wallet nobody is asked about. */
+export function betweenHedges<T>(fn: () => Promise<T>): Promise<T> {
+  if (isHedgeRunning()) throw new RiskLimitError("a hedge is being opened or closed right now. Try again when it is done");
+  return withHedgeLock(fn);
+}
+
+/**
+ * Refuses to forget everything about a user while that could cost them money. Deleting takes away Gap Guard's
+ * key and its warnings about an open hedge, and the only record here of where a separate wallet is. A cancelled
+ * one may still hold something, so it counts too.
+ */
+export async function assertSafeToForget(): Promise<void> {
+  if (listLimitedWallets().length > 0) throw new RiskLimitError("this account has a separate wallet that may still hold money, so it can't be deleted yet");
+  if (isLiveMode && (await hasOpenLoan())) throw new RiskLimitError("close your open hedges first");
 }
 
 /** Refuses straight away if the user has to approve and isn't there to. */
