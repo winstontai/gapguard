@@ -1,6 +1,7 @@
 import { config } from "../config.js";
 import { logger } from "../logger.js";
 import { escapeMd } from "../telegram/format.js";
+import { awake, LOOK_EVERY_MS } from "./awake.js";
 
 /** What Gap Guard depends on. Each reports in as it works or fails; nothing here makes requests of its own. */
 const PARTS = {
@@ -29,7 +30,8 @@ interface PartState {
 export class Health {
   private readonly parts = new Map<Part, PartState>();
 
-  constructor(private readonly now: () => number = Date.now) {}
+  /** `now` stands still while the computer sleeps: nothing runs then, and nothing is broken. */
+  constructor(private readonly now: () => number = () => awake.now()) {}
 
   ok(part: Part): void {
     const state = this.state(part);
@@ -95,15 +97,20 @@ export const health = new Health();
 
 export function startHealthAlerts(notify: (text: string) => Promise<boolean>): () => void {
   let running = false;
+  const look = setInterval(() => awake.now(), LOOK_EVERY_MS);
   const timer = setInterval(() => {
     if (running) return;
     running = true;
     health
       .tellOwner(notify)
+      .then(() => awake.tellOwner(notify))
       .catch((err) => logger.error({ err }, "health alert failed"))
       .finally(() => {
         running = false;
       });
   }, config.GAP_POLL_INTERVAL_SECONDS * 1000);
-  return () => clearInterval(timer);
+  return () => {
+    clearInterval(look);
+    clearInterval(timer);
+  };
 }

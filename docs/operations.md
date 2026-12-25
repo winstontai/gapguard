@@ -43,6 +43,9 @@ The owner gets a message when a part breaks and another when it works again, und
 Telegram if it is set up. **Gap Guard can't report its own death**, so have something outside it call `/healthz` every few
 minutes. It answers only on the same computer, unless it is [hosted](hosting.md).
 
+Time the computer spends asleep doesn't count as a breakdown. Instead, two minutes after it wakes up for good, the owner gets one
+message that says from when until when nothing was watched. Sleeps under 10 minutes aren't mentioned.
+
 `GET /livez` is for a host that restarts the app by itself. It answers 503 only when the database or a check has stopped,
 not when an outside service is down, because a restart wouldn't fix that.
 

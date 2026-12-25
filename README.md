@@ -429,6 +429,8 @@ against any non-local RPC, since it signs and sends real transactions.
   reduces risk.
 - **Breakdowns are reported.** If prices, the broker, Telegram or the checks themselves stop working for 10 minutes,
   you're told, and told again when they're back. `/healthz` gives the same to a monitoring tool.
+- **Nothing is watched while the computer sleeps.** No alert is sent and no hedge opens or closes. After a sleep of 10 minutes
+  or more you're told from when until when. Keep the computer awake around the market's close and opening.
 - **Interrupted hedges are recovered** and **shorts near liquidation raise an alert** (see "How a hedge
   works"). Without Telegram, alerts appear only on the dashboard.
 - **LTV ceiling:** a short can't open above 60% LTV, regardless of config.

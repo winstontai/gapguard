@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchPatiently } from "../src/market/http.js";
+import { AwakeClock } from "../src/ops/awake.js";
 import { Health } from "../src/ops/health.js";
 
 const MINUTE = 60_000;
@@ -69,6 +70,92 @@ describe("Health", () => {
     expect(sent[0]).toContain("stopped running");
     expect(health.view().parts).toEqual({ checks: "broken", broker: "ok" });
     expect(health.stalled()).toBe(true);
+  });
+});
+
+describe("a computer that sleeps", () => {
+  let wall: number;
+  let clock: AwakeClock;
+  let health: Health;
+  let sent: string[];
+  let delivers: boolean;
+  const notify = async (text: string) => {
+    if (delivers) sent.push(text);
+    return delivers;
+  };
+  /** Awake for this long, with the regular checks running or stuck. */
+  const awakeFor = async (ms: number, checksRun = true) => {
+    for (let passed = 0; passed < ms; passed += 10_000) {
+      wall += 10_000;
+      clock.now();
+      if (checksRun) health.ok("checks");
+      await health.tellOwner(notify);
+      await clock.tellOwner(notify);
+    }
+  };
+  /** The first thing that runs after waking is the health check, before any other check has had its turn. */
+  const sleepFor = async (ms: number) => {
+    wall += ms;
+    await health.tellOwner(notify);
+    await clock.tellOwner(notify);
+  };
+
+  beforeEach(async () => {
+    wall = Date.UTC(2026, 11, 25, 2, 49);
+    clock = new AwakeClock(() => wall);
+    health = new Health(() => clock.now());
+    sent = [];
+    delivers = true;
+    await awakeFor(MINUTE);
+  });
+
+  it("doesn't call a check stopped after a sleep, and says once that nothing was watched", async () => {
+    await sleepFor(84 * MINUTE);
+    expect(health.stalled()).toBe(false);
+    expect(health.view().ok).toBe(true);
+    expect(sent).toEqual([]);
+    await awakeFor(30 * MINUTE);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatch(/Nothing was watched while the computer slept/);
+  });
+
+  it("tells about a sleep with short wake-ups once, when it is really over", async () => {
+    for (let i = 0; i < 6; i++) {
+      await sleepFor(17 * MINUTE);
+      await awakeFor(20_000);
+    }
+    expect(sent).toEqual([]);
+    await awakeFor(5 * MINUTE);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatch(/apart from a few short moments/);
+  });
+
+  it("still warns about a check that stopped, also when the computer sleeps in between", async () => {
+    await awakeFor(6 * MINUTE, false);
+    await sleepFor(60 * MINUTE);
+    expect(sent).toEqual([]);
+    await awakeFor(6 * MINUTE, false);
+    expect(health.stalled()).toBe(true);
+    expect(sent.filter((text) => /stopped running/.test(text))).toHaveLength(1);
+  });
+
+  it("says nothing about a nap or a clock that was set back", async () => {
+    await sleepFor(5 * MINUTE);
+    await awakeFor(5 * MINUTE);
+    await sleepFor(-60 * MINUTE);
+    await awakeFor(5 * MINUTE);
+    expect(sent).toEqual([]);
+  });
+
+  it("tries again if the message wasn't delivered, and puts a second sleep into the same one", async () => {
+    delivers = false;
+    await sleepFor(30 * MINUTE);
+    await awakeFor(3 * MINUTE);
+    await sleepFor(30 * MINUTE);
+    await awakeFor(3 * MINUTE);
+    delivers = true;
+    await awakeFor(3 * MINUTE);
+    expect(sent).toHaveLength(1);
   });
 });
 
