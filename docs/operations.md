@@ -126,6 +126,10 @@ not open them, resume or raise limits.
 3. Send any message to your new bot. A bot can't write to you first.
 4. Put both in `.env` as `TELEGRAM_BOT_TOKEN` and `TELEGRAM_OWNER_CHAT_ID`, and restart. "Gap Guard started" should arrive.
 
+In `mainnet-live` this isn't optional. No real hedge opens until a test message has reached the chat, because a warning that
+a hedge is near liquidation has to reach someone: press **Account**, then **Send a test**. Do it again after changing the
+bot or the chat, or after blocking the bot. Closing hedges and pausing work without Telegram.
+
 ## Tests
 
 ```bash

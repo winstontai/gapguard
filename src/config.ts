@@ -2,7 +2,7 @@ import "dotenv/config";
 import { z } from "zod";
 
 const LOCAL_HOSTS = ["127.0.0.1", "localhost"];
-const isLocal = (url: string) => LOCAL_HOSTS.includes(new URL(url).hostname);
+export const isLocal = (url: string) => LOCAL_HOSTS.includes(new URL(url).hostname);
 
 /** Swaps and prices come from here, so nobody on the network may read or change them. */
 const secureUrl = z

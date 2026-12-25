@@ -123,7 +123,7 @@ describe("without signing in", () => {
   it("nothing but the sign-in page, its script and the health check answers", async () => {
     const visitor = browser();
     for (const path of ["/api/state", "/api/report", "/api/trades", "/api/session", "/api/alerts", "/api/nothing"]) expect((await visitor.get(path)).status, path).toBe(401);
-    for (const path of ["hedge", "unwind", "holdings", "holdings/remove", "brokerage/connect", "brokerage/moomoo/disconnect", "brokerage/sync", "wallet/balance", "permission", "proposals/approve", "proposals/decline", "limits", "pause", "auth/logout", "auth/confirm", "account/password", "account/two-factor/start", "account/two-factor/stop", "account/telegram", "account/delete"]) {
+    for (const path of ["hedge", "unwind", "holdings", "holdings/remove", "brokerage/connect", "brokerage/moomoo/disconnect", "brokerage/sync", "wallet/balance", "permission", "proposals/approve", "proposals/decline", "limits", "pause", "auth/logout", "auth/confirm", "account/password", "account/two-factor/start", "account/two-factor/stop", "account/telegram", "account/telegram/test", "account/delete"]) {
       expect((await visitor.post(`/api/${path}`)).status, path).toBe(401);
     }
     for (const path of ["/", "/app.js", "/account.js", "/wallet.js", "/api/brokerage/moomoo/callback?code=x&state=y"]) {
@@ -456,6 +456,10 @@ describe("accounts over the web", () => {
     const tables = ["sessions", "secrets", "alerts", "settings_overrides", "holdings", "brokerage_accounts", "hedge_ledger", "hedge_proposals", "one_time_codes", "sent_notices", "user_wallets", "limited_wallets"];
     const rows = (id: number) => tables.map((t) => getDb().prepare(`SELECT COUNT(*) FROM ${t} WHERE user_id = ?`).pluck().get(id) as number);
     const before = rows(anaId);
+    // The only record of a wallet that may hold money stays.
+    getDb().prepare(`INSERT INTO limited_wallets (user_id, address, config_address, owner_address, signer_address, hedge_usd, limits, status, created_ts) VALUES (?, 'bens', 'c', 'o', 's', 50, '{}', 'cancelled', 1)`).run(benId);
+    expect(await ben.post("/api/account/delete")).toMatchObject({ status: 400, body: { error: expect.stringContaining("separate wallet") } });
+    getDb().exec("DELETE FROM limited_wallets");
     expect((await ben.post("/api/account/delete")).status).toBe(200);
     expect(rows(benId).every((n) => n === 0)).toBe(true);
     expect(rows(anaId)).toEqual(before);

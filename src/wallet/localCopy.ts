@@ -1,12 +1,14 @@
-import { config } from "../config.js";
+import { config, isLocal } from "../config.js";
 
 let answer: boolean | undefined;
 
 /**
- * Whether the RPC is a surfpool copy of Solana, where money is fake. A local address alone doesn't prove that:
- * it could be a tunnel to the real network, and a copy even gives the same answer as mainnet about which network it is.
+ * Whether the RPC is a surfpool copy of Solana on this computer, where money is fake. A local address alone doesn't
+ * prove that: it could be a tunnel to the real network, and a copy even gives the same answer as mainnet about which
+ * network it is. The answer alone doesn't either, because a server elsewhere can say anything.
  */
 export async function isLocalCopy(): Promise<boolean> {
+  if (!isLocal(config.SOLANA_RPC_URL)) return false;
   if (answer !== undefined) return answer;
   const res = await fetch(config.SOLANA_RPC_URL, {
     method: "POST",

@@ -98,6 +98,10 @@ This uses only what the app would have known that day. With it, 22.8% of nights 
 prices is 8.3 points better than chance, but the interval still includes zero (-3 to 18), so timing stays unproven. The gain
 rests on 12 results nights.
 
+**Half a holding.** Everything on this page is for hedging the whole holding, while the app hedges half unless told otherwise.
+Half costs half as much and keeps about 70% of the effect: 15.5% removed (6% to 24%) on risky nights and 19% (10% to 27%) with results
+nights added. The second half helps less, because by then the worst nights left are mostly ones that weren't hedged. The dollar limits can make a hedge smaller still.
+
 **Where the dates come from,** both free and without an account:
 
 - **NVDA:** NVIDIA's own investor calendar. It held all 36 results dates since 2018 on the day they were filed with the SEC. The test
@@ -141,6 +145,7 @@ fail on pool prices.
 ## Run it again
 
 ```bash
+cp .env.example .env     # only if you have no .env yet
 npm run research:fetch   # about 30 minutes the first time, no account needed
 npm run research         # about 90 seconds, writes research/results/
 ```

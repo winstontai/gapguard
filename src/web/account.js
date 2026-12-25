@@ -15,7 +15,7 @@
   page.confirmPassword = (needsCode) => new Promise((resolve) => {
     confirmBox.innerHTML = `<form>
       <h2 id="confirmTitle">Enter your password</h2>
-      <p class="soft">This change gives Gap Guard more room to act, or affects your account, so it checks that it's you.</p>
+      <p class="soft">This spends real money, gives Gap Guard more room to act or affects your account, so it checks that it's you.</p>
       <label>Password<input name="password" type="password" autocomplete="current-password" required autofocus /></label>
       ${needsCode ? `<label>Code from your authenticator app<input name="code" autocomplete="one-time-code" required /></label>` : ""}
       <p class="loss" role="alert" hidden></p>
@@ -44,8 +44,12 @@
   const row = (title, text, action = "") => `<li class="plain"><div><b>${title}</b><div class="soft small">${text}</div></div><div></div><div class="act">${action}</div></li>`;
 
   function render() {
+    const test = `<button data-do="telegramTest">Send a test</button>`;
+    const reached = account.telegramWorks ? "Alerts also go to your Telegram. A test message arrived." : "Alerts also go to your Telegram. Send a test to check that they arrive. Real hedges can't open before that.";
     const telegram = {
-      linked: row("Telegram", "Alerts also go to your Telegram.", `<button data-do="telegramOff">Unlink</button>`),
+      linked: row("Telegram", reached, `${test} <button data-do="telegramOff">Unlink</button>`),
+      fixed: row("Telegram", reached, test),
+      missing: row("Telegram", "Not set up. Real hedges can't open without it, because a warning has to reach you. The steps are in docs/operations.md."),
       available: row("Telegram", "Get alerts on your phone, and answer them there.", `<button data-do="telegram">Link Telegram</button>`),
     }[account.telegram] ?? "";
     dialog.innerHTML = `<div class="head"><h2 id="accountTitle">Your account</h2><button class="quiet" data-do="close">Close</button></div>
@@ -104,6 +108,7 @@
         <div class="choices"><button class="main" data-do="reload">Done</button></div>`;
     },
     reload,
+    async telegramTest() { await api("/api/account/telegram/test", {}); say("Sent. Check that it arrived on your phone."); await reload(); },
     async telegramOff() { await api("/api/account/telegram/remove", {}); await reload(); },
     remove() {
       step(`<h2>Delete your account?</h2>
