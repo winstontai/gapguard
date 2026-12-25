@@ -163,16 +163,17 @@ function apply(s, path, body) {
 const PLAN = (hedgeUsd) => ({ stocks: ["NVDA", "SPY", "TSLA"], hedgeUsd, refillHours: 36.4, suggestedUsdc: hedgeUsd * 5, sol: 0.05, atRiskUsd: hedgeUsd * 3.5, atRiskSol: 0.035 });
 const APPROVAL = { id: "sample", transactions: [{ text: "Lock up $210.00 USDC as security and borrow $50.00 of TSLA", base64: "AA==" }, { text: "Sell the borrowed TSLA for about $49.90 USDC", base64: "AA==" }] };
 
-/** How hedges are paid for, with scene=real: pays=new (not confirmed yet), own, ask (it is asking now), offer (a separate wallet can be set up), away (one is on), paused (Swig changed), half (setting it up stopped halfway) or cancelled. */
+/** How hedges are paid for, with scene=real: pays=new (not confirmed yet), own, ask (it is asking now), offer (a separate wallet can be set up), away (one is on), low (one is on and short of SOL; closing leaves a few cents), paused (Swig changed), half (setting it up stopped halfway) or cancelled. */
 function walletAnswer(pays, path, body) {
-  const separate = (status) => ({ id: 1, status, stocks: ["NVDA", "SPY", "TSLA"], hedgeUsd: 50, usdc: 42.5, sol: 0.041, securityUsd: 208, hedgeOpen: false,
+  const separate = (status) => ({ id: 1, status, stocks: ["NVDA", "SPY", "TSLA"], hedgeUsd: 50, usdc: 42.5, sol: 0.041, securityUsd: 208, hedgeOpen: false, lowOnSol: pays === "low",
     address: "SampLeSeparateWa11et11111111111111111111111", configAddress: "SampLeSwigConfig111111111111111111111111111", ownerAddress: "SampLePhantomAddress1111111111111111",
     paused: pays === "paused" ? { text: "Swig, the program that enforces the limits, was updated by its makers", canGoOn: true } : null });
-  const status = { away: "active", paused: "active", half: "creating", cancelled: "cancelled" }[pays];
+  const status = { away: "active", low: "active", paused: "active", half: "creating", cancelled: "cancelled" }[pays];
   if (path === "/api/wallet/hedging") return !pays ? { mode: "practice", verified: null, limited: [], separateAvailable: false }
     : { mode: status === "active" ? "limited" : "approve", verified: pays === "new" ? null : { address: "SampLePhantomAddress1111111111111111" }, refillHours: 36.4,
         separateAvailable: pays === "offer" || status !== undefined, limited: status ? [separate(status)] : [] };
   if (path === "/api/wallet/limited/plan") return PLAN(body.hedgeUsd ?? 50);
+  if (path === "/api/wallet/limited/add") return { signature: "sample", solStillLow: pays === "low" };
   if (path === "/api/wallet/approval") return { pending: pays === "ask" ? APPROVAL : null };
   if (path === "/api/wallet/prove/start") return { message: "Sample" };
   return path.startsWith("/api/wallet/") && path !== "/api/wallet/balance" ? {} : null;
@@ -191,7 +192,7 @@ createServer(async (req, res) => {
     res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
     return res.end((wallets ? `(${standInWallets})(${wallets === "refuse"});\n` : "") + readFileSync(walletScript, "utf-8"));
   }
-  if (path === "/api/state") return send(200, { ...s, walletMode: !s.live ? "practice" : ["away", "paused"].includes(param(req, "pays")) ? "limited" : "approve" });
+  if (path === "/api/state") return send(200, { ...s, walletMode: !s.live ? "practice" : ["away", "low", "paused"].includes(param(req, "pays")) ? "limited" : "approve" });
   if (path === "/api/report") return send(200, s.holdings.length ? report : []);
   if (path === "/api/trades") { s.trades ??= makeTrades(sceneOf(req)); return send(200, { trades: s.trades, practice: sum(s.trades, true), real: sum(s.trades, false) }); }
   if (path === "/api/session") {
@@ -208,6 +209,7 @@ createServer(async (req, res) => {
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw || "{}");
     const out = walletAnswer(param(req, "pays"), path, body) ?? apply(s, path, body);
+    if (path === "/api/unwind" && out && param(req, "pays") === "low") out.rest = "About $0.15 of the hedge is still open. That is too little to close by itself, so it closes together with the next one";
     return out ? send(200, out) : send(400, { error: "This preview uses sample data, so that action isn't available here." });
   }
   send(404, { error: "no such route" });
