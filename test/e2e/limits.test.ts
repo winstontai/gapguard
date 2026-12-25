@@ -16,6 +16,17 @@ describe("the user stays in charge", () => {
     await closedTrade();
   });
 
+  it("closes a hedge by hand after Stop, and stays stopped", async () => {
+    await weekend();
+    await app.start(EVENING);
+    expect((await app.post("/api/hedge", { ticker: "QQQ", amount: 50 })).status).toBe(200);
+    await app.post("/api/pause", { paused: true });
+    expect((await app.post("/api/hedge", { ticker: "QQQ", amount: 50 })).body.error).toMatch(/paused/);
+    expect((await app.post("/api/unwind", { ticker: "QQQ", amount: "all" })).status).toBe(200);
+    expect(await shorts()).toEqual([]);
+    expect((await app.get("/api/state")).limits.paused).toBe(true);
+  });
+
   it("refuses amounts over the limits and requests from other sites", async () => {
     await weekend();
     await app.start(MORNING);

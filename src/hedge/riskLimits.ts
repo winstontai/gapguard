@@ -60,9 +60,12 @@ export function assertOpenTotalAllowed(openUsd: number, usdAmount: number, setti
   }
 }
 
-/** Closing a short only reduces risk, so spending caps don't apply - but the kill switch still stops all signing. */
-export function assertUnwindAllowed(settings: Settings): void {
-  if (settings.paused) {
+/**
+ * Closing a short only reduces risk, so spending caps don't apply. The kill switch does, unless the user asked
+ * for this close after pressing it: stopping must never trap anyone in a hedge.
+ */
+export function assertUnwindAllowed(settings: Settings, askedAfterStop = false): void {
+  if (settings.paused && !askedAfterStop) {
     throw new RiskLimitError("hedging is paused (kill switch active)");
   }
 }

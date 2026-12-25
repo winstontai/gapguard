@@ -205,6 +205,8 @@ describe("opening a short, interrupted", () => {
     const app = await boot();
     expect((await app.recoverInterruptedHedges(settings))[0]?.outcome).toBe("waiting");
     await expect(app.recordHedge("open", "QQQX", 10, settings, "test")).rejects.toThrow(/still being recovered/);
+    // Gap Guard signs for this wallet, so while stopped it can't finish the hedge either.
+    await expect(app.recordHedge("unwind", "QQQX", "all", { ...settings, paused: true }, "manual:web")).rejects.toThrow(/Resume hedging/);
 
     chain.outcomes.clear(); // the blockhash expires without it landing
     expect((await app.recoverInterruptedHedges(settings))[0]).toMatchObject({ outcome: "stopped" });

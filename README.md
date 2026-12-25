@@ -277,7 +277,8 @@ Gap Guard can hedge part of your holdings through the hours your broker is close
   can take the yes back. A no is final for that night.
 - **Even on Auto, it asks** when the token is over 2% away from the stock at the close (news, a stock split or a wrong
   price), or when a brokerage account couldn't be read, so the share count may be old.
-- **Pause stops everything**, including the automatic close, so open hedges stay open until you resume.
+- **Pause stops everything automatic**, including the close at the reopening, so open hedges stay open until you resume or
+  close them yourself.
 - **A hedge that breaks off is never retried.** It may already have borrowed, so it stops there and tells you.
 - **Only SPY, QQQ, NVDA and TSLA** can be hedged, because those are what Kamino lends. Others are watched only.
 
@@ -402,7 +403,8 @@ against any non-local RPC, since it signs and sends real transactions.
 
 ## Safety rails
 
-- **Kill switch:** `/pause`, or the dashboard button, blocks every hedge and unwind until resumed.
+- **Kill switch:** `/pause`, or the dashboard button, blocks every new hedge and everything automatic until
+  resumed. A close you ask for after pressing it still goes ahead. One already running is cancelled if nothing was sent.
 - **Spending caps are enforced in code.** Editing `.env` only changes the cap values; the
   enforcement lives in `src/hedge/riskLimits.ts`. Unwinds skip the caps because closing a short only
   reduces risk.

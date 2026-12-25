@@ -310,7 +310,7 @@ requires editing the code, which is a deliberate design choice rather than an ac
 - **Hard 60% LTV ceiling**, independent of config. The reasoning: a short opened too close to
   liquidation could be liquidated *by the very gap it exists to hedge*, which is the worst possible
   failure mode — you would lose the hedge exactly when it pays out.
-- **Kill switch** (`/pause`) blocks all signing.
+- **Kill switch** (`/pause`) blocks every new hedge and everything automatic. You can still close a hedge yourself.
 
 **Unwinds deliberately skip the spending caps**, because closing a short only reduces risk and a cap
 that prevents you from closing a position is a bug, not a safety feature. They still respect the

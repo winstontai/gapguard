@@ -5,10 +5,10 @@ import { getGapReading } from "../market/gap.js";
 import type { TokenPrice } from "../market/priceFeed.js";
 import { hedgePnlAt } from "../market/reconcileMath.js";
 import { assertNothingHalfFinished, simulatedOpenUsd } from "./openShorts.js";
-import { assertCanSign, currentHedgeWallet, readHedgeAccounts, walletToClose } from "./wallets.js";
+import { assertCanSign, currentHedgeWallet, hedgeWalletAt, readHedgeAccounts, walletToClose } from "./wallets.js";
 import { assertHedgeAllowed, assertLtvAllowed, assertOpenTotalAllowed, assertUnwindAllowed, RiskLimitError } from "./riskLimits.js";
-import type { Settings } from "../settings.js";
-import { finishHedge, insertHedge, listHedgeFillsBetween, listPendingHedges } from "../portfolio/db.js";
+import { askedNow, stopsPressed, type AskedAt, type Settings } from "../settings.js";
+import { finishHedge, insertHedge, listHedgeFillsBetween, listHedgeSteps, listPendingHedges } from "../portfolio/db.js";
 import { executeSwap, getQuote, precheckSwap, prepareSwap, USDC_MINT, type JupiterQuote } from "./jupiter.js";
 import { assertBuybackPrice, assertSalePrice, closingPrice, openingPrice } from "./priceCheck.js";
 import { OutcomeUnknownError, runStep, withHedgeLock } from "./journal.js";
@@ -411,6 +411,9 @@ async function assertWarningsArrive(): Promise<void> {
   throw new RiskLimitError("connect Telegram and send it a test message first (under Account), so a warning about this hedge can reach you");
 }
 
+/** Closes a person asks for. Anything not listed counts as automatic, which Stop always blocks. */
+const ASKED_BY_A_PERSON = new Set(["manual:web", "manual:telegram", "approved"]);
+
 /**
  * Opens ("open") or closes ("unwind") a short hedge on an xStock. mainnet-live
  * executes it through Kamino + Jupiter; every other mode records the same
@@ -425,13 +428,18 @@ export async function recordHedge(
   ticker: string,
   amount: number | "all",
   settings: Settings | (() => Settings),
-  triggeredBy: string
+  triggeredBy: string,
+  /** When the user asked, if anything was waited for since. */
+  asked: AskedAt = askedNow(typeof settings === "function" ? settings() : settings)
 ): Promise<HedgeOutcome> {
   const upperTicker = ticker.toUpperCase();
   const xstock = resolveTicker(upperTicker);
   if (!xstock) throw new Error(`unknown xStock ticker: ${upperTicker}`);
 
   const current = typeof settings === "function" ? settings : () => settings;
+  // Pressing Stop after this was asked for cancels it, even if hedging was stopped already.
+  const afterStop = side === "unwind" && ASKED_BY_A_PERSON.has(triggeredBy) && asked.paused;
+  const assertNotStopped = () => assertUnwindAllowed(current(), afterStop && stopsPressed() === asked.stops);
   const assertAllowed = (price?: number) => {
     if (side === "open") {
       if (amount === "all") throw new Error("a hedge needs a USD amount");
@@ -439,7 +447,7 @@ export async function recordHedge(
       // Live hedges are held to this in openShort, against the real loan.
       if (!isLiveMode) assertOpenTotalAllowed(simulatedOpenUsd(price ? { ticker: upperTicker, price } : undefined), amount, current());
     } else {
-      assertUnwindAllowed(current());
+      assertNotStopped();
     }
   };
   // Asked now so a refusal is quick. What counts is asking again below, in the same step as recording the hedge.
@@ -458,8 +466,16 @@ export async function recordHedge(
   }
 
   return withHedgeLock(async () => {
-    if (listPendingHedges().length > 0) {
-      throw new RiskLimitError("an earlier hedge was interrupted and is still being recovered - try again once that is settled");
+    const [interrupted] = listPendingHedges();
+    if (interrupted) {
+      // Where Gap Guard signs by itself, recovery waits while stopped. With the user's own wallet it ends the hedge without signing.
+      const payer = listHedgeSteps(interrupted.id)[0]?.data.owner;
+      const waitsForResume = current().paused && payer !== undefined && hedgeWalletAt(payer)?.interactive === false;
+      throw new RiskLimitError(
+        waitsForResume
+          ? "an earlier hedge was interrupted and has to be finished first. Resume hedging, and try again once you're told it is settled"
+          : "an earlier hedge was interrupted and is still being recovered - try again once that is settled"
+      );
     }
     if (side === "open") await assertNothingHalfFinished();
     const wallet = side === "open" ? currentHedgeWallet() : await walletToClose(xstock.mint);
@@ -479,12 +495,11 @@ export async function recordHedge(
       walletAddress: wallet.owner.toBase58(),
     });
     // Pause still counts up to the first broadcast. After that, stopping halfway would leave a loan with no hedge.
-    const notPaused = () => assertUnwindAllowed(current());
     try {
       const r =
         side === "open" && amount !== "all"
-          ? await openShort(hedgeId, wallet, xstock, amount, gap.token, current, notPaused)
-          : await closeShort(hedgeId, wallet, xstock, amount, gap.token, undefined, notPaused);
+          ? await openShort(hedgeId, wallet, xstock, amount, gap.token, current, assertNotStopped)
+          : await closeShort(hedgeId, wallet, xstock, amount, gap.token, undefined, assertNotStopped);
       finishHedge(hedgeId, {
         usdAmount: r.usdAmount,
         priceUsd: r.priceUsd,
