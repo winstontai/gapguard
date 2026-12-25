@@ -124,6 +124,10 @@ describe("loans in the user's own wallet", () => {
       // Repaying everything includes interest, and less can't be owed than nothing.
       step(id, "repay", { qtyBase: "30100000", closeAll: true });
       expect(owed()).toBeUndefined();
+      // Rounding can leave a base unit behind, which isn't a loan.
+      step(id, "borrow", { qtyBase: "7355701" });
+      step(id, "repay", { qtyBase: "7355700" });
+      expect(owed()).toBeUndefined();
       expect(listOpenedLoans(at(b)).size).toBe(0);
     }));
 

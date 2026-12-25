@@ -216,6 +216,9 @@ export function listHedgeSteps(hedgeId: number): HedgeStep[] {
   return rows.map((r) => ({ ...r, data: JSON.parse(r.data) as HedgeStepData }));
 }
 
+// Under a cent. Rounding to whole base units can leave this much on paper after a loan is repaid.
+const LOAN_DUST = 1_000n;
+
 /**
  * What Gap Guard borrowed in this wallet and hasn't repaid, per xStock ticker in base units, without interest.
  * A wallet can also hold loans its owner took out elsewhere, and those aren't ours to close.
@@ -234,7 +237,7 @@ export function listOpenedLoans(walletAddress: string): Map<string, bigint> {
     const { qtyBase = "0", closeAll } = JSON.parse(data) as HedgeStepData;
     const before = loans.get(ticker) ?? 0n;
     const after = step === "borrow" ? before + BigInt(qtyBase) : closeAll ? 0n : before - BigInt(qtyBase);
-    if (after > 0n) loans.set(ticker, after);
+    if (after > LOAN_DUST) loans.set(ticker, after);
     else loans.delete(ticker);
   }
   return loans;
