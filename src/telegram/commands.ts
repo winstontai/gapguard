@@ -19,6 +19,7 @@ import { getLivePrice } from "../market/priceFeed.js";
 import { reconcile } from "../market/reconcile.js";
 import { hedgePnlAt } from "../market/reconcileMath.js";
 import { resolveXStockFor, listSupportedUnderlyingTickers } from "../xstocks/underlying.js";
+import { getProposal } from "../protection/proposals.js";
 import { resolveTicker } from "../xstocks/resolver.js";
 import { recordHedge, type HedgeOutcome, type HedgeSide } from "../hedge/executor.js";
 import { hedgeAddresses, readHedgeAccounts } from "../hedge/wallets.js";
@@ -44,6 +45,14 @@ function describeHedge(o: HedgeOutcome): string {
       : `${head}. Nothing was signed.`;
   }
   return [`${head} — ${o.detail}`, ...o.signatures.map((sig) => `https://solscan.io/tx/${sig}`)].join("\n");
+}
+
+/** The xStocks with a hedge open, without needing a price. */
+async function openTickers(): Promise<string[]> {
+  if (!isLiveMode) return listHedgedTickers().filter((t) => hedgePnlAt(listHedgeFillsBetween(t, 0, Date.now() + 1), 1).netShares < -1e-9);
+  const xstocks = trackedXStocks();
+  const accounts = await readHedgeAccounts(xstocks.map((x) => x.mint));
+  return xstocks.filter((x) => accounts.some(({ account }) => (account.debts.get(x.mint) ?? 0) > 0)).map((x) => x.ticker);
 }
 
 /** Open shorts: Kamino's actual position in live mode, the ledger's net simulated shorts otherwise. */
@@ -264,7 +273,8 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
     }
   }
   bot.command("approve", async (ctx) => {
-    if (!(await refusedLive(ctx))) await decide(ctx, true);
+    // Closing is always allowed from here.
+    if (getProposal(Number(ctx.match.trim()))?.side === "unwind" || !(await refusedLive(ctx))) await decide(ctx, true);
   });
   bot.command("decline", (ctx) => decide(ctx, false));
 
@@ -309,7 +319,9 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
   bot.command("pause", async (ctx) => {
     settingsStore.set("paused", true);
     logger.warn("kill switch activated via telegram");
-    await ctx.reply("Paused. No hedge will be recorded or signed until /resume.");
+    const open = await openTickers().catch(() => null);
+    const left = open === null ? " I couldn't check your open hedges. /status shows them." : open.length > 0 ? ` Still open: ${open.join(", ")}. To close one: /unwind ${open[0]} all` : "";
+    await ctx.reply(`Paused. Nothing will open or close by itself until /resume.${left}`);
   });
 
   bot.command("resume", async (ctx) => {

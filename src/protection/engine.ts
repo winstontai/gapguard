@@ -273,7 +273,7 @@ export class Protection {
   private note(): string | null {
     const s = this.settingsStore.get();
     if (!this.deps.available) return null;
-    if (s.paused) return "Paused. Nothing will be opened or closed, and hedges already open stay open.";
+    if (s.paused) return "Paused. Nothing opens or closes by itself. You can still close open hedges yourself.";
     const failure = this.failure();
     if (failure) return failure;
     if (s.protectionMode === "off") return "Off. You get alerts, but no hedges are proposed.";
@@ -498,7 +498,6 @@ export class Protection {
   }
 
   private async runUnwind(proposal: Proposal): Promise<HedgeOutcome> {
-    if (this.settingsStore.get().paused) throw new ProtectionError("Gapguard is paused. Resume it first.");
     const { id, xstockTicker } = proposal;
     const { protection, total } = protectionShortShares(listHedgeFillsBetween(xstockTicker, 0, this.deps.now() + 1));
     if (protection === 0) {

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { config } from "./config.js";
+import { currentUserId } from "./users/context.js";
 import { getSettingsOverrides, setSettingOverride } from "./portfolio/db.js";
 
 /**
@@ -56,6 +57,11 @@ export function defaultSettings(): Settings {
   });
 }
 
+const stops = new Map<number, number>();
+
+/** How often this user has pressed Stop since the app started, also while it was stopped already. */
+export const stopsPressed = (): number => stops.get(currentUserId()) ?? 0;
+
 /**
  * The current user's settings: their own changes on top of the defaults. Read from the database each
  * time, so one store serves every user and a change counts everywhere at once.
@@ -68,6 +74,7 @@ export class SettingsStore {
   set<K extends keyof Settings>(key: K, value: Settings[K]): void {
     settingsSchema.parse({ ...this.get(), [key]: value });
     setSettingOverride(key, value);
+    if (key === "paused" && value) stops.set(currentUserId(), stopsPressed() + 1);
   }
 
   /** Changes several settings together, or none of them if any value is invalid. */

@@ -80,7 +80,7 @@ async function boot(mode: "mainnet-live" | "mainnet-dry-run") {
   const { recordHedge } = await import("../src/hedge/executor.js");
   const { RiskLimitError } = await import("../src/hedge/riskLimits.js");
   const db = await import("../src/portfolio/db.js");
-  const hedge = (side: "open" | "unwind", amount: number | "all") => recordHedge(side, "QQQX", amount, () => s.settings, "test");
+  const hedge = (side: "open" | "unwind", amount: number | "all", by = "test") => recordHedge(side, "QQQX", amount, () => s.settings, by);
   /** Refused with the error that promises nothing was sent, and nothing was. */
   const expectRefused = async (attempt: Promise<unknown>, why: RegExp) => {
     const err = await attempt.then(() => null, (e: unknown) => e);
@@ -175,6 +175,33 @@ describe("Pause", () => {
     await app.expectRefused(app.hedge(side, 50), /paused/);
     expect(app.listPendingHedges()).toHaveLength(0);
     expect(app.listHedgeSteps(1).map((step) => step.status)).toEqual(["failed"]);
+  });
+
+  it.each(["manual:web", "manual:telegram", "approved"])("lets a person close after Stop (%s), and still opens nothing", async (by) => {
+    s.debt = 50_000_000n;
+    s.settings = { ...s.settings, paused: true };
+    const app = await boot("mainnet-live");
+    await app.expectRefused(app.hedge("open", 50, by), /paused/);
+    await app.hedge("unwind", 20, by);
+    expect(s.ops.at(-1)).toBe("repay");
+  });
+
+  it.each(["auto:reopen", "auto", "fork:e2e", ""])("closes nothing by itself after Stop (%s)", async (by) => {
+    s.debt = 50_000_000n;
+    s.settings = { ...s.settings, paused: true };
+    const app = await boot("mainnet-live");
+    await app.expectRefused(app.hedge("unwind", 20, by), /paused/);
+  });
+
+  it.each(["onPrice", "onSign"] as const)("cancels a close asked for after Stop when Stop is pressed again (%s)", async (moment) => {
+    s.debt = 50_000_000n;
+    const app = await boot("mainnet-live");
+    const store = new (await import("../src/settings.js")).SettingsStore();
+    s.settings = { ...s.settings, paused: true };
+    s[moment] = () => store.set("paused", true);
+    await app.expectRefused(app.hedge("unwind", 20, "manual:web"), /paused/);
+    s[moment] = null;
+    await app.hedge("unwind", 20, "manual:web");
   });
 
   it("does not leave a loan unsold when it comes after the borrow", async () => {
