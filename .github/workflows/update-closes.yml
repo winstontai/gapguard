@@ -10,6 +10,11 @@ on:
     # close in both, so the daily bar has settled.
     - cron: "30 22 * * 1-5"
   workflow_dispatch:
+  # A change to this job runs it straight away, so a mistake shows now and not tonight.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/update-closes.yml"
 
 permissions:
   contents: read
