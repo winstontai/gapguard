@@ -74,6 +74,10 @@ export function telegramWorks(userId: number): boolean {
   return chatId !== null && getDb().prepare(`SELECT telegram_tested_chat FROM users WHERE id = ?`).pluck().get(userId) === withBot(chatId);
 }
 
+/** How many test messages have reached each user since the app started. */
+const testsPassed = new Map<number, number>();
+export const telegramTestsPassed = (userId: number): number => testsPassed.get(userId) ?? 0;
+
 /** Sends the test message that has to arrive before a real hedge can open. */
 export async function testTelegram(userId: number): Promise<void> {
   const chatId = telegramEnabled ? telegramChatOf(userId) : null;
@@ -82,6 +86,7 @@ export async function testTelegram(userId: number): Promise<void> {
     throw new AccountError("Telegram didn't accept the message. Check that you started the chat with the bot and haven't blocked it, then try again.");
   }
   setTestedChat(userId, chatId);
+  testsPassed.set(userId, telegramTestsPassed(userId) + 1);
 }
 
 export const sendTelegram = async (userId: number, text: string): Promise<boolean> => (await tryTelegram(userId, text)) === "sent";

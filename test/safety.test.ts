@@ -36,6 +36,9 @@ vi.mock("../src/hedge/kamino.js", () => ({
   },
 }));
 
+const tested = vi.hoisted(() => ({ passed: 0 }));
+vi.mock("../src/telegram/bot.js", async (original) => ({ ...(await original<object>()), telegramTestsPassed: () => tested.passed }));
+
 const { createSafetyChecker } = await import("../src/hedge/safety.js");
 const store = { get: () => ({ paused: false }) } as unknown as SettingsStore;
 
@@ -54,6 +57,24 @@ describe("createSafetyChecker", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatch(/near liquidation/);
     expect(sent[0]).toMatch(/Kamino may catch up/);
+  });
+
+  it("reports a risk that is still there again once a Telegram test message has arrived", async () => {
+    const sent: string[] = [];
+    const checker = createSafetyChecker(store, async (text) => sent.push(text) > 0);
+    state.livePrice = 160;
+    await checker.check();
+    await checker.check();
+    expect(sent).toHaveLength(1);
+    tested.passed++;
+    await checker.check();
+    await checker.check();
+    expect(sent).toHaveLength(2);
+
+    state.livePrice = 100;
+    tested.passed++;
+    await checker.check();
+    expect(sent).toHaveLength(2);
   });
 
   it("sends again if the message was not delivered", async () => {

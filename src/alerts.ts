@@ -43,6 +43,11 @@ export async function notifyUser(message: string, retryKey?: string): Promise<bo
   return delivered;
 }
 
+/** For a message that is given up on. The next one with this key is then a new entry on the dashboard, with its own time. */
+export function forgetAlert(retryKey: string): void {
+  undelivered.delete(`${currentUserId()} ${retryKey}`);
+}
+
 export function listAlerts(limit = 50): Alert[] {
   return getDb().prepare(`SELECT id, ts, text FROM alerts WHERE user_id = ? ORDER BY id DESC LIMIT ?`).all(currentUserId(), limit) as Alert[];
 }

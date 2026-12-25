@@ -311,9 +311,19 @@ describe("alerts", () => {
       expect(shown().ts).toBe(5);
       expect(await alerts.notifyUser("still open, and more", "refused:X")).toBe(false);
       expect(shown().ts).toBeGreaterThan(5);
+      // Given up on, so the same text later is news again.
+      const earlier = shown();
+      alerts.forgetAlert("refused:X");
+      expect(await alerts.notifyUser("still open, and more", "refused:X")).toBe(false);
+      expect(alerts.listAlerts().filter((a) => a.text === earlier.text)).toHaveLength(2);
       answer = new GrammyError("x", { ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" }, "sendMessage", {});
       expect(await alerts.notifyUser("still open", "refused:X")).toBe(true);
       expect(await bot.sendTelegram(1, "test")).toBe(false);
+      await expect(bot.testTelegram(1)).rejects.toThrow(/didn't accept/);
+      expect(bot.telegramTestsPassed(1)).toBe(0);
+      vi.spyOn(bot.getBot().api, "sendMessage").mockImplementation((async () => ({})) as never);
+      await bot.testTelegram(1);
+      expect(bot.telegramTestsPassed(1)).toBe(1);
     });
     db.getDb().close();
     vi.unstubAllEnvs();
