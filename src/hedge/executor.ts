@@ -5,10 +5,10 @@ import { getGapReading } from "../market/gap.js";
 import type { TokenPrice } from "../market/priceFeed.js";
 import { hedgePnlAt } from "../market/reconcileMath.js";
 import { assertNothingHalfFinished, simulatedOpenUsd } from "./openShorts.js";
-import { assertCanSign, assertOnlyOurLoans, currentHedgeWallet, hedgeWalletAt, leavesOnlyInterest, loanToClose, mayHoldOurSecurity, readHedgeAccounts, walletToClose } from "./wallets.js";
+import { assertCanSign, assertOnlyOurLoans, currentHedgeWallet, leavesOnlyInterest, loanToClose, mayHoldOurSecurity, readHedgeAccounts, walletToClose } from "./wallets.js";
 import { assertHedgeAllowed, assertLtvAllowed, assertOpenTotalAllowed, assertUnwindAllowed, RiskLimitError } from "./riskLimits.js";
 import { askedNow, stopsPressed, type AskedAt, type Settings } from "../settings.js";
-import { finishHedge, insertHedge, listHedgeFillsBetween, listHedgeSteps, listPendingHedges } from "../portfolio/db.js";
+import { finishHedge, insertHedge, listHedgeFillsBetween, listPendingHedges } from "../portfolio/db.js";
 import { executeSwap, getQuote, precheckSwap, prepareSwap, USDC_MINT, type JupiterQuote } from "./jupiter.js";
 import { assertBuybackPrice, assertSalePrice, closingPrice, openingPrice } from "./priceCheck.js";
 import { OutcomeUnknownError, runStep, withHedgeLock } from "./journal.js";
@@ -471,16 +471,8 @@ export async function recordHedge(
   }
 
   return withHedgeLock(async () => {
-    const [interrupted] = listPendingHedges();
-    if (interrupted) {
-      // Where Gap Guard signs by itself, recovery waits while stopped. With the user's own wallet it ends the hedge without signing.
-      const payer = listHedgeSteps(interrupted.id)[0]?.data.owner;
-      const waitsForResume = current().paused && payer !== undefined && hedgeWalletAt(payer)?.interactive === false;
-      throw new RiskLimitError(
-        waitsForResume
-          ? "an earlier hedge was interrupted and has to be finished first. Resume hedging, and try again once you're told it is settled"
-          : "an earlier hedge was interrupted and is still being recovered - try again once that is settled"
-      );
+    if (listPendingHedges().length > 0) {
+      throw new RiskLimitError("an earlier hedge was interrupted and is still being recovered - try again once that is settled");
     }
     if (side === "open") await assertNothingHalfFinished();
     const wallet = side === "open" ? currentHedgeWallet() : await walletToClose(xstock);
