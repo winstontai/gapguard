@@ -27,6 +27,7 @@ vi.hoisted(() => {
 });
 
 const { checkSwapContents, checkSwapEffects } = await import("../src/hedge/swapCheck.js");
+const { withMoreCompute } = await import("../src/wallet/hedgeWallet.js");
 const { getQuote } = await import("../src/hedge/jupiter.js");
 const { RiskLimitError } = await import("../src/hedge/riskLimits.js");
 
@@ -65,6 +66,33 @@ function altered(change: (ixs: TransactionInstruction[]) => TransactionInstructi
   return new VersionedTransaction(message.compileToV0Message(tables));
 }
 const contents = (tx: VersionedTransaction, quote = sell.quote) => checkSwapContents(lookups(sell), tx, owner, quote);
+
+describe("what a swap may pay the network", () => {
+  const paying = (lamports: number) =>
+    altered((ixs) => [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 1_000_000 }),
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: lamports }),
+      ...ixs.filter((ix) => !ix.programId.equals(ComputeBudgetProgram.programId)),
+    ]);
+  it("is less for a wallet with a lower ceiling", async () => {
+    const check = (lamports: number, max?: number) => checkSwapContents(lookups(sell), paying(lamports), owner, sell.quote, max);
+    await expect(check(1_600_000)).resolves.toBeDefined();
+    await expect(check(1_600_000, 1_500_000)).rejects.toThrow(/priority fee/);
+    await expect(check(1_500_000, 1_500_000)).resolves.toBeDefined();
+  });
+
+  it("doesn't grow with the compute a smart wallet adds", () => {
+    const price = (units: number) => [ComputeBudgetProgram.setComputeUnitLimit({ units }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 5_000_000 })];
+    for (const units of [56_221, 300_000, 1_400_000]) {
+      const [limit, fee] = withMoreCompute(price(units), 60_000);
+      const newUnits = limit!.data.readUInt32LE(1);
+      expect(newUnits).toBe(Math.min(1_400_000, units + 60_000));
+      const total = (Number(fee!.data.readBigUInt64LE(1)) * newUnits) / 1e6;
+      expect(total).toBeLessThanOrEqual(units * 5);
+      expect(total).toBeGreaterThan(units * 5 - 2);
+    }
+  });
+});
 
 describe("what a swap transaction contains", () => {
   it.each(["sell", "buy"] as const)("accepts a real %s", async (side) => {

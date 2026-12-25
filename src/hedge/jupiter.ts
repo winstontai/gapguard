@@ -105,7 +105,17 @@ export async function accountsToOpen(owner: PublicKey, quote: JupiterQuote): Pro
 }
 
 /** Has Jupiter build the swap, and refuses it unless it contains that swap and nothing else. */
-async function fetchSwap(connection: Connection, owner: PublicKey, quote: JupiterQuote) {
+async function fetchSwap(connection: Connection, owner: PublicKey, quote: JupiterQuote, maxFeeLamports?: number) {
+  let body = await buildSwap(owner, quote, "auto");
+  // Asked for again with a ceiling only when needed, because Jupiter's own choice is usually far lower.
+  if (maxFeeLamports !== undefined && !(Number(body.prioritizationFeeLamports) <= maxFeeLamports)) {
+    body = await buildSwap(owner, quote, { priorityLevelWithMaxLamports: { priorityLevel: "veryHigh", maxLamports: maxFeeLamports } });
+  }
+  const tx = VersionedTransaction.deserialize(Buffer.from(body.swapTransaction, "base64"));
+  return { tx, keys: await checkSwapContents(connection, tx, owner, quote, maxFeeLamports) };
+}
+
+async function buildSwap(owner: PublicKey, quote: JupiterQuote, prioritizationFeeLamports: unknown): Promise<{ swapTransaction: string; prioritizationFeeLamports?: number }> {
   // Safe to ask again: this only builds a transaction. Nothing is signed or sent here.
   const res = await fetchPatiently(`${config.JUPITER_SWAP_BASE_URL}/swap`, {
     method: "POST",
@@ -116,24 +126,22 @@ async function fetchSwap(connection: Connection, owner: PublicKey, quote: Jupite
       // Nothing here trades SOL, so the transaction never needs to touch it.
       wrapAndUnwrapSol: false,
       dynamicComputeUnitLimit: true,
-      prioritizationFeeLamports: "auto",
+      prioritizationFeeLamports,
     }),
   });
   if (!res.ok) {
     throw new Error(`Jupiter swap build failed (${res.status}): ${await res.text()}`);
   }
-  const body = (await res.json()) as { swapTransaction?: string };
+  const body = (await res.json()) as { swapTransaction?: string; prioritizationFeeLamports?: number };
   if (!body.swapTransaction) {
     throw new Error(`unexpected Jupiter swap response: ${JSON.stringify(body)}`);
   }
-
-  const tx = VersionedTransaction.deserialize(Buffer.from(body.swapTransaction, "base64"));
-  return { tx, keys: await checkSwapContents(connection, tx, owner, quote) };
+  return { ...body, swapTransaction: body.swapTransaction };
 }
 
 /** Finds out whether a swap would be refused, before a loan is taken out for it. Signs nothing. */
-export async function precheckSwap(connection: Connection, owner: PublicKey, quote: JupiterQuote): Promise<void> {
-  await fetchSwap(connection, owner, quote);
+export async function precheckSwap(connection: Connection, wallet: HedgeWallet, quote: JupiterQuote): Promise<void> {
+  await fetchSwap(connection, wallet.owner, quote, wallet.maxFeeLamports);
 }
 
 /** What a smart wallet adds to the compute a swap needs. */
@@ -145,7 +153,7 @@ const SMART_WALLET_UNITS = 60_000;
  */
 export async function prepareSwap(wallet: HedgeWallet, quote: JupiterQuote, text: string, checkLater = false): Promise<BuiltTx> {
   const connection = getConnection();
-  const { tx } = await fetchSwap(connection, wallet.owner, quote);
+  const { tx } = await fetchSwap(connection, wallet.owner, quote, wallet.maxFeeLamports);
   const tables = await loadTables(connection, tx.message.addressTableLookups.map((l) => l.accountKey));
   let built: BuiltTx;
   if (wallet.wrap) {

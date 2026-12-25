@@ -60,7 +60,8 @@ export async function checkSwapContents(
   connection: Connection,
   tx: VersionedTransaction,
   owner: PublicKey,
-  expected: ExpectedSwap
+  expected: ExpectedSwap,
+  maxFeeLamports = MAX_PRIORITY_FEE_LAMPORTS
 ): Promise<MessageAccountKeys> {
   const { message } = tx;
   if (message.header.numRequiredSignatures !== 1 || !message.staticAccountKeys[0]?.equals(owner)) {
@@ -103,7 +104,7 @@ export async function checkSwapContents(
   }
   if (swaps !== 1) refuse(`it contains ${swaps} swaps instead of one`);
   const priorityFee = (BigInt(unitLimit) * unitPrice) / 1_000_000n;
-  if (priorityFee > BigInt(MAX_PRIORITY_FEE_LAMPORTS)) refuse(`its priority fee is ${(Number(priorityFee) / 1e9).toFixed(3)} SOL`);
+  if (priorityFee > BigInt(maxFeeLamports)) refuse(`its priority fee is ${(Number(priorityFee) / 1e9).toFixed(3)} SOL`);
   return keys;
 }
 

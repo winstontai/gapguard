@@ -69,7 +69,7 @@ function make(extra: Partial<ProtectionDeps> = {}): Protection {
     gap,
     execute: (...args) => execute(...args),
     staleAccounts: () => stale,
-    notify: async (text) => void messages.push(text),
+    notify: async (text) => messages.push(text) > 0,
     available: true,
     ...extra,
   });
@@ -348,6 +348,41 @@ describe("full trust", () => {
     protection = make({ execute: async () => Promise.reject(new RiskLimitError("too soon after the last hedge")) });
     await tick(5);
     expect(messages).toEqual([]);
+  });
+
+  it("sends what didn't arrive again until it does, and drops it once it is out of date", async () => {
+    let refuse = true, online = false;
+    const tried: string[] = [];
+    protection = make({
+      notify: async (text, key) => {
+        tried.push(`${key}`);
+        return online && messages.push(text) > 0;
+      },
+      execute: async (side, ...rest) => {
+        if (side === "unwind" && refuse) throw new RiskLimitError("the limit doesn't leave enough room");
+        return execute(side, ...rest);
+      },
+    });
+    await tick(5);
+    reopen();
+    tried.length = 0;
+    await tick(3);
+    expect(tried).toEqual(["refused:TSLAX", "refused:TSLAX", "refused:TSLAX"]);
+    online = true;
+    await tick(5);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain("still open");
+
+    online = false;
+    risky = new Set(); // so the next night brings no hedge of its own
+    await tick(6 * 60);
+    refuse = false;
+    await tick(11);
+    online = true;
+    messages.length = 0;
+    await tick(2);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain("closed the TSLA hedge");
   });
 
   it("closes the rest later when only part could be closed, and says so", async () => {
