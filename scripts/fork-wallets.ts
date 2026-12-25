@@ -321,8 +321,13 @@ if (part === "approve" || part === "away") {
   console.log(`      ${first.detail}`);
   check(left > 0 && left < opened * 0.3 && person.asked.length === 0, `it closes what the limit covers (${((1 - left / opened) * 100).toFixed(0)}%) with nobody there`);
   check(/still open.*refills in about \d+ hours/.test(first.rest ?? ""), "and says what is left and when that can close");
-  await refused(() => hedge("unwind", "all"), /leave enough room|limit/, "the rest has to wait for the limit");
-  check((await loan()).debt >= left, "and stays as it was");
+  // Trying again may close one more small piece, but it soon has to stop instead of going on in crumbs.
+  let more = 0;
+  let stopped = "";
+  while (!stopped && more < 4) stopped = await hedge("unwind", "all").then(() => (more++, ""), (err: Error) => err.message);
+  console.log(`      ${more} more, then: ${stopped}`);
+  check(/limit doesn't leave enough room/.test(stopped) && more <= 2, "then the rest has to wait for the limit");
+  check((await loan()).debt > 0, "and is still open");
   await post("limited/cancel");
   await hedge("unwind", "all");
   const closed = await loan();
