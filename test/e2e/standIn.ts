@@ -49,6 +49,8 @@ export class StandIn {
   /** NVIDIA's investor calendar: titles and Pacific times such as "02/24/2027 14:00:00". */
   calendar: { Title: string; StartDate: string }[] = [];
   down = { results: false, prices: false, closes: false, broker: false, telegram: false };
+  /** Whether the user blocked the bot. */
+  blocked = false;
   telegramToken = BOT_TOKEN;
   readonly messages: TelegramMessage[] = [];
   /** Messages Telegram refused, which the user never sees. */
@@ -190,6 +192,7 @@ export class StandIn {
       for (let i = 0; i < 20 && !this.updates.some((u) => (u.update_id as number) >= offset); i++) await new Promise((r) => setTimeout(r, 50));
       return this.send(res, 200, { ok: true, result: this.updates.filter((u) => (u.update_id as number) >= offset) });
     }
+    if (method === "sendMessage" && this.blocked) return this.send(res, 403, { ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" });
     if (method === "sendMessage") {
       const text = String(body.text);
       const markdown = body.parse_mode === "Markdown";

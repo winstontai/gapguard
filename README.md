@@ -365,7 +365,8 @@ Every value in `.env.example` has a working default, so the file runs as-is. Wor
 ## Run modes
 
 - `mainnet-dry-run` is the default. It does real reads and gap math, and simulates hedges.
-- `mainnet-live` opens and closes real Kamino shorts. It needs `REQUIRE_SIGN_IN=true`.
+- `mainnet-live` opens and closes real Kamino shorts. It needs `REQUIRE_SIGN_IN=true`, and
+  opens nothing until Telegram has received a test message, so that liquidation warnings reach you.
 - `devnet` covers generic Solana plumbing only, since xStocks, Kamino and Jupiter are mainnet-only.
 
 ## Testing without money (mainnet fork)
@@ -432,6 +433,8 @@ escaped, since error text comes from upstream APIs rather than from this app.
 - Passwords are hashed with scrypt. Sign-in attempts are limited, and two-factor sign-in is available.
 - Sessions are random tokens in an `HttpOnly`, `Secure` cookie, stored hashed. They end after 7 days unused or 30 in all.
 - Raising a limit, turning on automatic hedging or changing the account needs a password typed in the last 15 minutes.
+  So does opening a real hedge when Gap Guard signs by itself. Closing one never does.
+- An account can't be deleted while it has an open real hedge or a separate wallet, which may still hold money.
 - Broker sign-ins and two-factor keys are encrypted (AES-256-GCM), each tied to its user and purpose.
 
 **Wallets.** Users' own keys never reach Gap Guard. A connected address counts for nothing until its owner
