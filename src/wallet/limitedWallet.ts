@@ -70,6 +70,11 @@ export const rentLamports = (stocks: number): number => 50_000_000 + 15_000_000 
 export const KEY_LAMPORTS = 15_000_000;
 /** What Gap Guard's key pays network fees from. Returned when the wallet is cancelled. */
 export const FEE_LAMPORTS = 20_000_000;
+/**
+ * The most the key pays the network extra for one swap. Jupiter usually asks about 0.0001 SOL. FEE_LAMPORTS has to
+ * cover opening and closing at this rate more than once.
+ */
+export const MAX_SWAP_FEE_LAMPORTS = 1_500_000;
 const KEEP_LAMPORTS = 1_000_000;
 const FEE_FOR_SWEEP = 5_000;
 
@@ -231,6 +236,7 @@ export function limitedHedgeWallet(row: LimitedWalletRow): HedgeWallet {
     feePayer: signer.publicKey,
     interactive: false,
     keepsSecurity: true,
+    maxFeeLamports: MAX_SWAP_FEE_LAMPORTS,
     async assertUsable() {
       const paused = await pausedBecause(row);
       if (paused) throw new LimitedWalletError(paused.text);
@@ -459,8 +465,11 @@ function insertRow(config: PublicKey, owner: PublicKey, plan: LimitPlan, neverMa
   return currentLimitedWallet()!;
 }
 
-/** Moves USDC in, and brings the SOL for network costs back up if it has run low. */
-export async function addToLimitedWallet(usdcBase: bigint): Promise<string> {
+/**
+ * Moves USDC in, and brings the SOL for network costs back up if it has run low. The USDC moves even if the user can't
+ * spare the SOL, because it may be what closing a hedge is waiting for. `solStillLow` then says so.
+ */
+export async function addToLimitedWallet(usdcBase: bigint): Promise<{ signature: string; solStillLow: boolean }> {
   const row = currentLimitedWallet();
   if (row?.status !== "active") throw new LimitedWalletError("there is no separate wallet to add to");
   const owner = new PublicKey(row.ownerAddress);
@@ -468,19 +477,20 @@ export async function addToLimitedWallet(usdcBase: bigint): Promise<string> {
   const { collateralUsd } = await getKaminoAccount(row.address, []);
   const free = (await getRawTokenBalance(new PublicKey(row.address), USDC_MINT)) + usdcBase;
   const connection = getConnection();
-  const topUps = await Promise.all(
-    ([[row.address, 2 * KEY_LAMPORTS], [row.signerAddress, FEE_LAMPORTS]] as const).map(async ([to, full]) => {
-      const missing = full - (await connection.getBalance(new PublicKey(to)));
-      return { toPubkey: new PublicKey(to), lamports: missing > full / 4 ? missing : 0 };
-    })
-  );
-  const solMoved = topUps.reduce((sum, t) => sum + t.lamports, 0);
-  if (solMoved > 0 && (await connection.getBalance(owner)) < solMoved + 5_000_000) {
-    throw new LimitedWalletError(`this also tops up ${sol(solMoved)} SOL for network costs, which is more than your wallet has to spare`);
+  let spare = (await connection.getBalance(owner)) - 5_000_000;
+  const topUps: { toPubkey: PublicKey; lamports: number }[] = [];
+  // Fees first: without them nothing can be sent at all.
+  for (const [to, full] of [[row.signerAddress, FEE_LAMPORTS], [row.address, 2 * KEY_LAMPORTS]] as const) {
+    const toPubkey = new PublicKey(to);
+    const missing = full - (await connection.getBalance(toPubkey));
+    if (missing <= full / 4 || missing > spare) continue;
+    topUps.push({ toPubkey, lamports: missing });
+    spare -= missing;
   }
+  const solMoved = topUps.reduce((sum, t) => sum + t.lamports, 0);
   const move = await buildFor(
     { feePayer: owner },
-    [...fundingInstructions(owner, new PublicKey(row.address), usdcBase), ...topUps.filter((t) => t.lamports > 0).map((t) => SystemProgram.transfer({ fromPubkey: owner, ...t }))],
+    [...fundingInstructions(owner, new PublicKey(row.address), usdcBase), ...topUps.map((t) => SystemProgram.transfer({ fromPubkey: owner, ...t }))],
     [],
     `Move ${usdcIn(usdcBase)} USDC${solMoved > 0 ? ` and ${sol(solMoved)} SOL for network costs` : ""} from your wallet to the separate wallet.`
   );
@@ -488,7 +498,7 @@ export async function addToLimitedWallet(usdcBase: bigint): Promise<string> {
   const signed = await requestApproval(owner, [move, ...(short > 0n && short <= free ? await securitySteps(row, collateralUsd) : [])]);
   let last = "";
   for (const tx of signed) last = await sendBuilt(tx);
-  return last;
+  return { signature: last, solStillLow: await lowOnSol(row).catch(() => false) };
 }
 
 /**

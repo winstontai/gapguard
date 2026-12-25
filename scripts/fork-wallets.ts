@@ -4,9 +4,9 @@
  *
  *   surfpool start --network mainnet
  *   RUN_MODE=mainnet-live SOLANA_RPC_URL=http://127.0.0.1:8899 SOLANA_WS_URL=ws://127.0.0.1:8900 \
- *   DATABASE_PATH=$(mktemp -d)/fork.sqlite npx tsx scripts/fork-wallets.ts approve|away|limited|cancel-open|night-approve|night-limited|own-loan|interest|broken-setup|low-sol|price-jump
+ *   DATABASE_PATH=$(mktemp -d)/fork.sqlite npx tsx scripts/fork-wallets.ts approve|away|limited|cancel-open|night-approve|night-limited|own-loan|interest|broken-setup|low-sol|refused-buyback|price-jump
  */
-import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
+import { Keypair, PublicKey, sendAndConfirmTransaction, SystemProgram, Transaction } from "@solana/web3.js";
 import { recordHedge } from "../src/hedge/executor.js";
 import { executeSwap, getQuote, USDC_MINT } from "../src/hedge/jupiter.js";
 import { executeKaminoOp } from "../src/hedge/kamino.js";
@@ -156,7 +156,7 @@ if (part === "approve" || part === "away") {
     session: () => night,
     risk: async () => ({ sizePct: 2, calmerPct: 95, risky: true, results: null }),
     staleAccounts: () => new Set(),
-    notify: async (text) => told.push(text),
+    notify: async (text) => told.push(text) > 0,
   });
   person.asked.length = 0;
   if (part === "night-approve") {
@@ -300,7 +300,16 @@ if (part === "approve" || part === "away") {
   await drainTo(4_000_000);
   await refused(() => hedge("open", SIZE), /low on SOL/, "no hedge opens without the SOL to close it");
   check((await loan()).debt === 0, "and nothing was borrowed");
-  await post("limited/add", { usdc: 5 });
+  const solOfUser = await connection.getBalance(user.publicKey);
+  const elsewhere = Keypair.generate();
+  const pay = (from: Keypair, to: PublicKey, lamports: number) =>
+    sendAndConfirmTransaction(connection, new Transaction().add(SystemProgram.transfer({ fromPubkey: from.publicKey, toPubkey: to, lamports })), [from]);
+  await pay(user, elsewhere.publicKey, solOfUser - 7_000_000);
+  const usdcBefore = await usdc(wallet);
+  const added = await post("limited/add", { usdc: 5 });
+  check(Math.abs((await usdc(wallet)) - usdcBefore - 5) < 0.01 && added.solStillLow === true, "money still moves when the user can't spare SOL, and the answer says SOL is low");
+  await pay(elsewhere, user.publicKey, solOfUser - 8_000_000);
+  check((await post("limited/add", { usdc: 5 })).solStillLow === false, "and no longer says so once it is topped up");
   check((await connection.getBalance(wallet)) >= 2 * KEY_LAMPORTS, "adding money tops up the SOL");
   const before = await connection.getBalance(wallet);
   await hedge("open", SIZE);
@@ -308,6 +317,27 @@ if (part === "approve" || part === "away") {
   await drainTo(2_000_000);
   await hedge("unwind", "all");
   check((await loan()).debt === 0 && (await connection.getBalance(wallet)) === 2_000_000, "with too little SOL left for that, closing uses a single pool");
+} else if (part === "refused-buyback") {
+  const plan = await post("limited/plan", { hedgeUsd: SIZE });
+  await post("limited/create", { hedgeUsd: SIZE, usdc: plan.suggestedUsdc, stocks: plan.stocks });
+  await hedge("open", SIZE);
+  // The first buyback Jupiter builds pays out to someone else, so it is refused before anything is signed.
+  const plain = globalThis.fetch;
+  let built = 0;
+  let singlePool = 0;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (/onlyDirectRoutes=true/.test(url)) singlePool++;
+    if (!url.endsWith("/swap") || built++ > 0) return plain(input, init);
+    const body = JSON.parse(String(init!.body));
+    return plain(input, { ...init, body: JSON.stringify({ ...body, userPublicKey: userAddress }) });
+  };
+  await hedge("unwind", "all");
+  globalThis.fetch = plain;
+  check(built === 2 && singlePool > 0, "a buyback refused before it was sent is tried once more, through a single pool");
+  check((await loan()).debt === 0, "and closes the hedge");
+  const buybacks = getDb().prepare("SELECT status FROM hedge_steps WHERE step = 'buyback'").all() as { status: string }[];
+  check(buybacks.length === 1 && buybacks[0]!.status === "confirmed", "and is written down as one buyback");
 } else if (part === "price-jump") {
   // Prices can't be moved here. Using up part of the USDC limit first does the same: closing costs more than is left.
   const plan = await post("limited/plan", { hedgeUsd: SIZE });
@@ -332,7 +362,7 @@ if (part === "approve" || part === "away") {
   await hedge("unwind", "all");
   const closed = await loan();
   check(closed.debt === 0 && closed.collateral < 0.01, "or the user takes over and closes it");
-} else throw new Error("say which part: approve, away, limited, cancel-open, night-approve, night-limited, own-loan, interest, broken-setup, low-sol or price-jump");
+} else throw new Error("say which part: approve, away, limited, cancel-open, night-approve, night-limited, own-loan, interest, broken-setup, low-sol, refused-buyback or price-jump");
 
 console.log("steps", getDb().prepare("SELECT h.id, h.side, h.status, group_concat(s.step || ':' || s.status, ' ') AS steps FROM hedge_ledger h LEFT JOIN hedge_steps s ON s.hedge_id = h.id GROUP BY h.id").all());
 process.exit(0);

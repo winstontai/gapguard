@@ -45,6 +45,8 @@ export interface HedgeWallet {
   spendable?: (mint: string) => Promise<{ left: bigint; limit: bigint; refillsInMs: number }>;
   /** The SOL it can still pay for new token accounts, and why there isn't more. Undefined if nothing limits it. */
   spendableSol?: () => Promise<{ left: bigint; feesLeft: bigint; refillsInMs: number; low: boolean }>;
+  /** The most it pays the network extra for one swap. Undefined: the usual ceiling. */
+  maxFeeLamports?: number;
   /** Its security stays with the lender after a hedge is closed. */
   keepsSecurity?: boolean;
   /** Checked before a new hedge. Throws if this wallet shouldn't be used for one right now. */
@@ -95,11 +97,16 @@ export async function sendAll(built: BuiltTx[], onSigned?: OnSigned): Promise<st
   return signature;
 }
 
-/** Raises a transaction's compute limit by what a smart wallet adds on top of the instructions inside it. */
+/** Raises a transaction's compute limit by what a smart wallet adds on top of the instructions inside it, for the same total fee. */
 export function withMoreCompute(ixs: TransactionInstruction[], extra: number): TransactionInstruction[] {
+  const isBudget = (ix: TransactionInstruction, kind: number) => ix.programId.equals(ComputeBudgetProgram.programId) && ix.data[0] === kind;
+  const before = ixs.find((ix) => isBudget(ix, 2))?.data.readUInt32LE(1);
+  if (before === undefined) return ixs;
+  const units = Math.min(1_400_000, before + extra);
   return ixs.map((ix) => {
-    if (!ix.programId.equals(ComputeBudgetProgram.programId) || ix.data[0] !== 2) return ix;
-    return ComputeBudgetProgram.setComputeUnitLimit({ units: Math.min(1_400_000, ix.data.readUInt32LE(1) + extra) });
+    if (isBudget(ix, 2)) return ComputeBudgetProgram.setComputeUnitLimit({ units });
+    if (isBudget(ix, 3)) return ComputeBudgetProgram.setComputeUnitPrice({ microLamports: (ix.data.readBigUInt64LE(1) * BigInt(before)) / BigInt(units) });
+    return ix;
   });
 }
 

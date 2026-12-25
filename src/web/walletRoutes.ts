@@ -172,7 +172,7 @@ export async function handleWalletRoute(route: string, body: Body): Promise<unkn
     }
     case "POST /api/wallet/limited/add":
       await assertSeparateWalletAllowed();
-      return betweenHedges(async () => ({ signature: await addToLimitedWallet(toRawCeil(amountIn(body.usdc, 1, 100_000, "The amount to move"), 6)) }));
+      return betweenHedges(() => addToLimitedWallet(toRawCeil(amountIn(body.usdc, 1, 100_000, "The amount to move"), 6)));
     case "POST /api/wallet/limited/take":
       return betweenHedges(async () => ({ signature: await takeFromLimitedWallet(Number(body.id), body.usdc === "all" ? "all" : toRawCeil(amountIn(body.usdc, 0.01, 1_000_000, "The amount to move"), 6)) }));
     case "POST /api/wallet/limited/resume":

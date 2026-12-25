@@ -144,7 +144,7 @@ async function assertRoomFor(wallet: HedgeWallet, needs: { mint: string; amount:
 const ACCOUNT_LAMPORTS = 2_200_000n;
 /** Routes rarely go through more tokens than this. If one does, closing falls back to a single pool. */
 const ACCOUNTS_TO_CLOSE = 3n;
-/** Kept in the key's own account to pay the network for closing. */
+/** In the key's own account before opening: the sale and the buyback at the most each may cost (MAX_SWAP_FEE_LAMPORTS), and the small fixed fees. */
 const FEES_TO_CLOSE = 5_000_000n;
 /** Below this, or below a tenth of what is open, closing part of a hedge isn't worth the fees. */
 const MIN_PART_USD = 1;
@@ -220,7 +220,7 @@ async function openShort(
   ], true);
   // Tried before borrowing, so a sale that would be refused is found while there is still no loan.
   const quote = await saleQuote(xstock, qtyBase, live.usd);
-  if (!wallet.interactive) await precheckSwap(getConnection(), owner, quote);
+  if (!wallet.interactive) await precheckSwap(getConnection(), wallet, quote);
   await assertSolToClose(wallet, quote);
 
   const borrow: KaminoOp = { kind: "borrow", xstockMint: xstock.mint, qtyBase, depositUsdcBase };
@@ -351,7 +351,10 @@ export async function closeShort(
       const partUsd = part ? (Number(part.repayRaw) / 10 ** xstock.decimals) * refPrice : 0;
       if (part && partUsd >= Math.max(MIN_PART_USD, (repayQty * refPrice) / 10)) {
         const leftUsd = (repayQty - Number(part.repayRaw) / 10 ** xstock.decimals) * refPrice;
-        rest = `About $${leftUsd.toFixed(2)} of the hedge is still open, because ${part.why}`;
+        rest =
+          leftUsd < MIN_PART_USD
+            ? `About $${leftUsd.toFixed(2)} of the hedge is still open. That is too little to close by itself, so it closes together with the next one`
+            : `About $${leftUsd.toFixed(2)} of the hedge is still open, because ${part.why}`;
         repayRaw = part.repayRaw;
         repayQty = Number(repayRaw) / 10 ** xstock.decimals;
         closeAll = false;

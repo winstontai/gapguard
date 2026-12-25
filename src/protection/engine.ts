@@ -74,7 +74,8 @@ export interface ProtectionDeps {
   execute: typeof recordHedge;
   /** Labels of brokerage accounts whose share counts may be out of date. */
   staleAccounts: () => Set<string>;
-  notify: (text: string) => Promise<unknown>;
+  /** False: it should have reached the user and didn't. `retryKey` marks one that is sent again until it does. */
+  notify: (text: string, retryKey?: string) => Promise<boolean>;
   walletMode: () => HedgeWalletMode;
   /** False switches everything off, whatever the settings say. */
   available: boolean;
@@ -117,6 +118,8 @@ export class Protection {
   private readonly deps: ProtectionDeps;
   private readonly tonight = new Map<string, { risk: GapRisk; valueUsd: number }>();
   private readonly reminded = new Map<string, number>();
+  /** Messages that didn't arrive, by retry key. Sent again on every check. */
+  private readonly unsent = new Map<string, string>();
   /** Hedges the user was told the separate wallet can't pay for tonight. */
   private readonly toldSpent = new Set<number>();
   /** Automatic closes that were refused, per xStock. */
@@ -136,6 +139,7 @@ export class Protection {
   tick(): Promise<void> {
     return this.exclusive(async () => {
       if (!this.deps.available) return;
+      for (const [key, text] of [...this.unsent]) await this.tell(key, text);
       const now = this.deps.now();
       await this.expire((p) => p.sessionEnd <= now);
       const settings = this.settingsStore.get();
@@ -390,7 +394,7 @@ export class Protection {
       logger.info({ id, reason: err.message }, "hedge held back");
       if (!(err instanceof WalletSpentError) || this.toldSpent.has(id)) return;
       this.toldSpent.add(id);
-      await this.deps.notify(`*The ${ticker} hedge didn't open*\n${escapeMd(sentence(err.message))}\nUntil then, ${ticker} has no new hedge.`);
+      await this.tell(`unopened:${id}`, `*The ${ticker} hedge didn't open*\n${escapeMd(sentence(err.message))}\nUntil then, ${ticker} has no new hedge.`);
     }
   }
 
@@ -398,7 +402,7 @@ export class Protection {
   private async expire(isLate: (p: Proposal) => boolean): Promise<void> {
     for (const p of this.undecidedOpens().filter(isLate)) {
       if (!moveProposal(p.id, p.status, "expired", this.deps.now())) continue;
-      if (p.status === "approved" && !this.toldSpent.has(p.id)) await this.deps.notify(`*The ${p.ticker} hedge didn't open*\n${escapeMd(p.blockedReason ?? "Gapguard couldn't open it in the two hours after the close.")}`);
+      if (p.status === "approved" && !this.toldSpent.has(p.id)) await this.tell(`unopened:${p.id}`, `*The ${p.ticker} hedge didn't open*\n${escapeMd(p.blockedReason ?? "Gapguard couldn't open it in the two hours after the close.")}`);
     }
   }
 
@@ -451,10 +455,20 @@ export class Protection {
         // Anything else may have sent a transaction. Trying again could borrow twice, so it ends here.
         moveProposal(id, "executing", "failed", this.deps.now());
         logger.error({ err, id, ticker: proposal.ticker }, "hedge broke off, not retrying");
-        await this.deps.notify(`*The ${proposal.ticker} hedge failed*\n${escapeMd(reason)}\nIt won't be tried again. Check your open hedges before doing anything else.`);
+        await this.tell(`failed:${id}`, `*The ${proposal.ticker} hedge failed*\n${escapeMd(reason)}\nIt won't be tried again. Check your open hedges before doing anything else.`);
       }
       throw err;
     }
+  }
+
+  /** For what the user has to know: tried again until it arrives. A newer message with the same key replaces it. */
+  private async tell(key: string, text: string): Promise<void> {
+    const arrived = await this.deps.notify(text, key).catch((err: unknown) => {
+      logger.error({ err, key }, "couldn't send a message");
+      return false;
+    });
+    if (arrived) this.unsent.delete(key);
+    else this.unsent.set(key, text);
   }
 
   /**
@@ -466,7 +480,10 @@ export class Protection {
       try {
         const { protection, total } = protectionShortShares(listHedgeFillsBetween(xstockTicker, 0, now + 1));
         const reopenedAt = lastSessionEnd(xstockTicker) ?? 0;
-        if (protection === 0) this.refused.delete(xstockTicker);
+        if (protection === 0) {
+          this.refused.delete(xstockTicker);
+          this.unsent.delete(`refused:${xstockTicker}`);
+        }
         if (protection === 0 || reopenedAt > now) continue;
         const gap = await this.deps.gap(xstockTicker);
         const { livePrice, underlyingTicker } = gap;
@@ -488,7 +505,10 @@ export class Protection {
         // The rest can't close straight away, and the user hears about it now.
         if (outcome.rest) this.refused.set(xstockTicker, { times: 1, retryAt: now + RETRY_CLOSE_WITHIN_MS, toldAt: now });
         logger.info({ xstockTicker, usdAmount: outcome.usdAmount }, "hedge closed after the reopening");
-        await this.deps.notify(
+        // Whatever was said about it being refused is out of date.
+        this.unsent.delete(`refused:${xstockTicker}`);
+        await this.tell(
+          `closed:${xstockTicker}`,
           `*${outcome.live ? "" : "Simulated: "}closed ${outcome.rest ? "part of " : ""}the ${underlyingTicker} hedge*\nThe market has reopened. Bought back ${usd(outcome.usdAmount)} at ${usd(outcome.priceUsd)}.` +
             (outcome.rest ? `\n${escapeMd(outcome.rest)}.` : "")
         );
@@ -506,7 +526,7 @@ export class Protection {
     this.refused.set(xstockTicker, { times, retryAt: now + Math.min(RETRY_CLOSE_WITHIN_MS, 60_000 * 2 ** (times - 1)), toldAt: tell ? now : before.toldAt });
     if (!tell) return;
     const why = sentence(err instanceof Error ? err.message : String(err));
-    await this.deps.notify(`*The ${ticker} hedge is still open*\nThe market has reopened, but closing it didn't work. ${escapeMd(why)}\nGapguard keeps trying. Until it closes, it loses money whenever ${ticker} rises.`);
+    await this.tell(`refused:${xstockTicker}`, `*The ${ticker} hedge is still open*\nThe market has reopened, but closing it didn't work. ${escapeMd(why)}\nGapguard keeps trying. Until it closes, it loses money whenever ${ticker} rises.`);
   }
 
   /** For a wallet only the user can sign with. The hedge counts as open until their close has gone through. */
@@ -530,8 +550,8 @@ export class Protection {
     if (existing) refreshProposal(existing.id, { ...draft, blockedReason: existing.blockedReason });
     const id = existing?.id ?? insertProposal(draft, now);
     if (now - (this.reminded.get(xstockTicker) ?? -Infinity) < REMIND_EVERY_MS) return;
-    this.reminded.set(xstockTicker, now);
-    await this.deps.notify(`*Close the ${ticker} hedge?*\n${escapeMd(draft.reason)}\n/approve ${id} closes it. Your wallet will ask you to confirm.`);
+    const text = `*Close the ${ticker} hedge?*\n${escapeMd(draft.reason)}\n/approve ${id} closes it. Your wallet will ask you to confirm.`;
+    if (await this.deps.notify(text, `close:${id}`)) this.reminded.set(xstockTicker, now);
   }
 
   private async runUnwind(proposal: Proposal, asked: AskedAt): Promise<HedgeOutcome> {

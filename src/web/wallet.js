@@ -170,8 +170,8 @@
     if (signing) return page.say("Finish what your wallet is asking first.", false);
     signing = true;
     try {
-      await work();
-      page.say(done);
+      const result = await work();
+      page.say(typeof done === "function" ? done(result) : done);
     } catch (err) {
       page.say(err.message, false);
     } finally {
@@ -282,7 +282,9 @@
       <label>USDC<input id="moveUsdc" type="number" min="0.01" step="0.01" ${into ? "" : `max="${most}" value="${most}"`} required></label>
       <div class="choices"><button class="main" value="yes">${into ? "Add" : "Take out"}</button><button class="quiet" value="" formnovalidate>Cancel</button></div>`, async () => {
       const usdc = Number(field.value);
-      if (into) return run(() => page.api("/api/wallet/limited/add", { usdc }), "The money is in the separate wallet.");
+      if (into) return run(() => page.api("/api/wallet/limited/add", { usdc }), (r) => r.solStillLow
+        ? "The money is in the separate wallet, but it is still low on SOL, because your own wallet has too little to spare. Put some SOL in your own wallet, then add money again."
+        : "The money is in the separate wallet.");
       return run(() => page.api("/api/wallet/limited/take", { id: wallet.id, usdc: usdc >= most ? "all" : usdc }), "The money is back in your own wallet.");
     });
     const field = document.getElementById("moveUsdc");
