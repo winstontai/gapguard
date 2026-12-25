@@ -263,7 +263,7 @@ function renderAccounts(s) {
     (b.accounts.length === 0 ? `<p class="prose">Connect an account to load your holdings. Gap Guard can only read it. It can't trade there and never sees your broker password.</p>`
       : `<ul class="list">${b.accounts.map((a) => `<li class="plain">
           <div><b>${esc(a.label)}</b><div class="small ${a.status === "ok" || a.status === "pending" ? "soft" : "loss"}">${a.message ? esc(a.message) : a.asOf ? `Updated ${esc(when(a.asOf))}` : "Connected"}</div></div>
-          <div></div><div class="right act">${a.status === "reconnect" ? (a.source === "moomoo" ? `<button data-connect="MOOMOO">Reconnect</button>` : `<button data-connect="" data-connection="${esc(a.connectionId)}">Reconnect</button>`) : a.source === "moomoo" ? `<button class="quiet" data-moomoo-off>Disconnect</button>` : ""}${a.missing ? `<button class="quiet" data-forget="${esc(a.id)}">Remove</button>` : ""}</div>
+          <div></div><div class="right act">${a.status === "reconnect" ? (a.source === "moomoo" ? `<button data-connect="MOOMOO">Reconnect</button>` : `<button data-connect="" data-connection="${esc(a.connectionId)}">Reconnect</button>`) : a.source === "moomoo" ? `<button class="quiet" data-moomoo-off>Disconnect</button>` : ""}${a.removable ? ` <button class="quiet" data-forget="${esc(a.id)}">Remove</button>` : ""}</div>
         </li>`).join("")}</ul>`) +
     `<div class="actions">
       ${b.moomooConnected ? "" : `<button class="main" data-connect="MOOMOO">Connect Moomoo</button>`}

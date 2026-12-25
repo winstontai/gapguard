@@ -510,7 +510,7 @@ describe("closing", () => {
 
 describe("out-of-date accounts", () => {
   const account = (asOf: string | null, status: "ok" | "reconnect" = "ok") => ({
-    source: "snaptrade" as const, id: "a", connectionId: "c", label: "IBKR ****1", status, message: null, asOf, uncovered: [], missing: false,
+    source: "snaptrade" as const, id: "a", connectionId: "c", label: "IBKR ****1", status, message: null, asOf, uncovered: [], missing: false, removable: false,
   });
   const stale = (a: ReturnType<typeof account>, syncFailed = false) => staleAccountLabels([a], syncFailed, Date.parse("2026-12-26T16:00:00Z")).size === 1;
 
