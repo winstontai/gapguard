@@ -28,9 +28,11 @@ const keys = vi.hoisted(() => {
 import { listAlerts, notifyUser, plainText } from "../src/alerts.js";
 import { createConnectLink, forgetConnections } from "../src/brokerage/sync.js";
 import { signRequest } from "../src/brokerage/snaptrade.js";
-import { getDb } from "../src/portfolio/db.js";
+import { AwakeClock, PauseNotices } from "../src/ops/awake.js";
+import { watchedSince } from "../src/ops/watched.js";
+import { addHolding, getDb, insertHedge } from "../src/portfolio/db.js";
 import { loosens, settingsSchema } from "../src/settings.js";
-import { runAsUser } from "../src/users/context.js";
+import { OWNER_ID, runAsUser } from "../src/users/context.js";
 import { seal, unseal } from "../src/users/crypto.js";
 import { checkPassword, hashPassword } from "../src/users/password.js";
 import { assertSecretsReadable, deleteSecret, getSecret, setSecret } from "../src/users/secrets.js";
@@ -44,6 +46,65 @@ const DAY = 86_400_000;
 let made = 0;
 const newUser = () => signUp({ email: `u${++made}@example.com`, password: "a long test password", invite: issueCode("invite", null, DAY) });
 afterAll(() => getDb().close());
+
+describe("since when a user's stocks are watched", () => {
+  const joined = Date.UTC(2026, 0, 5);
+  const user = async () => {
+    const id = await newUser();
+    getDb().prepare(`UPDATE users SET created_ts = ? WHERE id = ?`).run(joined, id);
+    return {
+      id,
+      trade: (side: "open" | "unwind", ts: number, usdAmount = 100) =>
+        runAsUser(id, () => insertHedge({ ts, xstockTicker: "TSLAX", mint: "m", side, usdAmount, priceUsd: 100, gapPctAtHedge: null, txSignature: null, status: "dry-run", triggeredBy: null, notes: null })),
+      stock: (ts: number) => runAsUser(id, () => getDb().prepare(`UPDATE holdings SET added_ts = ? WHERE id = ?`).run(ts, addHolding("TSLA", "TSLAX", 1))),
+      since: () => runAsUser(id, watchedSince),
+    };
+  };
+
+  it("counts from the hedge that is still open, or the first stock if that was earlier", async () => {
+    const { trade, stock, since } = await user();
+    expect(since()).toBe(Infinity);
+    trade("open", joined + DAY);
+    expect(since()).toBe(joined + DAY);
+    trade("unwind", joined + 2 * DAY);
+    expect(since()).toBe(Infinity);
+    trade("open", joined + 5 * DAY);
+    trade("open", joined + 6 * DAY);
+    trade("unwind", joined + 7 * DAY, 50);
+    expect(since()).toBe(joined + 5 * DAY);
+    stock(joined + 6 * DAY);
+    expect(since()).toBe(joined + 5 * DAY);
+    stock(joined + 4 * DAY);
+    expect(since()).toBe(joined + 4 * DAY);
+  });
+
+  it("never goes back before they joined, except for the owner", async () => {
+    const { stock, trade, since } = await user();
+    stock(joined - DAY);
+    trade("open", joined - DAY);
+    expect(since()).toBe(joined);
+    expect(runAsUser(OWNER_ID, watchedSince)).toBe(0);
+  });
+
+  it("keeps a new user with an open hedge from hearing about a pause before that", async () => {
+    const { id, trade, since } = await user();
+    let now = joined - DAY;
+    const clock = new AwakeClock(() => now);
+    const notices = new PauseNotices(clock, true);
+    const sent: string[] = [];
+    const tell = () => notices.tell(id, since(), async (text) => sent.push(text) > 0);
+    now += 60 * 60_000;
+    clock.now();
+    trade("open", joined + 60_000);
+    await tell();
+    expect(sent).toEqual([]);
+    for (; now < joined + 120_000; now += 30_000) clock.now();
+    now += 60 * 60_000;
+    await tell();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatch(/This was from/);
+  });
+});
 
 describe("stored secrets", () => {
   it("open only for the same user and purpose, and only unchanged", () => {

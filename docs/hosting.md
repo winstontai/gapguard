@@ -58,7 +58,7 @@ With a disk attached, an update stops the old version before starting the new on
 
 ```bash
 gapguard owner you@example.com   # prints a link to set your password
-gapguard invite                  # prints a link that lets one other person create an account
+gapguard invite                  # after setting up the monitor below: a link that lets one other person create an account
 ```
 
 Gap Guard doesn't send email, so you pass these links on yourself. Each works once. Turn on two-factor sign-in for
@@ -69,6 +69,12 @@ need the dashboard, because a chat can't ask for a password.
 
 `gapguard help` lists the rest: `users`, `reset-link`, `reset-2fa`, `disable`, `enable`, `backup`, `restore` and
 `rotate-key`. To let anyone sign up without an invite, set `SIGNUP=open`; to let nobody, `closed`.
+
+## Set up an outside monitor
+
+**Do this before you invite anyone.** Gap Guard can't report that it is down or frozen, so something outside its host has to.
+Have a monitoring service on another host open `https://<your address>/healthz` every few minutes, and message you when
+the answer isn't 200 or doesn't come. Then stop the app for a moment to check that the message arrives.
 
 ## Check the visitor address
 
@@ -123,6 +129,8 @@ older version, restore that copy: an older version can't read a newer database.
   10 minutes, so the host can restart the app.
 - `GET /healthz` is for a monitoring tool. It also answers 503 when an outside service, such as the price feed, has been
   down for 10 minutes. The owner's account gets an alert then too.
+- If the host freezes the app, nothing is watched meanwhile. Once that adds up to 10 minutes, the owner and every user it
+  concerns get an alert. While frozen it can't tell anyone, which is why it needs the outside monitor below.
 
 [operations.md](operations.md) explains each part, the logs, and what to do when something breaks.
 

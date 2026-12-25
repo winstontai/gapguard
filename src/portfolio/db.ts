@@ -304,6 +304,7 @@ export function getLastHedgeTs(): number | null {
 }
 
 export interface HedgeFill {
+  ts: number;
   side: "open" | "unwind";
   usdAmount: number;
   priceUsd: number;
@@ -316,7 +317,7 @@ export function listHedgeFillsBetween(xstockTicker: string, fromTs: number, toTs
   const db = getDb();
   return db
     .prepare(
-      `SELECT side, usd_amount AS usdAmount, price_usd AS priceUsd, status, triggered_by AS triggeredBy
+      `SELECT ts, side, usd_amount AS usdAmount, price_usd AS priceUsd, status, triggered_by AS triggeredBy
        FROM hedge_ledger
        WHERE user_id = ? AND xstock_ticker = ? AND status IN ('confirmed', 'dry-run') AND ts >= ? AND ts < ?
        ORDER BY ts ASC, id ASC`

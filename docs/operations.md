@@ -46,6 +46,9 @@ minutes. It answers only on the same computer, unless it is [hosted](hosting.md)
 Time the computer spends asleep doesn't count as a breakdown. Instead, two minutes after it wakes up for good, the owner gets one
 message that says from when until when nothing was watched. Sleeps under 10 minutes aren't mentioned.
 
+A [hosted](hosting.md) copy should never pause, so there it is a fault. The owner, and every user with stocks or an open
+hedge, is told as soon as pauses add up to 10 minutes, and at most once an hour while they go on.
+
 `GET /livez` is for a host that restarts the app by itself. It answers 503 only when the database or a check has stopped,
 not when an outside service is down, because a restart wouldn't fix that.
 
@@ -57,6 +60,7 @@ so send the output somewhere that does. `level` 40 is a warning, 50 an error, 60
 | Look for | Meaning |
 | --- | --- |
 | `needs attention` | A part has been broken for 10 minutes |
+| `nothing ran for a while` | The computer slept or the host froze the app, for over a minute, with the times |
 | `stopped working`, `working again` | Start and end of any outage, however short |
 | `hedge broke off, not retrying` | A person has to look at the open hedges |
 | `short is near liquidation` | `mainnet-live` only: act now |

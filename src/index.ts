@@ -13,9 +13,11 @@ import { startWebServer } from "./web/server.js";
 import { protectionPerUser, startProtection } from "./protection/engine.js";
 import { OWNER_ID, runAsUser } from "./users/context.js";
 import { assertSecretsReadable } from "./users/secrets.js";
-import { hasPassword } from "./users/users.js";
+import { forEachUser, hasPassword } from "./users/users.js";
 import { startBrokerageSync } from "./brokerage/sync.js";
+import { pauseNotices } from "./ops/awake.js";
 import { startHealthAlerts } from "./ops/health.js";
+import { watchedSince } from "./ops/watched.js";
 import { getMarketState, formatCountdown } from "./market/clock.js";
 
 async function main() {
@@ -42,7 +44,11 @@ async function main() {
   const stopBrokerageSync = startBrokerageSync();
   const stopBackups = startBackups();
   // The title stays the same while a message is retried, which its reason may not.
-  const stopHealthAlerts = startHealthAlerts((text) => runAsUser(OWNER_ID, () => notifyUser(text, text.split("\n")[0])));
+  const notify = (text: string) => notifyUser(text, text.split("\n")[0]);
+  const stopHealthAlerts = startHealthAlerts(
+    (text) => runAsUser(OWNER_ID, () => notify(text)),
+    () => forEachUser("pause notice", (userId) => pauseNotices.tell(userId, watchedSince(), notify))
+  );
   const protection = protectionPerUser(settingsStore);
   // Recovery signs transactions, so it waits until this process holds the dashboard port. A second copy
   // started by accident fails on the port instead of acting on the first copy's running hedge. The same
