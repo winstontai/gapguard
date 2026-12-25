@@ -3,7 +3,9 @@ import { logger } from "../logger.js";
 import { getLivePrices } from "../market/priceFeed.js";
 import { listPendingHedges } from "../portfolio/db.js";
 import type { SettingsStore } from "../settings.js";
-import { notifyUser } from "../alerts.js";
+import { forgetAlert, notifyUser } from "../alerts.js";
+import { telegramTestsPassed } from "../telegram/bot.js";
+import { currentUserId } from "../users/context.js";
 import { escapeMd } from "../telegram/format.js";
 import { resolveTicker, type XStockEntry } from "../xstocks/resolver.js";
 import { listMappedXStockTickers } from "../xstocks/underlying.js";
@@ -71,6 +73,17 @@ export function createSafetyChecker(settingsStore: SettingsStore, notify: (text:
   const announcedPauses = new Set<string>();
   let announcedLow = false;
   let failures = 0;
+  let tests = telegramTestsPassed(currentUserId());
+
+  /** Someone who had blocked the bot missed what was sent meanwhile. Once a test message arrives, what is still true is sent again. */
+  function retellAfterTest(): void {
+    const passed = telegramTestsPassed(currentUserId());
+    if (passed === tests) return;
+    tests = passed;
+    for (const alerter of alerters.values()) alerter.forgetSent();
+    announcedPauses.clear();
+    announcedLow = false;
+  }
 
   async function recover(): Promise<void> {
     for (const result of await recoverInterruptedHedges(settingsStore.get())) {
@@ -99,6 +112,7 @@ export function createSafetyChecker(settingsStore: SettingsStore, notify: (text:
     const wallet = currentLimitedWallet();
     if (wallet?.status !== "active" || !(await lowOnSol(wallet))) {
       announcedLow = false;
+      if (wallet) forgetAlert(`low-sol:${wallet.id}`);
       return;
     }
     if (announcedLow) return;
@@ -118,6 +132,7 @@ export function createSafetyChecker(settingsStore: SettingsStore, notify: (text:
 
   return {
     async check() {
+      retellAfterTest();
       await checkSeparateWallet().catch((err) => logger.error({ err }, "couldn't check the separate wallet"));
       await checkNetworkCosts().catch((err) => logger.error({ err }, "couldn't check the separate wallet's SOL"));
       await recover().catch((err) => logger.error({ err }, "hedge recovery failed"));

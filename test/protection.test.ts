@@ -389,7 +389,8 @@ describe("full trust", () => {
 
   it("drops a warning about a hedge the user has closed themselves, and one that is a day old", async () => {
     let online = false;
-    const failing = { notify: async (text: string) => online && messages.push(text) > 0 };
+    const forgotten: string[] = [];
+    const failing = { forget: (key: string) => void forgotten.push(key), notify: async (text: string) => online && messages.push(text) > 0 };
     protection = make({
       ...failing,
       execute: async (side, ...rest) => {
@@ -405,10 +406,11 @@ describe("full trust", () => {
     online = true;
     await tick(30);
     expect(messages.filter((m) => m.includes("still open"))).toEqual([]);
+    expect(forgotten).toEqual(["refused:TSLAX"]);
 
     online = false;
     let tried = 0;
-    protection = make({ notify: async () => (tried++, false), execute: async () => Promise.reject(new WalletSpentError("the limit is used up")) });
+    protection = make({ ...failing, notify: async () => (tried++, false), execute: async () => Promise.reject(new WalletSpentError("the limit is used up")) });
     risky = new Set(["TSLA"]);
     now = MONDAY_OPEN + 6.5 * 3_600_000 + 60_000;
     await tick(1);
@@ -419,6 +421,7 @@ describe("full trust", () => {
     tried = 0;
     await tick(60);
     expect(tried).toBe(0);
+    expect(forgotten.at(-1)).toMatch(/^unopened:/);
   });
 
   it("closes the rest later when only part could be closed, and says so", async () => {

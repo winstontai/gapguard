@@ -13,7 +13,7 @@ import { getRollingHedgeUsd, listHedgedTickers, listHedgeFillsBetween, listHoldi
 import { askedNow, type AskedAt, type Settings, type SettingsStore } from "../settings.js";
 import { currentUserId } from "../users/context.js";
 import { forEachUser } from "../users/users.js";
-import { notifyUser } from "../alerts.js";
+import { forgetAlert, notifyUser } from "../alerts.js";
 import { escapeMd, usd } from "../telegram/format.js";
 import type { GapRisk } from "../strategy/risk.js";
 import {
@@ -86,6 +86,8 @@ export interface ProtectionDeps {
   staleAccounts: () => Set<string>;
   /** False: it should have reached the user and didn't, and is worth trying again with the same `retryKey`. */
   notify: (text: string, retryKey?: string) => Promise<boolean>;
+  /** Gives up on a message that didn't arrive. */
+  forget: (retryKey: string) => void;
   walletMode: () => HedgeWalletMode;
   /** False switches everything off, whatever the settings say. */
   available: boolean;
@@ -99,6 +101,7 @@ const defaultDeps: ProtectionDeps = {
   execute: recordHedge,
   staleAccounts: () => staleAccountLabels(listBrokerAccounts(), brokerageStatus().error !== null, Date.now()),
   notify: notifyUser,
+  forget: forgetAlert,
   walletMode: hedgeWalletMode,
   // Simulation only for now. Hedging real money unattended needs more than this: see README.
   available: !isLiveMode,
@@ -471,11 +474,15 @@ export class Protection {
     }
   }
 
+  private drop(key: string): void {
+    if (this.unsent.delete(key)) this.deps.forget(key);
+  }
+
   /** Tries again what didn't arrive, less and less often, and drops what is no longer true or too old to matter. */
   private async resend(now: number): Promise<void> {
     for (const [key, message] of [...this.unsent]) {
       const over = message.whileOpen !== undefined && protectionShortShares(listHedgeFillsBetween(message.whileOpen, 0, now + 1)).protection === 0;
-      if (over || now - message.since >= RESEND_FOR_MS) this.unsent.delete(key);
+      if (over || now - message.since >= RESEND_FOR_MS) this.drop(key);
       else if (now >= message.retryAt) await this.tell(key, message.text, message.whileOpen, message);
     }
   }
@@ -509,7 +516,7 @@ export class Protection {
         const reopenedAt = lastSessionEnd(xstockTicker) ?? 0;
         if (protection === 0) {
           this.refused.delete(xstockTicker);
-          this.unsent.delete(`refused:${xstockTicker}`);
+          this.drop(`refused:${xstockTicker}`);
         }
         if (protection === 0 || reopenedAt > now) continue;
         const gap = await this.deps.gap(xstockTicker);
@@ -533,7 +540,7 @@ export class Protection {
         if (outcome.rest) this.refused.set(xstockTicker, { times: 1, retryAt: now + RETRY_CLOSE_WITHIN_MS, toldAt: now });
         logger.info({ xstockTicker, usdAmount: outcome.usdAmount }, "hedge closed after the reopening");
         // Whatever was said about it being refused is out of date.
-        this.unsent.delete(`refused:${xstockTicker}`);
+        this.drop(`refused:${xstockTicker}`);
         await this.tell(
           `closed:${xstockTicker}`,
           `*${outcome.live ? "" : "Simulated: "}closed ${outcome.rest ? "part of " : ""}the ${underlyingTicker} hedge*\nThe market has reopened. Bought back ${usd(outcome.usdAmount)} at ${usd(outcome.priceUsd)}.` +

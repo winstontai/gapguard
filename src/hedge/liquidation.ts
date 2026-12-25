@@ -85,4 +85,10 @@ export class LiquidationAlerter {
     this.alerted = risk.level;
     this.lastSentTs = now;
   }
+
+  /** What was sent may not have been seen, so a risk that is still there is reported again. */
+  forgetSent(): void {
+    this.alerted = "ok";
+    this.lastSentTs = 0;
+  }
 }
