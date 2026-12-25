@@ -67,6 +67,7 @@ export class App {
       MAX_DAILY_USD: "2000",
       MIN_SECONDS_BETWEEN_HEDGES: "0",
       GAP_POLL_INTERVAL_SECONDS: "0.2",
+      PUBLIC_URL: this.env.HOSTED ? `http://127.0.0.1:${this.port}` : undefined,
       ...this.env,
     };
   }

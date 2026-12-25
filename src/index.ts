@@ -4,19 +4,27 @@ import { startBackups } from "./backup.js";
 import { holdInstanceLock } from "./instanceLock.js";
 import { logger } from "./logger.js";
 import { SettingsStore } from "./settings.js";
-import { getDb } from "./portfolio/db.js";
+import { getDb, listHoldings } from "./portfolio/db.js";
 import { getBot, listenForCommands, telegramEnabled } from "./telegram/bot.js";
 import { registerCommands } from "./telegram/commands.js";
 import { startGapMonitor } from "./market/monitor.js";
+import { simulatedOpenUsd } from "./hedge/openShorts.js";
 import { startHedgeSafety } from "./hedge/safety.js";
 import { startWebServer } from "./web/server.js";
 import { protectionPerUser, startProtection } from "./protection/engine.js";
 import { OWNER_ID, runAsUser } from "./users/context.js";
 import { assertSecretsReadable } from "./users/secrets.js";
-import { hasPassword } from "./users/users.js";
+import { forEachUser, hasPassword } from "./users/users.js";
 import { startBrokerageSync } from "./brokerage/sync.js";
+import { pauseNotices } from "./ops/awake.js";
 import { startHealthAlerts } from "./ops/health.js";
 import { getMarketState, formatCountdown } from "./market/clock.js";
+
+/** When there was first something to watch for the current user. The owner also looks after the app itself. */
+function watchedSince(userId: number): number {
+  if (userId === OWNER_ID || simulatedOpenUsd() > 0) return 0;
+  return listHoldings()[0]?.addedTs ?? Infinity;
+}
 
 async function main() {
   logger.info({ mode: config.RUN_MODE, telegram: telegramEnabled }, "starting gapguard");
@@ -42,7 +50,11 @@ async function main() {
   const stopBrokerageSync = startBrokerageSync();
   const stopBackups = startBackups();
   // The title stays the same while a message is retried, which its reason may not.
-  const stopHealthAlerts = startHealthAlerts((text) => runAsUser(OWNER_ID, () => notifyUser(text, text.split("\n")[0])));
+  const notify = (text: string) => notifyUser(text, text.split("\n")[0]);
+  const stopHealthAlerts = startHealthAlerts(
+    (text) => runAsUser(OWNER_ID, () => notify(text)),
+    () => forEachUser("pause notice", (userId) => pauseNotices.tell(userId, watchedSince(userId), notify))
+  );
   const protection = protectionPerUser(settingsStore);
   // Recovery signs transactions, so it waits until this process holds the dashboard port. A second copy
   // started by accident fails on the port instead of acting on the first copy's running hedge. The same

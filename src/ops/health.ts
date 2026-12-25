@@ -19,10 +19,18 @@ const ALERT_AFTER_MS = 10 * 60_000;
 const LOOP_STALL_MS = Math.max(ALERT_AFTER_MS, config.GAP_POLL_INTERVAL_SECONDS * 5_000);
 /** These run on a timer, so silence is a failure too. */
 const LOOPS: Part[] = ["checks", "protection"];
+/** After a pause, how long a part gets to run again before it counts as broken. */
+const CHANCE_MS = Math.min(2 * config.GAP_POLL_INTERVAL_SECONDS * 1000, ALERT_AFTER_MS);
+
+/** `awake` leaves out the time in which nothing could run. */
+interface Moment {
+  at: number;
+  awake: number;
+}
 
 interface PartState {
-  okAt: number | null;
-  failingSince: number | null;
+  okAt: Moment | null;
+  failingSince: Moment | null;
   error: string | null;
   alerted: boolean;
 }
@@ -30,19 +38,34 @@ interface PartState {
 export class Health {
   private readonly parts = new Map<Part, PartState>();
 
-  /** `now` stands still while the computer sleeps: nothing runs then, and nothing is broken. */
-  constructor(private readonly now: () => number = () => awake.now()) {}
+  /**
+   * On somebody's own computer both clocks stand still while it sleeps: nothing runs then, and nothing is broken.
+   * A hosted copy should never pause, so there `now` keeps going, or pauses would put off the warning about a real fault.
+   */
+  constructor(
+    private readonly now: () => number = () => awake.now(),
+    private readonly awakeNow: () => number = now
+  ) {}
+
+  private moment(): Moment {
+    return { at: this.now(), awake: this.awakeNow() };
+  }
+
+  private lasted(since: Moment, ms: number): boolean {
+    const { at, awake } = this.moment();
+    return at - since.at >= ms && awake - since.awake >= CHANCE_MS;
+  }
 
   ok(part: Part): void {
     const state = this.state(part);
-    if (state.failingSince !== null) logger.info({ part, downForMs: this.now() - state.failingSince }, "working again");
-    Object.assign(state, { okAt: this.now(), failingSince: null, error: null });
+    if (state.failingSince !== null) logger.info({ part, downForMs: this.now() - state.failingSince.at }, "working again");
+    Object.assign(state, { okAt: this.moment(), failingSince: null, error: null });
   }
 
   failed(part: Part, err: unknown): void {
     const state = this.state(part);
     if (state.failingSince === null) {
-      state.failingSince = this.now();
+      state.failingSince = this.moment();
       logger.warn({ part, err }, "stopped working");
     }
     state.error = err instanceof Error ? err.message : String(err);
@@ -52,8 +75,8 @@ export class Health {
   private problem(part: Part): string | null {
     const state = this.parts.get(part);
     if (!state) return null;
-    if (state.failingSince !== null && this.now() - state.failingSince >= ALERT_AFTER_MS) return state.error;
-    if (LOOPS.includes(part) && state.okAt !== null && this.now() - state.okAt >= LOOP_STALL_MS) return "It has stopped running. Restart Gap Guard.";
+    if (state.failingSince !== null && this.lasted(state.failingSince, ALERT_AFTER_MS)) return state.error;
+    if (LOOPS.includes(part) && state.okAt !== null && this.lasted(state.okAt, LOOP_STALL_MS)) return "It has stopped running. Restart Gap Guard.";
     return null;
   }
 
@@ -68,7 +91,7 @@ export class Health {
   stalled(): boolean {
     return LOOPS.some((part) => {
       const okAt = this.parts.get(part)?.okAt;
-      return okAt !== undefined && okAt !== null && this.now() - okAt >= LOOP_STALL_MS;
+      return okAt !== undefined && okAt !== null && this.lasted(okAt, LOOP_STALL_MS);
     });
   }
 
@@ -93,24 +116,38 @@ export class Health {
   }
 }
 
-export const health = new Health();
+export const health = config.HOSTED ? new Health(() => awake.elapsed(), () => awake.now()) : new Health();
 
-export function startHealthAlerts(notify: (text: string) => Promise<boolean>): () => void {
+/** Runs `work` on a timer, but never twice at the same time. Returns how to run it now, and how to stop it. */
+function regularly(what: string, work: () => Promise<void>): { run: () => void; stop: () => void } {
   let running = false;
-  const look = setInterval(() => awake.now(), LOOK_EVERY_MS);
-  const timer = setInterval(() => {
+  const run = () => {
     if (running) return;
     running = true;
-    health
-      .tellOwner(notify)
-      .then(() => awake.tellOwner(notify))
-      .catch((err) => logger.error({ err }, "health alert failed"))
+    work()
+      .catch((err) => logger.error({ err }, `${what} failed`))
       .finally(() => {
         running = false;
       });
-  }, config.GAP_POLL_INTERVAL_SECONDS * 1000);
+  };
+  const timer = setInterval(run, config.GAP_POLL_INTERVAL_SECONDS * 1000);
+  return { run, stop: () => clearInterval(timer) };
+}
+
+/** `tellPauses` tells everyone it concerns about time in which nothing was watched. */
+export function startHealthAlerts(notify: (text: string) => Promise<boolean>, tellPauses: () => Promise<void>): () => void {
+  const look = setInterval(() => awake.now(), LOOK_EVERY_MS);
+  const alerts = regularly("health alert", () => health.tellOwner(notify));
+  // Apart from the others, so that a slow message to one user can't hold up a warning to the owner.
+  const pauses = regularly("pause notice", tellPauses);
+  awake.onGap = () => {
+    alerts.run();
+    pauses.run();
+  };
   return () => {
+    awake.onGap = () => {};
     clearInterval(look);
-    clearInterval(timer);
+    alerts.stop();
+    pauses.stop();
   };
 }

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchPatiently } from "../src/market/http.js";
-import { AwakeClock } from "../src/ops/awake.js";
+import { AwakeClock, PauseNotices } from "../src/ops/awake.js";
 import { Health } from "../src/ops/health.js";
 
 const MINUTE = 60_000;
@@ -76,6 +76,7 @@ describe("Health", () => {
 describe("a computer that sleeps", () => {
   let wall: number;
   let clock: AwakeClock;
+  let notices: PauseNotices;
   let health: Health;
   let sent: string[];
   let delivers: boolean;
@@ -90,19 +91,20 @@ describe("a computer that sleeps", () => {
       clock.now();
       if (checksRun) health.ok("checks");
       await health.tellOwner(notify);
-      await clock.tellOwner(notify);
+      await notices.tell(1, 0, notify);
     }
   };
   /** The first thing that runs after waking is the health check, before any other check has had its turn. */
   const sleepFor = async (ms: number) => {
     wall += ms;
     await health.tellOwner(notify);
-    await clock.tellOwner(notify);
+    await notices.tell(1, 0, notify);
   };
 
   beforeEach(async () => {
     wall = Date.UTC(2026, 11, 25, 2, 49);
     clock = new AwakeClock(() => wall);
+    notices = new PauseNotices(clock, false);
     health = new Health(() => clock.now());
     sent = [];
     delivers = true;
@@ -156,6 +158,106 @@ describe("a computer that sleeps", () => {
     delivers = true;
     await awakeFor(3 * MINUTE);
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe("a hosted copy that gets frozen", () => {
+  const SECOND = 1000;
+  let wall: number;
+  let clock: AwakeClock;
+  let health: Health;
+  let notices: PauseNotices;
+  let sent: { at: number; to: string; text: string }[];
+  let delivers: boolean;
+  const start = Date.UTC(2026, 11, 25, 2);
+  const say = (to: string) => async (text: string) => {
+    if (delivers) sent.push({ at: Math.round((wall - start) / MINUTE), to, text });
+    return delivers;
+  };
+  const look = async () => {
+    await health.tellOwner(say("health"));
+    await notices.tell(1, 0, say("owner"));
+  };
+  /** Frozen, then free, over and over, with the regular checks stuck or running. */
+  const freeze = async (frozenMs: number, freeMs: number, forMs: number, checksRun = false) => {
+    for (const end = wall + forMs; wall < end; ) {
+      wall += frozenMs;
+      await look();
+      for (let free = 0; free < freeMs; free += 5 * SECOND) {
+        wall += 5 * SECOND;
+        if (checksRun) health.ok("checks");
+        await look();
+      }
+    }
+  };
+  const to = (who: string) => sent.filter((m) => m.to === who);
+
+  beforeEach(() => {
+    wall = start;
+    clock = new AwakeClock(() => wall);
+    health = new Health(() => clock.elapsed(), () => clock.now());
+    notices = new PauseNotices(clock, true);
+    sent = [];
+    delivers = true;
+    health.ok("checks");
+  });
+
+  it("doesn't put off the warning about a stuck check", async () => {
+    await freeze(70 * SECOND, 10 * SECOND, 30 * MINUTE);
+    expect(to("health")).toHaveLength(1);
+    expect(to("health")[0]!.text).toMatch(/stopped running/);
+    expect(to("health")[0]!.at).toBeLessThanOrEqual(17);
+    expect(to("owner")[0]!.at).toBeLessThanOrEqual(13);
+  });
+
+  it("tells the owner without a free moment between freezes, and again every hour, not every time", async () => {
+    await freeze(70 * SECOND, 0, 24 * 60 * MINUTE);
+    expect(to("owner")[0]!.at).toBeLessThanOrEqual(12);
+    expect(to("owner")[0]!.text).toMatch(/Gap Guard was paused.*\n.*9 times/);
+    expect(to("owner")[0]!.text).not.toMatch(/computer slept/);
+    expect(to("owner").length).toBeGreaterThanOrEqual(23);
+    expect(to("owner").length).toBeLessThanOrEqual(24);
+  });
+
+  it("tells about one long freeze at once, without calling the checks stopped", async () => {
+    wall += 84 * MINUTE;
+    await look();
+    expect(health.stalled()).toBe(false);
+    expect(health.view().ok).toBe(true);
+    await freeze(0, 20 * MINUTE, 20 * MINUTE, true);
+    expect(sent.map((m) => m.to)).toEqual(["owner"]);
+  });
+
+  it("says nothing about a short freeze now and then", async () => {
+    await freeze(2 * MINUTE, 90 * MINUTE, 24 * 60 * MINUTE, true);
+    expect(sent).toEqual([]);
+  });
+
+  it("tries again if the message wasn't delivered", async () => {
+    delivers = false;
+    wall += 20 * MINUTE;
+    await look();
+    delivers = true;
+    await look();
+    await look();
+    expect(to("owner")).toHaveLength(1);
+  });
+
+  it("tells each user on their own, and nobody about time before they had stocks", async () => {
+    const tellAll = async () => {
+      await notices.tell(2, start - MINUTE, say("early"));
+      await notices.tell(3, wall - MINUTE, say("during"));
+      await notices.tell(4, wall + MINUTE, say("late"));
+      await notices.tell(5, Infinity, say("no stocks"));
+    };
+    wall += 30 * MINUTE;
+    await tellAll();
+    await tellAll();
+    expect(sent.map((m) => m.to)).toEqual(["early", "during"]);
+    // Only the owner can do something about the server.
+    expect(sent[0]!.text).not.toMatch(/server/);
+    await look();
+    expect(to("owner")[0]!.text).toMatch(/server/);
   });
 });
 

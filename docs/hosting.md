@@ -123,6 +123,8 @@ older version, restore that copy: an older version can't read a newer database.
   10 minutes, so the host can restart the app.
 - `GET /healthz` is for a monitoring tool. It also answers 503 when an outside service, such as the price feed, has been
   down for 10 minutes. The owner's account gets an alert then too.
+- If the host freezes the app, nothing is watched meanwhile. Once that adds up to 10 minutes, the owner and every user it
+  concerns get an alert. While frozen it can't tell anyone, so have a monitoring tool outside the host call `/healthz`.
 
 [operations.md](operations.md) explains each part, the logs, and what to do when something breaks.
 
