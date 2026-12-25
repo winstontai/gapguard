@@ -5,7 +5,7 @@ import { getGapReading } from "../market/gap.js";
 import type { TokenPrice } from "../market/priceFeed.js";
 import { hedgePnlAt } from "../market/reconcileMath.js";
 import { assertNothingHalfFinished, simulatedOpenUsd } from "./openShorts.js";
-import { assertCanSign, assertOnlyOurLoans, currentHedgeWallet, loanToClose, mayHoldOurSecurity, readHedgeAccounts, walletToClose } from "./wallets.js";
+import { assertCanSign, assertOnlyOurLoans, currentHedgeWallet, leavesOnlyInterest, loanToClose, mayHoldOurSecurity, readHedgeAccounts, walletToClose } from "./wallets.js";
 import { assertHedgeAllowed, assertLtvAllowed, assertOpenTotalAllowed, assertUnwindAllowed, RiskLimitError } from "./riskLimits.js";
 import type { Settings } from "../settings.js";
 import { finishHedge, insertHedge, listHedgeFillsBetween, listPendingHedges } from "../portfolio/db.js";
@@ -277,14 +277,15 @@ export async function closeShort(
   const owedQty = ctx.account.debts.get(xstock.mint) ?? 0;
   const debtQty = loanToClose(wallet, xstock, owedQty);
   // Part of the loan may be the user's own, taken out elsewhere. That part, and the security for it, stays.
-  const closeAll = amount === "all" && debtQty === owedQty;
+  const refPrice = closingPrice(live.usd, ctx.oraclePriceUsd);
+  const wantsAll = amount === "all" || leavesOnlyInterest(wallet, xstock, amount / refPrice);
+  const closeAll = wantsAll && debtQty === owedQty;
   const onlyCollateralLeft = closeAll && mayHoldOurSecurity(wallet) && debtQty <= 0 && canWithdrawAll(ctx.account);
   if (debtQty <= 0 && !onlyCollateralLeft) throw new Error(`no open Kamino short on ${xstock.ticker}`);
 
   const signatures: string[] = [];
   let priceUsd = live.usd / live.shares;
-  const refPrice = closingPrice(live.usd, ctx.oraclePriceUsd);
-  const repayQty = amount === "all" ? debtQty : Math.min(debtQty, amount / refPrice);
+  const repayQty = wantsAll ? debtQty : Math.min(debtQty, amount / refPrice);
   let detail = "nothing was owed";
 
   if (!onlyCollateralLeft) {

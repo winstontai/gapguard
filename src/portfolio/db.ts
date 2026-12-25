@@ -217,13 +217,20 @@ export function listHedgeSteps(hedgeId: number): HedgeStep[] {
 }
 
 // Under a cent. Rounding to whole base units can leave this much on paper after a loan is repaid.
-const LOAN_DUST = 1_000n;
+export const LOAN_DUST = 1_000n;
+
+export interface OpenedLoan {
+  /** Borrowed and not repaid. */
+  left: bigint;
+  /** Everything borrowed since nothing was owed, which is what the interest was charged on. */
+  borrowed: bigint;
+}
 
 /**
  * What Gap Guard borrowed in this wallet and hasn't repaid, per xStock ticker in base units, without interest.
  * A wallet can also hold loans its owner took out elsewhere, and those aren't ours to close.
  */
-export function listOpenedLoans(walletAddress: string): Map<string, bigint> {
+export function listOpenedLoans(walletAddress: string): Map<string, OpenedLoan> {
   const steps = getDb()
     .prepare(
       `SELECT h.xstock_ticker AS ticker, s.step, s.data FROM hedge_steps s JOIN hedge_ledger h ON h.id = s.hedge_id
@@ -232,12 +239,13 @@ export function listOpenedLoans(walletAddress: string): Map<string, bigint> {
        ORDER BY s.id`
     )
     .all(currentUserId(), walletAddress) as { ticker: string; step: string; data: string }[];
-  const loans = new Map<string, bigint>();
+  const loans = new Map<string, OpenedLoan>();
   for (const { ticker, step, data } of steps) {
     const { qtyBase = "0", closeAll } = JSON.parse(data) as HedgeStepData;
-    const before = loans.get(ticker) ?? 0n;
-    const after = step === "borrow" ? before + BigInt(qtyBase) : closeAll ? 0n : before - BigInt(qtyBase);
-    if (after > LOAN_DUST) loans.set(ticker, after);
+    const loan = loans.get(ticker) ?? { left: 0n, borrowed: 0n };
+    const qty = BigInt(qtyBase);
+    const left = step === "borrow" ? loan.left + qty : closeAll ? 0n : loan.left - qty;
+    if (left > LOAN_DUST) loans.set(ticker, { left, borrowed: step === "borrow" ? loan.borrowed + qty : loan.borrowed });
     else loans.delete(ticker);
   }
   return loans;

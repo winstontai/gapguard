@@ -31,7 +31,7 @@ vi.mock("../src/hedge/kamino.js", async (original) => ({
 vi.mock("../src/wallet/localCopy.js", () => ({ isLocalCopy: async () => chain.localCopy, assertLocalCopy: async () => {} }));
 
 import { withHedgeLock } from "../src/hedge/journal.js";
-import { assertOnlyOurLoans, hedgeWalletAt, loanToClose } from "../src/hedge/wallets.js";
+import { assertOnlyOurLoans, hedgeWalletAt, leavesOnlyInterest, loanToClose } from "../src/hedge/wallets.js";
 import { getDb, insertHedge, insertHedgeStep, listOpenedLoans, settleHedgeStep, type HedgeStepData } from "../src/portfolio/db.js";
 import { OWNER_ID, runAsUser } from "../src/users/context.js";
 import { verifiedWallet } from "../src/wallet/ownership.js";
@@ -114,7 +114,7 @@ describe("loans in the user's own wallet", () => {
   it("counts what was borrowed for hedges and not repaid", () =>
     asOwner(async () => {
       const id = hedgeOpensIn(a);
-      const owed = () => listOpenedLoans(at(a)).get("QQQX");
+      const owed = () => listOpenedLoans(at(a)).get("QQQX")?.left;
       expect(owed()).toBe(50_000_000n);
       step(id, "borrow", { qtyBase: "9" }, "failed");
       step(id, "repay", { qtyBase: "20000000" }, "failed");
@@ -138,6 +138,25 @@ describe("loans in the user's own wallet", () => {
       expect(loanToClose(wallet, qqqx, 0.51)).toBe(0.51);
       expect(loanToClose(wallet, qqqx, 0.8)).toBe(0.5);
       expect(loanToClose({ ...wallet, kind: "limited" }, qqqx, 0.8)).toBe(0.8);
+    }));
+
+  it("still knows the interest is ours after most of the loan was repaid", () =>
+    asOwner(async () => {
+      const wallet = await mine();
+      const id = hedgeOpensIn(a); // 0.5 tokens
+      step(id, "repay", { qtyBase: "47000000" });
+      // 0.03 of it is left, plus interest on all 0.5.
+      expect(loanToClose(wallet, qqqx, 0.0385)).toBe(0.0385);
+      expect(loanToClose(wallet, qqqx, 0.09)).toBe(0.03);
+      expect(leavesOnlyInterest(wallet, qqqx, 0.02)).toBe(false);
+      expect(leavesOnlyInterest(wallet, qqqx, 0.03)).toBe(true);
+      chain.debts.set(at(a), 3.85);
+      chain.pricing = [{ mint: qqqx.mint, qty: 0.0385, oraclePriceUsd: 100, borrowFactor: 1.66 }];
+      await expect(assertOnlyOurLoans(wallet)).resolves.toBeUndefined();
+      // Paid off, so the next loan starts over.
+      step(id, "repay", { qtyBase: "3850000", closeAll: true });
+      step(id, "borrow", { qtyBase: "3000000" });
+      expect(loanToClose(wallet, qqqx, 0.0385)).toBe(0.03);
     }));
 
   it("refuses to hedge next to a loan or money of the user's own", () =>

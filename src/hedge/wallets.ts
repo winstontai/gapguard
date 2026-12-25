@@ -1,6 +1,6 @@
 import { PublicKey } from "@solana/web3.js";
 import { config, isLiveMode } from "../config.js";
-import { hasHedgedFrom, listHedgeWallets, listOpenedLoans } from "../portfolio/db.js";
+import { hasHedgedFrom, listHedgeWallets, listOpenedLoans, LOAN_DUST, type OpenedLoan } from "../portfolio/db.js";
 import { assertPageOpen, requestApproval } from "../wallet/approvals.js";
 import type { HedgeWallet } from "../wallet/hedgeWallet.js";
 import { loadKeypair } from "../wallet/keypair.js";
@@ -93,14 +93,27 @@ async function walletsWithLoan(): Promise<string[]> {
 
 export const hasOpenLoan = async (): Promise<boolean> => (await walletsWithLoan()).length > 0;
 
-/** How far a loan of ours may have grown by interest before the rest is taken to be someone else's. */
-const INTEREST_ROOM = 1.1;
+/** Interest up to this part of what was borrowed counts as ours. Anything beyond that is taken to be someone else's loan. */
+const INTEREST_ROOM = 0.1;
 
-/** How much of what is owed on an xStock to close, in whole tokens: all of it, unless part was borrowed outside Gap Guard. */
+/** What Gap Guard's own loan in this wallet can have grown to, in whole tokens. */
+function ownLoan(loan: OpenedLoan | undefined, decimals: number): { left: number; most: number } {
+  const [left, borrowed] = [loan?.left ?? 0n, loan?.borrowed ?? 0n].map((raw) => Number(raw) / 10 ** decimals) as [number, number];
+  return { left, most: left + borrowed * INTEREST_ROOM };
+}
+
+/** How much of what is owed on an xStock is ours to close, in whole tokens: all of it, unless part was borrowed outside Gap Guard. */
 export function loanToClose(wallet: HedgeWallet, xstock: XStockEntry, owedQty: number): number {
   if (wallet.kind !== "approve") return owedQty;
-  const ours = Number(listOpenedLoans(wallet.owner.toBase58()).get(xstock.ticker) ?? 0n) / 10 ** xstock.decimals;
-  return owedQty > ours * INTEREST_ROOM ? ours : owedQty;
+  const { left, most } = ownLoan(listOpenedLoans(wallet.owner.toBase58()).get(xstock.ticker), xstock.decimals);
+  return owedQty > most ? left : owedQty;
+}
+
+/** Whether repaying this much leaves only interest. That has to go with it, or nothing would show the rest is ours. */
+export function leavesOnlyInterest(wallet: HedgeWallet, xstock: XStockEntry, repayQty: number): boolean {
+  if (wallet.kind !== "approve") return false;
+  const { left } = ownLoan(listOpenedLoans(wallet.owner.toBase58()).get(xstock.ticker), xstock.decimals);
+  return left > 0 && repayQty >= left - Number(LOAN_DUST) / 10 ** xstock.decimals;
 }
 
 /** Whether money left at the lender with no loan can be security from a hedge, and so be taken back with it. */
@@ -110,12 +123,12 @@ export const mayHoldOurSecurity = (wallet: HedgeWallet): boolean => !wallet.keep
 export async function assertOnlyOurLoans(wallet: HedgeWallet): Promise<void> {
   if (wallet.kind !== "approve") return;
   const address = wallet.owner.toBase58();
-  const ours = [...listOpenedLoans(address)].flatMap(([ticker, raw]) => {
+  const ours = [...listOpenedLoans(address)].flatMap(([ticker, loan]) => {
     const x = resolveTicker(ticker);
-    return x ? [{ mint: x.mint, qty: Number(raw) / 10 ** x.decimals }] : [];
+    return x ? [{ mint: x.mint, most: ownLoan(loan, x.decimals).most }] : [];
   });
   const account = await getKaminoAccount(address, ours.map((o) => o.mint));
-  const known = account.debtPricing.reduce((sum, d) => sum + Math.min(d.qty, (ours.find((o) => o.mint === d.mint)?.qty ?? 0) * INTEREST_ROOM) * d.oraclePriceUsd, 0);
+  const known = account.debtPricing.reduce((sum, d) => sum + Math.min(d.qty, ours.find((o) => o.mint === d.mint)?.most ?? 0) * d.oraclePriceUsd, 0);
   if (ours.length > 0 ? account.debtUsd <= known + 1 : account.debtUsd <= 0.01 && account.collateralUsd <= 0.01) return;
   throw new RiskLimitError(
     "this wallet already has a loan or money in Kamino's xStocks market that isn't part of an open hedge. Take it out on Kamino first, or pay for hedges from another wallet, so the two don't mix"
