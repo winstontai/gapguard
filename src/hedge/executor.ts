@@ -5,7 +5,7 @@ import { getGapReading } from "../market/gap.js";
 import type { TokenPrice } from "../market/priceFeed.js";
 import { hedgePnlAt } from "../market/reconcileMath.js";
 import { assertNothingHalfFinished, simulatedOpenUsd } from "./openShorts.js";
-import { assertCanSign, assertOnlyOurLoans, currentHedgeWallet, loanToClose, readHedgeAccounts, walletToClose } from "./wallets.js";
+import { assertCanSign, assertOnlyOurLoans, currentHedgeWallet, loanToClose, mayHoldOurSecurity, readHedgeAccounts, walletToClose } from "./wallets.js";
 import { assertHedgeAllowed, assertLtvAllowed, assertOpenTotalAllowed, assertUnwindAllowed, RiskLimitError } from "./riskLimits.js";
 import type { Settings } from "../settings.js";
 import { finishHedge, insertHedge, listHedgeFillsBetween, listPendingHedges } from "../portfolio/db.js";
@@ -275,7 +275,7 @@ export async function closeShort(
   const debtQty = loanToClose(wallet, xstock, owedQty);
   // Part of the loan may be the user's own, taken out elsewhere. That part, and the security for it, stays.
   const closeAll = amount === "all" && debtQty === owedQty;
-  const onlyCollateralLeft = closeAll && !wallet.keepsSecurity && debtQty <= 0 && canWithdrawAll(ctx.account);
+  const onlyCollateralLeft = closeAll && mayHoldOurSecurity(wallet) && debtQty <= 0 && canWithdrawAll(ctx.account);
   if (debtQty <= 0 && !onlyCollateralLeft) throw new Error(`no open Kamino short on ${xstock.ticker}`);
 
   const signatures: string[] = [];

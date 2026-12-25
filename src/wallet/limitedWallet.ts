@@ -61,7 +61,10 @@ const ALLOWED_PROGRAMS = [
 const UPGRADEABLE_LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 /** For opening the lending accounts, most of which comes back only if they are closed: some for any hedge, some per stock. */
 export const rentLamports = (stocks: number): number => 50_000_000 + 15_000_000 * stocks;
-/** What the key may spend of it until the limit refills. The user opens the accounts, so it should need none. */
+/**
+ * What the key may spend of it until the limit refills. The user opens the lending accounts, so this only has to
+ * cover a swap that goes through another token, which costs about 0.002 SOL the first time.
+ */
 export const KEY_LAMPORTS = 5_000_000;
 /** What Gap Guard's key pays network fees from. Returned when the wallet is cancelled. */
 export const FEE_LAMPORTS = 20_000_000;

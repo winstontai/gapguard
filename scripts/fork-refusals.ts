@@ -165,9 +165,9 @@ for (const [x, amount, what] of [[qqqx, 100_000_000n, "selling more of a stock t
   check(owner === "null" && stolen !== "null", `${what}: refused (${stolen}), though the owner could`);
 }
 
-// How long until the limits refill, as Solana has it.
-const rule = (await thiefs.spendable!(USDC_MINT));
-check(rule.limit === limit && rule.refillsInMs > 24 * 3_600_000, `the limit refills after more than a day (${(rule.refillsInMs / 3_600_000).toFixed(1)} hours)`);
+// How long until a limit refills, as Solana has it. Opening the hedge used the one for the stock.
+const rule = await thiefs.spendable!(qqqx.mint);
+check(rule.left < rule.limit && rule.refillsInMs > 24 * 3_600_000, `the limit refills after more than a day (${(rule.refillsInMs / 3_600_000).toFixed(1)} hours)`);
 
 // Prepared while the key still worked, used after the owner took it away.
 const [late] = await thiefs.sign([await buildFor(thiefs, ...(await lending({ kind: "withdrawCollateral", usdcBase: 1_000_000n })), "")]);

@@ -240,6 +240,17 @@ export function listOpenedLoans(walletAddress: string): Map<string, bigint> {
   return loans;
 }
 
+/** Whether a hedge ever got as far as putting security up from this wallet. One that was refused doesn't count. */
+export function hasHedgedFrom(walletAddress: string): boolean {
+  const found = getDb()
+    .prepare(
+      `SELECT 1 FROM hedge_steps s JOIN hedge_ledger h ON h.id = s.hedge_id
+       WHERE h.user_id = ? AND h.wallet_address = ? AND s.step = 'borrow' AND s.status IN ('sent', 'confirmed') LIMIT 1`
+    )
+    .get(currentUserId(), walletAddress);
+  return found !== undefined;
+}
+
 // A hedge that failed after its borrow went out still owes that money, so it counts towards the limits.
 const FAILED_AFTER_BORROWING = `(status = 'failed' AND EXISTS (
   SELECT 1 FROM hedge_steps s WHERE s.hedge_id = hedge_ledger.id AND s.step = 'borrow' AND s.status IN ('sent', 'confirmed')))`;

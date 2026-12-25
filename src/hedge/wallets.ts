@@ -1,6 +1,6 @@
 import { PublicKey } from "@solana/web3.js";
 import { config, isLiveMode } from "../config.js";
-import { listHedgeWallets, listOpenedLoans } from "../portfolio/db.js";
+import { hasHedgedFrom, listHedgeWallets, listOpenedLoans } from "../portfolio/db.js";
 import { assertPageOpen, requestApproval } from "../wallet/approvals.js";
 import type { HedgeWallet } from "../wallet/hedgeWallet.js";
 import { loadKeypair } from "../wallet/keypair.js";
@@ -102,6 +102,9 @@ export function loanToClose(wallet: HedgeWallet, xstock: XStockEntry, owedQty: n
   return owedQty > ours * INTEREST_ROOM ? ours : owedQty;
 }
 
+/** Whether money left at the lender with no loan can be security from a hedge, and so be taken back with it. */
+export const mayHoldOurSecurity = (wallet: HedgeWallet): boolean => !wallet.keepsSecurity && (wallet.kind !== "approve" || hasHedgedFrom(wallet.owner.toBase58()));
+
 /** Refuses to hedge from a wallet with a loan or security of the user's own at this lender, because the two would mix. */
 export async function assertOnlyOurLoans(wallet: HedgeWallet): Promise<void> {
   if (wallet.kind !== "approve") return;
@@ -139,7 +142,7 @@ export async function walletToClose({ mint, ticker }: XStockEntry): Promise<Hedg
   const found =
     owing.find(({ address }) => isDedicated(address) || listOpenedLoans(address).has(ticker)) ??
     // The active separate wallet keeps its security on purpose, and money in a wallet never hedged from isn't ours.
-    accounts.find(({ address, account }) => account.debtUsd <= 0.01 && account.collateralUsd > 0.01 && address !== active && listHedgeWallets().includes(address));
+    accounts.find(({ address, account }) => account.debtUsd <= 0.01 && account.collateralUsd > 0.01 && address !== active && hasHedgedFrom(address));
   if (!found && owing.length > 0) throw new RiskLimitError(`the ${ticker} loan in your wallet wasn't opened by Gap Guard. Close it on Kamino`);
   if (!found) return currentHedgeWallet();
   const wallet = hedgeWalletAt(found.address);

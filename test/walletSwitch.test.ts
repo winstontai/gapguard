@@ -1,7 +1,7 @@
 /** Changing which wallet pays, around open hedges, and where the separate wallet may be used. No network, throwaway keys. */
 import { createPrivateKey, sign } from "node:crypto";
 import { Keypair } from "@solana/web3.js";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
   Object.assign(process.env, {
@@ -23,18 +23,19 @@ vi.hoisted(() => {
   });
 });
 
-const chain = vi.hoisted(() => ({ debts: new Map<string, number>(), localCopy: false }));
+const chain = vi.hoisted(() => ({ debts: new Map<string, number>(), localCopy: false, pricing: [] as object[] }));
 vi.mock("../src/hedge/kamino.js", async (original) => ({
   ...(await original<object>()),
-  getKaminoAccount: async (address: string) => ({ debtUsd: chain.debts.get(address) ?? 0, collateralUsd: 0, debts: new Map() }),
+  getKaminoAccount: async (address: string) => ({ debtUsd: chain.debts.get(address) ?? 0, collateralUsd: 0, debts: new Map(), debtPricing: chain.pricing }),
 }));
 vi.mock("../src/wallet/localCopy.js", () => ({ isLocalCopy: async () => chain.localCopy, assertLocalCopy: async () => {} }));
 
 import { withHedgeLock } from "../src/hedge/journal.js";
-import { hedgeWalletAt } from "../src/hedge/wallets.js";
-import { getDb, insertHedge } from "../src/portfolio/db.js";
+import { assertOnlyOurLoans, hedgeWalletAt, loanToClose } from "../src/hedge/wallets.js";
+import { getDb, insertHedge, insertHedgeStep, listOpenedLoans, settleHedgeStep, type HedgeStepData } from "../src/portfolio/db.js";
 import { OWNER_ID, runAsUser } from "../src/users/context.js";
 import { verifiedWallet } from "../src/wallet/ownership.js";
+import { resolveTicker } from "../src/xstocks/resolver.js";
 import { handleWalletRoute } from "../src/web/walletRoutes.js";
 
 const [a, b, c] = [Keypair.generate(), Keypair.generate(), Keypair.generate()];
@@ -48,14 +49,20 @@ const finish = (signature: string) => post("prove/finish", { signature, wallet: 
 const prove = async (key: Keypair) => finish(await start(key));
 
 function hedgeOpensIn(key: Keypair) {
-  insertHedge({ ts: Date.now(), xstockTicker: "QQQX", mint: "m", side: "open", usdAmount: 50, priceUsd: 100, gapPctAtHedge: 0, triggeredBy: "test", txSignature: "s", status: "confirmed", notes: null, walletAddress: at(key) });
+  const id = insertHedge({ ts: Date.now(), xstockTicker: "QQQX", mint: "m", side: "open", usdAmount: 50, priceUsd: 100, gapPctAtHedge: 0, triggeredBy: "test", txSignature: "s", status: "confirmed", notes: null, walletAddress: at(key) });
+  step(id, "borrow", { qtyBase: "50000000" });
   chain.debts.set(at(key), 50);
+  return id;
+}
+function step(hedgeId: number, name: "borrow" | "repay", data: Partial<HedgeStepData>, status: "confirmed" | "failed" = "confirmed") {
+  settleHedgeStep(insertHedgeStep(hedgeId, name, { owner: "o", ...data }), status);
 }
 
 afterEach(() => {
   chain.debts.clear();
+  chain.pricing = [];
   chain.localCopy = false;
-  getDb().exec("DELETE FROM user_wallets; DELETE FROM limited_wallets; DELETE FROM hedge_ledger");
+  getDb().exec("DELETE FROM user_wallets; DELETE FROM limited_wallets; DELETE FROM hedge_steps; DELETE FROM hedge_ledger");
 });
 
 it("refuses another wallet when a hedge was opened after its proof began", () =>
@@ -96,3 +103,57 @@ it("doesn't offer the separate wallet with real money", () =>
     for (const path of ["limited/plan", "limited/create", "limited/add"]) await expect(post(path, { hedgeUsd: 50, usdc: 300 })).rejects.toThrow(/isn't available with real money/);
     expect(await post("hedging")).toMatchObject({ separateAvailable: false });
   }));
+
+describe("loans in the user's own wallet", () => {
+  const qqqx = resolveTicker("QQQX")!;
+  const mine = async () => {
+    await prove(a);
+    return hedgeWalletAt(at(a))!;
+  };
+
+  it("counts what was borrowed for hedges and not repaid", () =>
+    asOwner(async () => {
+      const id = hedgeOpensIn(a);
+      const owed = () => listOpenedLoans(at(a)).get("QQQX");
+      expect(owed()).toBe(50_000_000n);
+      step(id, "borrow", { qtyBase: "9" }, "failed");
+      step(id, "repay", { qtyBase: "20000000" }, "failed");
+      expect(owed()).toBe(50_000_000n);
+      step(id, "repay", { qtyBase: "20000000" });
+      expect(owed()).toBe(30_000_000n);
+      // Repaying everything includes interest, and less can't be owed than nothing.
+      step(id, "repay", { qtyBase: "30100000", closeAll: true });
+      expect(owed()).toBeUndefined();
+      expect(listOpenedLoans(at(b)).size).toBe(0);
+    }));
+
+  it("closes ours with its interest, and leaves the rest", () =>
+    asOwner(async () => {
+      const wallet = await mine();
+      hedgeOpensIn(a); // 0.5 tokens
+      expect(loanToClose(wallet, qqqx, 0.51)).toBe(0.51);
+      expect(loanToClose(wallet, qqqx, 0.8)).toBe(0.5);
+      expect(loanToClose({ ...wallet, kind: "limited" }, qqqx, 0.8)).toBe(0.8);
+    }));
+
+  it("refuses to hedge next to a loan or money of the user's own", () =>
+    asOwner(async () => {
+      const wallet = await mine();
+      await expect(assertOnlyOurLoans(wallet)).resolves.toBeUndefined();
+      chain.debts.set(at(a), 50);
+      await expect(assertOnlyOurLoans(wallet)).rejects.toThrow(/isn't part of an open hedge/);
+      hedgeOpensIn(a);
+      chain.pricing = [{ mint: qqqx.mint, qty: 0.5, oraclePriceUsd: 100, borrowFactor: 1.66 }];
+      await expect(assertOnlyOurLoans(wallet)).resolves.toBeUndefined();
+      chain.debts.set(at(a), 90);
+      await expect(assertOnlyOurLoans(wallet)).rejects.toThrow(/isn't part of an open hedge/);
+    }));
+
+  it("don't stop the user from changing or forgetting the wallet", () =>
+    asOwner(async () => {
+      await prove(a);
+      chain.debts.set(at(a), 90);
+      await prove(b);
+      expect(await post("forget")).toEqual({ forgotten: true });
+    }));
+});

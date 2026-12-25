@@ -250,7 +250,7 @@
       <p>Your own wallet always asks you, so it can't hedge while you're away. For that, Gap Guard needs a separate wallet with some money in it. You own it, and you can cancel or empty it whenever you like. It will only work for ${page.esc(plan.stocks.join(", "))}. If you add another stock later, set it up again to include it.</p>
       <label>Biggest hedge it should handle, in dollars (one about every ${hours(plan.refillHours)})<input id="limitedHedge" type="number" min="10" max="1000" step="1" value="50" required></label>
       <label>USDC to move into it<input id="limitedUsdc" type="number" min="${Number(plan.suggestedUsdc)}" max="100000" step="1" value="${Number(plan.suggestedUsdc)}" required></label>
-      <p class="small soft">A hedge needs about four times its size as security. You put that up once with the lender, Kamino, where it stays between hedges until you take it out. Setting up also moves ${Number(plan.sol)} SOL for network costs, about two thirds of which you can take back.</p>
+      <p class="small soft">A hedge needs about four times its size as security. You put that up once with the lender, Kamino, where it stays between hedges until you take it out. Setting up also moves ${Number(plan.sol)} SOL for network costs, more than half of which you can take back.</p>
       <p id="limitedWorst"><b>The worst that can happen</b><br><span></span></p>
       <p class="small soft">Solana itself enforces the limits. It counts them in blocks, so if Solana gets faster they refill sooner. The wallet runs on Swig, a program other people maintain and can update. Your wallet asks you to approve twice.</p>
       <div class="choices"><button class="main" value="yes">Set it up</button><button class="quiet" value="" formnovalidate>Cancel</button></div>`, async () => {
@@ -299,7 +299,7 @@
   function addresses(w) {
     const text = `Gap Guard separate wallet\nWallet address: ${w.address}\nSwig config address: ${w.configAddress}\nOwner: ${w.ownerAddress}`;
     return [
-      el("p", { className: "small soft prose" }, "Keep these two addresses somewhere safe. With them and your own wallet you can reach the money even if Gap Guard is gone."),
+      el("p", { className: "small soft prose" }, "Keep these two addresses somewhere safe. If Gap Guard is ever gone, they and your own wallet are what you need to reach the money, with other software that supports Swig."),
       el("p", { className: "small", style: "overflow-wrap:anywhere" }, `Wallet: ${w.address}`, el("br"), `Swig config: ${w.configAddress}`),
       el("div", { className: "actions" }, el("button", {
         type: "button", className: "quiet",
