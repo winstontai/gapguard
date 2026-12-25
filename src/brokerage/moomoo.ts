@@ -170,7 +170,7 @@ export function createMoomooClient(options: {
         token_endpoint_auth_method: "none",
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
-        client_name: "Gap Guard",
+        client_name: "Afterbell",
       }),
     });
     if (typeof body.client_id !== "string" || !body.client_id) throw new MoomooError(`moomoo wouldn't start a sign-in (${status}).`);
@@ -236,7 +236,7 @@ export function createMoomooClient(options: {
 
   function parse<T>(schema: z.ZodType<T>, value: unknown): T {
     const parsed = schema.safeParse(value);
-    if (!parsed.success) throw new MoomooError("moomoo sent a reply Gap Guard doesn't understand.");
+    if (!parsed.success) throw new MoomooError("moomoo sent a reply Afterbell doesn't understand.");
     return parsed.data;
   }
 
@@ -264,7 +264,7 @@ export function createMoomooClient(options: {
       const started = pending;
       // The state is what proves this callback answers a sign-in begun from the dashboard.
       if (!started || !state || state !== started.state || started.expires < now()) {
-        throw new MoomooError("This sign-in link is old or wasn't started from Gap Guard. Connect moomoo again from the dashboard.");
+        throw new MoomooError("This sign-in link is old or wasn't started from Afterbell. Connect moomoo again from the dashboard.");
       }
       pending = null;
       if (!code) throw new MoomooError("The moomoo sign-in was cancelled.");
@@ -276,10 +276,10 @@ export function createMoomooClient(options: {
         code_verifier: started.verifier,
       });
       if (token.scopes.includes("trade:write")) {
-        throw new MoomooError("That sign-in would also let Gap Guard place orders, so it wasn't saved. Connect again and allow only reading (trade:read).");
+        throw new MoomooError("That sign-in would also let Afterbell place orders, so it wasn't saved. Connect again and allow only reading (trade:read).");
       }
       if (!token.scopes.includes("trade:read")) {
-        throw new MoomooError("Gap Guard needs permission to read your positions (trade:read). Connect again and allow it.");
+        throw new MoomooError("Afterbell needs permission to read your positions (trade:read). Connect again and allow it.");
       }
       if (!token.refreshToken) throw new MoomooError("moomoo didn't complete the sign-in. Try again.");
       registrationSuspect = false;

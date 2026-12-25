@@ -47,7 +47,7 @@ function amountIn(value: unknown, min: number, max: number, what: string): numbe
   return value;
 }
 
-/** What a thief holding Gap Guard's key could take each time the limits refill, in dollars, if the wallet held enough. */
+/** What a thief holding Afterbell's key could take each time the limits refill, in dollars, if the wallet held enough. */
 function atRiskUsd(limits: LimitPlan["limits"], prices: Map<string, number>): number {
   return Object.entries(limits).reduce((sum, [mint, raw]) => {
     if (mint === USDC_MINT) return sum + Number(raw) / 1e6;

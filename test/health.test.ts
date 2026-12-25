@@ -213,7 +213,7 @@ describe("a hosted copy that gets frozen", () => {
   it("tells the owner without a free moment between freezes, and again every hour, not every time", async () => {
     await freeze(70 * SECOND, 0, 24 * 60 * MINUTE);
     expect(to("owner")[0]!.at).toBeLessThanOrEqual(12);
-    expect(to("owner")[0]!.text).toMatch(/Gap Guard was paused.*\n.*9 times/);
+    expect(to("owner")[0]!.text).toMatch(/Afterbell was paused.*\n.*9 times/);
     expect(to("owner")[0]!.text).not.toMatch(/computer slept/);
     expect(to("owner").length).toBeGreaterThanOrEqual(23);
     expect(to("owner").length).toBeLessThanOrEqual(24);

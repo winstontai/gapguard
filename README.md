@@ -1,4 +1,6 @@
-# Gap Guard
+# Afterbell
+
+Formerly called Gap Guard. The repository, commands and file names still say `gapguard`.
 
 A weekend/overnight gap-risk guard for a **real** stock portfolio, built for the
 [Stocklana hackathon](https://hackathons.solana.com/hackathons/stocklana).
@@ -9,7 +11,7 @@ holidays) your real positions sit there exposed, with no way to react until the 
 24/7. They don't have that problem: price discovery for AAPL, TSLA, NVDA and the rest keeps happening
 around the clock.
 
-Gap Guard turns that into a tool:
+Afterbell turns that into a tool:
 - You tell it what you actually hold.
 - It watches the matching xStock drift from the real market's last close while your broker is dark,
   and alerts you past a threshold.
@@ -39,7 +41,7 @@ npm run fork:e2e           # the real hedge path on a local mainnet fork, with f
 
 ## For more than one person
 
-On your own computer Gap Guard has one user and no sign-in, and only that computer can open it. Set `HOSTED=true` and
+On your own computer Afterbell has one user and no sign-in, and only that computer can open it. Set `HOSTED=true` and
 it becomes a site with accounts: each person has their own stocks, limits, broker connections, hedges and alerts, and
 hedges are always simulated. `REQUIRE_SIGN_IN=true` adds a password to a one-person copy, and `mainnet-live` won't start
 without it ([how to set the first one](docs/operations.md#asking-for-a-password)). [docs/hosting.md](docs/hosting.md) has the Docker setup, backups and admin commands.
@@ -88,7 +90,7 @@ Implemented and verified against live data:
   history, so the report works without days of prior uptime.
 - **Real shorts on Kamino** in `mainnet-live` (see "How a hedge works").
 - **Local dashboard** on `http://127.0.0.1:8788` with the same state and actions as the bot. The first visit opens on an
-  introduction (`/welcome`), until you press **Open Gap Guard** or add a stock.
+  introduction (`/welcome`), until you press **Open Afterbell** or add a stock.
 - **Risk limits**: per-hedge cap, daily cap, cap on all open hedges, minimum interval, `/pause`, and an LTV ceiling.
 
 ### Verified end to end on a mainnet fork
@@ -125,13 +127,13 @@ Everything is on one page, and it refreshes every 20 seconds.
 - **The ring** shows what your stocks have done since the close. Each segment is a holding, and the thin line
   around it fills up as the open gets closer.
 - **Your stocks** lists each holding with its move and whether it is hedged.
-- **What Gap Guard is doing** shows the current step, any hedge waiting for your answer, open hedges and the
+- **What Afterbell is doing** shows the current step, any hedge waiting for your answer, open hedges and the
   latest actions and who decided each one.
 - **Hedge history** has every hedge with its profit or loss before fees, next to how far the stock itself moved.
   Practice and real results are never added together.
-- **The side panel** has the wallet and broker connections, what Gap Guard may do on its own, and your limits.
+- **The side panel** has the wallet and broker connections, what Afterbell may do on its own, and your limits.
   "Manage stocks and accounts" opens the details.
-- **Alerts** keeps the messages Gap Guard sent you, whether or not you use Telegram.
+- **Alerts** keeps the messages Afterbell sent you, whether or not you use Telegram.
 - **Stop hedging** is always in the header. The strip at the very top says whether hedges are practice or real money.
 
 To see every state with sample data, run `npm run preview:ui` and open
@@ -161,7 +163,7 @@ exactly as they do in Telegram (e.g. asking for a $150 short against a $100 per-
 
 **If it's interrupted** (crash, power loss, dropped RPC), nothing is lost track of. The hedge is
 recorded before anything is signed, and each transaction's signature is saved before it is sent. On
-restart, and every poll after that, Gap Guard looks up what really landed and then:
+restart, and every poll after that, Afterbell looks up what really landed and then:
 
 | Where it stopped | What happens |
 | --- | --- |
@@ -179,14 +181,14 @@ alerted when a further 25% rise in the shorted xStock would liquidate it, and ag
 30 minutes, at 10%. Debt is valued at the higher of Kamino's price and the live one, because Kamino's
 can stand still over a weekend and then catch up at the open. You're also told if the check itself
 keeps failing. Change the lines with `LIQUIDATION_WARN_BUFFER_PCT` and `LIQUIDATION_URGENT_BUFFER_PCT`.
-Gap Guard only alerts: it never closes a short or adds collateral by itself.
+Afterbell only alerts: it never closes a short or adds collateral by itself.
 
 Dry-run modes record the same trades at the live price without signing. `/report`'s P&L math is
 identical in both modes.
 
 ## What a hedge needs
 
-You don't need any money to try Gap Guard: dry-run mode uses live prices without signing, and
+You don't need any money to try Afterbell: dry-run mode uses live prices without signing, and
 `npm run fork:e2e` exercises the real hedge path with fake funds. The numbers below only matter for
 `mainnet-live` with real money.
 
@@ -208,12 +210,12 @@ Also keep:
 
 ## Connecting a brokerage account
 
-Gap Guard can read your real holdings instead of having you type them in. Use the buttons under
-**Brokerage accounts** on the dashboard. Gap Guard never sees your broker password.
+Afterbell can read your real holdings instead of having you type them in. Use the buttons under
+**Brokerage accounts** on the dashboard. Afterbell never sees your broker password.
 
 **Moomoo** connects directly through [moomoo's web API](https://open.moomoo.com/api/overview/), with no key and
 no extra program. It covers every moomoo entity, including Malaysia. Press **Connect Moomoo**, sign in on
-moomoo's page and allow only reading (`trade:read`). A sign-in that could place orders is refused. If Gap Guard
+moomoo's page and allow only reading (`trade:read`). A sign-in that could place orders is refused. If Afterbell
 is off for two weeks, sign in again.
 
 **Interactive Brokers and [every other broker SnapTrade reads](https://support.snaptrade.com/brokerages)** connect
@@ -222,7 +224,7 @@ through [SnapTrade](https://snaptrade.com/personal):
 1. Create a Personal account at [dashboard.snaptrade.com](https://dashboard.snaptrade.com/home) and turn on
    two-factor authentication. It's free for your own accounts.
 2. Create a key on the [API Key page](https://dashboard.snaptrade.com/api-key). Put it in `.env` as
-   `SNAPTRADE_CLIENT_ID` and `SNAPTRADE_CONSUMER_KEY`, then restart Gap Guard.
+   `SNAPTRADE_CLIENT_ID` and `SNAPTRADE_CONSUMER_KEY`, then restart Afterbell.
 3. For Interactive Brokers, sign in to its website first and turn on SnapTrade under Performance & Reports >
    Third-Party Reports. Holdings arrive 1 to 3 days later, and after that are up to a business day old.
 4. Press **Connect Interactive Brokers** or **Connect another broker**.
@@ -253,7 +255,7 @@ SnapTrade also offers Moomoo, for US and Canadian accounts only. Use one route, 
 
 ## Automatic protection
 
-Gap Guard can hedge part of your holdings through the hours your broker is closed. You choose how much to trust it:
+Afterbell can hedge part of your holdings through the hours your broker is closed. You choose how much to trust it:
 
 | Permission | What happens |
 | --- | --- |
@@ -291,7 +293,7 @@ there is something to approve. It doesn't touch your data.
 
 As insurance, yes, at a price. Tested on token prices since July 2025, hedging whole holdings on risky nights removed 22% of
 the average loss in the worst 5% of openings (95% interval 9% to 34%). In a later test, adding company results nights raised that to 27% (14% to 39%).
-Gap Guard hedges half a holding unless you change it, which removed 19% (10% to 27%) for half the cost, and your dollar limits
+Afterbell hedges half a holding unless you change it, which removed 19% (10% to 27%) for half the cost, and your dollar limits
 can make a hedge smaller still.
 It isn't proven that it picks nights better than chance, and it costs money on most of them. Hedging $1,000 on risky nights costs roughly $71 (TSLA) to $307 (QQQ) a year.
 Holding less of a stock lowers the same risk without those costs.
@@ -339,17 +341,17 @@ Hedges are simulated unless `RUN_MODE=mainnet-live`. With real money on, a user 
 Solflare or Backpack and signs a one-time message to show the wallet is theirs. Then either:
 
 - **Their own wallet pays, and asks them each time**, for opening and again for closing. A hedge stays
-  open until they approve closing it. Gap Guard sends exactly what was approved, or nothing.
-- **A separate wallet pays, so Gap Guard can act while they are away.** It is a [Swig](https://github.com/anagrambuild/swig-protocol-sdk)
+  open until they approve closing it. Afterbell sends exactly what was approved, or nothing.
+- **A separate wallet pays, so Afterbell can act while they are away.** It is a [Swig](https://github.com/anagrambuild/swig-protocol-sdk)
   smart wallet that the user owns. **Not available with real money
-  yet:** it needs more testing first, so it only works on a local copy of Solana. Gap Guard holds a key to it that Solana limits to lending, swaps and a
+  yet:** it needs more testing first, so it only works on a local copy of Solana. Afterbell holds a key to it that Solana limits to lending, swaps and a
   limited amount of USDC and of each stock the user holds, which refills about every 36 hours. The user can cancel that key or take the money out at any time.
 
 The user puts up the security for hedges once, when they set the wallet up, and it stays with Kamino between
-hedges. So Gap Guard's key only needs enough to sell, buy back and repay.
+hedges. So Afterbell's key only needs enough to sell, buy back and repay.
 
 **The worst case for the separate wallet:** the limits can't say where a swap pays out, so someone who stole
-Gap Guard's key could take up to the limit each time it refills, and in the end everything in it. For $50 hedges
+Afterbell's key could take up to the limit each time it refills, and in the end everything in it. For $50 hedges
 of QQQ that is about $175 and 0.035 SOL each time, and more with more stocks. The first two times can come close
 together. The limits count Solana's slots, so they refill sooner if Solana gets faster: under a day once slots
 take less than 144 ms (217 ms in December 2026). They can't touch the user's own wallet.
@@ -362,10 +364,10 @@ out or cancel it. A new one can't be started from another wallet until then.
 
 A hedge is only opened from the separate wallet if it has the SOL to close it again too. Adding money tops that up, and the
 user is told when it runs low. It pays the network at most 0.0015 SOL extra per swap and 0.0004 per loan step. The USDC limit is 1.2 times the biggest hedge. If the stock rises by more than that covers,
-Gap Guard closes as much as the limit allows and the rest once it refills, and tells the user, who can also close the rest themselves.
+Afterbell closes as much as the limit allows and the rest once it refills, and tells the user, who can also close the rest themselves.
 A higher limit would close more at once, but would let a stolen key take more.
 
-Gap Guard only closes loans it opened. It won't hedge from a wallet that already has a loan or money of its own
+Afterbell only closes loans it opened. It won't hedge from a wallet that already has a loan or money of its own
 in Kamino's xStocks market.
 
 `npm run fork:wallets -- approve|away|limited|cancel-open|night-approve|night-limited|own-loan|interest|broken-setup|low-sol|refused-buyback|price-jump` tests all of this on a local copy of mainnet, and
@@ -466,11 +468,11 @@ escaped, since error text comes from upstream APIs rather than from this app.
 - Passwords are hashed with scrypt. Sign-in attempts are limited, and two-factor sign-in is available.
 - Sessions are random tokens in an `HttpOnly`, `Secure` cookie, stored hashed. They end after 7 days unused or 30 in all.
 - Raising a limit, turning on automatic hedging or changing the account needs a password typed in the last 15 minutes.
-  So does opening a real hedge when Gap Guard signs by itself. Closing one never does.
+  So does opening a real hedge when Afterbell signs by itself. Closing one never does.
 - An account can't be deleted while it has an open real hedge or a separate wallet, which may still hold money.
 - Broker sign-ins and two-factor keys are encrypted (AES-256-GCM), each tied to its user and purpose.
 
-**Wallets.** Users' own keys never reach Gap Guard. A connected address counts for nothing until its owner
+**Wallets.** Users' own keys never reach Afterbell. A connected address counts for nothing until its owner
 signs a one-time message. What a wallet sends back has to match what it was asked to sign: only fee settings
 and the wallet's own safety checks may differ. The key to a separate wallet is encrypted like broker sign-ins,
 is different for every user, and is held to the limits in `src/wallet/limitedWallet.ts` by Solana itself. A key
@@ -500,7 +502,7 @@ documented rather than silently "fixed".
 - **A short's legs are separate transactions, not atomic.** Opening is borrow then sell; closing is
   buy then repay. A failure or crash in between is recovered or reported (see "How a hedge works"),
   but until then you can be holding borrowed xStock without being short.
-- **Protection only runs while Gap Guard does.** If the computer is off, nothing recovers a hedge or
+- **Protection only runs while Afterbell does.** If the computer is off, nothing recovers a hedge or
   watches for liquidation.
 - **Closing leaves dust.** The buyback adds 0.5% for accrued interest, so a full unwind leaves a
   small xStock balance in the wallet (~$1.66 on a $50 short). Kamino's flash-loan "repay with
@@ -508,12 +510,12 @@ documented rather than silently "fixed".
 - **Closing needs USDC in the wallet for the buyback**, since collateral is locked until the loan is
   repaid.
 - **Weekend oracle risk.** Kamino accepts off-hours xStock prices only within a band around the last
-  close, so a large weekend move could stall its oracle exactly when a hedge is wanted. Gap Guard
+  close, so a large weekend move could stall its oracle exactly when a hedge is wanted. Afterbell
   detects that failure and explains it rather than surfacing a raw program error.
 - **Backfilled history is one pool's tape** (the deepest DEX pool), while the live path uses
   Jupiter's aggregate price. Close, but not identical.
 - **Dividend multiplier.** xStocks apply a dividend multiplier to UI amounts, while Kamino and
-  Jupiter work in base units. Gap Guard uses base units throughout, so sizing a short from the
+  Jupiter work in base units. Afterbell uses base units throughout, so sizing a short from the
   Jupiter USD price can be off by that multiplier.
 - **`/report` uses current share counts**, not your holdings as they were during the closed session.
   It counts a hedge only in the close → open window where it was placed.
@@ -559,7 +561,7 @@ Unit tests cover:
 **Brokerage holdings**
 - `src/brokerage/snaptrade.ts`: read-only SnapTrade client and request signing.
 - `src/brokerage/moomoo.ts`: read-only moomoo sign-in and client.
-- `src/brokerage/classify.ts`: splits positions into the ones Gap Guard can watch and the ones it can't.
+- `src/brokerage/classify.ts`: splits positions into the ones Afterbell can watch and the ones it can't.
 - `src/brokerage/sync.ts`, `src/brokerage/store.ts`: the periodic sync, and applying it to the database.
 
 **Automatic protection**

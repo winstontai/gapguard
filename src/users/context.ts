@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { config } from "../config.js";
 
-/** The person who installed Gap Guard. On a one-person copy, the only user. */
+/** The person who installed Afterbell. On a one-person copy, the only user. */
 export const OWNER_ID = 1;
 
 const context = new AsyncLocalStorage<number>();

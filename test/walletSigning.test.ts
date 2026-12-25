@@ -164,7 +164,7 @@ describe("approving in the wallet", () => {
   it("says at once when nobody is there, or a different account is connected", () =>
     asOwner(() => {
       vi.advanceTimersByTime(66_000);
-      expect(() => assertPageOpen(user.publicKey)).toThrow(/Open Gap Guard/);
+      expect(() => assertPageOpen(user.publicKey)).toThrow(/Open Afterbell/);
       pendingApproval(other.publicKey.toBase58());
       expect(() => assertPageOpen(user.publicKey)).toThrow(`${address.slice(0, 4)}…${address.slice(-4)}`);
       pendingApproval(address, "another tab");

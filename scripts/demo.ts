@@ -94,6 +94,6 @@ createInterface({ input: process.stdin }).on("line", () => {
   } else if (step === 2) {
     moveTo(night.reopenAt + 60_000);
     dropPct = DROP_PCT;
-    console.log("\nThe market has reopened lower. Hedges Gap Guard opened close within a few seconds.\n");
+    console.log("\nThe market has reopened lower. Hedges Afterbell opened close within a few seconds.\n");
   }
 });

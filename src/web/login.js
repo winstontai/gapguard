@@ -33,7 +33,7 @@ function show() {
   view = name === "invite" ? "signup" : VIEWS[name] ? name : "login";
   linkCode = code;
   const v = VIEWS[view];
-  document.title = `${v.title} - Gap Guard`;
+  document.title = `${v.title} - Afterbell`;
   $("title").textContent = v.title;
   $("submit").textContent = v.button;
   $("emailField").hidden = view === "reset";
@@ -49,10 +49,10 @@ function show() {
   const invited = view === "signup" && signup === "invite" && !linkCode;
   $("form").hidden = view === "signup" && (signup === "closed" || invited);
   $("intro").hidden = view !== "signup" || (!invited && signup !== "closed");
-  $("intro").textContent = signup === "closed" ? "New accounts aren't open right now." : "You need an invite link to create an account. Ask the person who runs this copy of Gap Guard for one.";
+  $("intro").textContent = signup === "closed" ? "New accounts aren't open right now." : "You need an invite link to create an account. Ask the person who runs this copy of Afterbell for one.";
 
   if (view === "login") {
-    $("other").replaceChildren(...(signup === "closed" ? [] : ["New here? ", link("Create an account", "#signup"), ". "]), onePerson ? "First time here, or forgot your password? In the Gap Guard folder, run: npm run admin -- owner <your email>" : "Forgot your password? Ask the person who runs this copy for a reset link.");
+    $("other").replaceChildren(...(signup === "closed" ? [] : ["New here? ", link("Create an account", "#signup"), ". "]), onePerson ? "First time here, or forgot your password? In the Afterbell folder, run: npm run admin -- owner <your email>" : "Forgot your password? Ask the person who runs this copy for a reset link.");
   } else $("other").replaceChildren(link("Back to sign in", "#login"));
 }
 

@@ -9,7 +9,7 @@ import { StandIn, type Bar } from "./standIn.js";
 
 export const FRIDAY_OPEN = ny("2027-01-08 09:30");
 export const FRIDAY_CLOSE = ny("2027-01-08 16:00");
-/** Before Gap Guard asks about the coming night. */
+/** Before Afterbell asks about the coming night. */
 export const MORNING = ny("2027-01-08 10:30");
 /** Just after the close, when a hedge can still open. */
 export const EVENING = ny("2027-01-08 16:30");

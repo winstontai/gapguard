@@ -35,12 +35,12 @@ export async function backUp(now = new Date()): Promise<string> {
   return path;
 }
 
-/** Replaces the database with a backup. Gap Guard has to be stopped. Returns where the replaced one was put. */
+/** Replaces the database with a backup. Afterbell has to be stopped. Returns where the replaced one was put. */
 export function restore(from: string, now = Date.now()): string | null {
   const copy = new Database(from, { readonly: true, fileMustExist: true });
   try {
     if (copy.pragma("integrity_check", { simple: true }) !== "ok") throw new Error(`${from} is damaged`);
-    if (!copy.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'holdings'`).get()) throw new Error(`${from} isn't a Gap Guard database`);
+    if (!copy.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'holdings'`).get()) throw new Error(`${from} isn't an Afterbell database`);
   } finally {
     copy.close();
   }

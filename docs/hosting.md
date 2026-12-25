@@ -1,4 +1,4 @@
-# Hosting Gap Guard
+# Hosting Afterbell
 
 This is for running one copy that several people sign in to over the internet. For yourself, on your own
 computer, you don't need any of it: `npm run dev` works without accounts, as described in the README.
@@ -61,7 +61,7 @@ gapguard owner you@example.com   # prints a link to set your password
 gapguard invite                  # after setting up the monitor below: a link that lets one other person create an account
 ```
 
-Gap Guard doesn't send email, so you pass these links on yourself. Each works once. Turn on two-factor sign-in for
+Afterbell doesn't send email, so you pass these links on yourself. Each works once. Turn on two-factor sign-in for
 your own account first, under **Account**.
 
 Telegram chats linked on a hosted copy can stop hedging and lower limits, but resuming, raising limits and automatic mode
@@ -72,13 +72,13 @@ need the dashboard, because a chat can't ask for a password.
 
 ## Set up an outside monitor
 
-**Do this before you invite anyone.** Gap Guard can't report that it is down or frozen, so something outside its host has to.
+**Do this before you invite anyone.** Afterbell can't report that it is down or frozen, so something outside its host has to.
 Have a monitoring service on another host open `https://<your address>/healthz` every few minutes, and message you when
 the answer isn't 200 or doesn't come. Then stop the app for a moment to check that the message arrives.
 
 ## Check the visitor address
 
-Sign-in attempts are limited per visitor, so Gap Guard has to see visitors' real addresses and not the host's. Each
+Sign-in attempts are limited per visitor, so Afterbell has to see visitors' real addresses and not the host's. Each
 trusted proxy adds one address to a header, and `TRUSTED_PROXIES` says how many of yours there are. It is `1` for the
 setup in `deploy/`. Hosts differ, so check: sign in, and look at `address` in the `signed in` log line.
 
@@ -89,7 +89,7 @@ Don't set it higher than needed. Visitors could then make up their address and g
 
 ## Moving your data from your own computer
 
-1. Stop Gap Guard on your computer and run `npm run admin -- backup`. It prints where the file is.
+1. Stop Afterbell on your computer and run `npm run admin -- backup`. It prints where the file is.
 2. Copy that file to the server's `/data` folder.
 3. Stop the server's copy and run `gapguard restore /data/<file>`, then start it and run `gapguard owner <email>`.
 

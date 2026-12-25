@@ -16,7 +16,7 @@ import { RiskLimitError } from "./riskLimits.js";
  * How the current user's hedges are paid for:
  *  - practice: nothing is real, so nothing pays
  *  - approve: from the user's own wallet, which asks them each time, for closing too
- *  - limited: from something Gap Guard can sign for on its own
+ *  - limited: from something Afterbell can sign for on its own
  *  - none: real hedging is on, but no wallet is set up
  */
 export type HedgeWalletMode = "practice" | "approve" | "limited" | "none";
@@ -81,10 +81,10 @@ export async function readHedgeAccounts(mints: string[]): Promise<{ address: str
   return Promise.all(hedgeAddresses().map(async (address) => ({ address, account: await getKaminoAccount(address, mints) })));
 }
 
-/** A wallet used only by Gap Guard, so every loan in it is ours. The user's own wallet can hold others. */
+/** A wallet used only by Afterbell, so every loan in it is ours. The user's own wallet can hold others. */
 const isDedicated = (address: string) => config.TEST_WALLET || listLimitedWallets().some((w) => w.address === address);
 
-/** This user's wallets that still owe something Gap Guard borrowed. */
+/** This user's wallets that still owe something Afterbell borrowed. */
 async function walletsWithLoan(): Promise<string[]> {
   return (await readHedgeAccounts([]))
     .filter(({ address, account }) => account.debtUsd > 0.01 && (isDedicated(address) || listOpenedLoans(address).size > 0))
@@ -96,13 +96,13 @@ export const hasOpenLoan = async (): Promise<boolean> => (await walletsWithLoan(
 /** Interest up to this part of what was borrowed counts as ours. Anything beyond that is taken to be someone else's loan. */
 const INTEREST_ROOM = 0.1;
 
-/** What Gap Guard's own loan in this wallet can have grown to, in whole tokens. */
+/** What Afterbell's own loan in this wallet can have grown to, in whole tokens. */
 function ownLoan(loan: OpenedLoan | undefined, decimals: number): { left: number; most: number } {
   const [left, borrowed] = [loan?.left ?? 0n, loan?.borrowed ?? 0n].map((raw) => Number(raw) / 10 ** decimals) as [number, number];
   return { left, most: left + borrowed * INTEREST_ROOM };
 }
 
-/** How much of what is owed on an xStock is ours to close, in whole tokens: all of it, unless part was borrowed outside Gap Guard. */
+/** How much of what is owed on an xStock is ours to close, in whole tokens: all of it, unless part was borrowed outside Afterbell. */
 export function loanToClose(wallet: HedgeWallet, xstock: XStockEntry, owedQty: number): number {
   if (wallet.kind !== "approve") return owedQty;
   const { left, most } = ownLoan(listOpenedLoans(wallet.owner.toBase58()).get(xstock.ticker), xstock.decimals);
@@ -157,7 +157,7 @@ export async function walletToClose({ mint, ticker }: XStockEntry): Promise<Hedg
     owing.find(({ address }) => isDedicated(address) || listOpenedLoans(address).has(ticker)) ??
     // The active separate wallet keeps its security on purpose, and money in a wallet never hedged from isn't ours.
     accounts.find(({ address, account }) => account.debtUsd <= 0.01 && account.collateralUsd > 0.01 && address !== active && hasHedgedFrom(address));
-  if (!found && owing.length > 0) throw new RiskLimitError(`the ${ticker} loan in your wallet wasn't opened by Gap Guard. Close it on Kamino`);
+  if (!found && owing.length > 0) throw new RiskLimitError(`the ${ticker} loan in your wallet wasn't opened by Afterbell. Close it on Kamino`);
   if (!found) return currentHedgeWallet();
   const wallet = hedgeWalletAt(found.address);
   if (!wallet) throw new RiskLimitError(`that hedge is in the wallet ${found.address}, which isn't connected any more. Connect it and confirm it is yours to close the hedge`);
@@ -171,7 +171,7 @@ export function betweenHedges<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Refuses to forget everything about a user while that could cost them money. Deleting takes away Gap Guard's
+ * Refuses to forget everything about a user while that could cost them money. Deleting takes away Afterbell's
  * key and its warnings about an open hedge, and the only record here of where a separate wallet is. A cancelled
  * one may still hold something, so it counts too.
  */

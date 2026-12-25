@@ -29,14 +29,14 @@ import { buildFor, sendBuilt, wrapRuns, type BuiltTx, type HedgeWallet } from ".
 import { verifiedWallet } from "./ownership.js";
 
 /*
- * A smart wallet (Swig, on Solana) that is separate from the user's own. The user owns it. Gap Guard gets
+ * A smart wallet (Swig, on Solana) that is separate from the user's own. The user owns it. Afterbell gets
  * a key to it that Solana itself holds to a few programs and an amount per token and period, so a stolen key
  * can't do more than that either.
  *
  * The user puts up the security themselves when they set it up, and it stays with the lender. So the key's
  * limits only have to cover selling, buying back and repaying.
  *
- * What the rules can't do is say where a swap pays out: a thief with Gap Guard's key could swap up to the
+ * What the rules can't do is say where a swap pays out: a thief with Afterbell's key could swap up to the
  * limits into an account of their own. That is the worst case the dashboard tells the user.
  */
 
@@ -68,7 +68,7 @@ export const rentLamports = (stocks: number): number => 50_000_000 + 15_000_000 
  * covers that both ways. Too little here would leave a hedge open, because it couldn't be bought back.
  */
 export const KEY_LAMPORTS = 15_000_000;
-/** What Gap Guard's key pays network fees from. Returned when the wallet is cancelled. */
+/** What Afterbell's key pays network fees from. Returned when the wallet is cancelled. */
 export const FEE_LAMPORTS = 20_000_000;
 /**
  * The most the key pays the network extra for one swap. Jupiter usually asks about 0.0001 SOL. FEE_LAMPORTS has to
@@ -130,7 +130,7 @@ function setStatus(id: number, status: LimitedWalletRow["status"]): void {
 function signerOf(row: LimitedWalletRow): Keypair {
   const secret = getSecret(currentUserId(), SECRET);
   const signer = secret ? Keypair.fromSecretKey(Buffer.from(secret, "base64")) : null;
-  if (signer?.publicKey.toBase58() !== row.signerAddress) throw new LimitedWalletError("Gap Guard no longer has a key to this wallet");
+  if (signer?.publicKey.toBase58() !== row.signerAddress) throw new LimitedWalletError("Afterbell no longer has a key to this wallet");
   return signer;
 }
 
@@ -144,7 +144,7 @@ function wrapAs(row: LimitedWalletRow, roleOf: (swig: Swig) => number): NonNulla
 
 function limitedRole(swig: Swig, row: LimitedWalletRow) {
   const role = swig.findRolesByEd25519SignerPk(new PublicKey(row.signerAddress))[0];
-  if (!role) throw new LimitedWalletError("Gap Guard's permission for the separate wallet was taken away, so nothing was sent");
+  if (!role) throw new LimitedWalletError("Afterbell's permission for the separate wallet was taken away, so nothing was sent");
   return role;
 }
 
@@ -229,7 +229,7 @@ async function leftOf(row: LimitedWalletRow, ruleOf: (action: ActionRules) => Sp
   return { left: refilled ? limit : (spendLimit ?? 0n), limit, refillsInMs: Math.max(0, slotsToGo) * (await slotMs()) };
 }
 
-/** The wallet as Gap Guard uses it: its own key, held to the limits. */
+/** The wallet as Afterbell uses it: its own key, held to the limits. */
 export function limitedHedgeWallet(row: LimitedWalletRow): HedgeWallet {
   const signer = signerOf(row);
   return {
@@ -262,7 +262,7 @@ export function limitedHedgeWallet(row: LimitedWalletRow): HedgeWallet {
   };
 }
 
-/** The same wallet with its owner signing, which no limit applies to. Works without Gap Guard's key. */
+/** The same wallet with its owner signing, which no limit applies to. Works without Afterbell's key. */
 export function limitedWalletAsOwner(row: LimitedWalletRow): HedgeWallet {
   const owner = new PublicKey(row.ownerAddress);
   return {
@@ -328,7 +328,7 @@ async function assertHasUsdc(owner: PublicKey, usdcBase: bigint): Promise<void> 
 }
 
 /**
- * Makes the separate wallet, moves money in, puts up the security, and last of all gives Gap Guard's key its
+ * Makes the separate wallet, moves money in, puts up the security, and last of all gives Afterbell's key its
  * limits. The user's wallet asks twice, because the rest can only be prepared once the wallet exists. If they
  * stop in between, or a step fails, doing it again carries on from there.
  */
@@ -402,7 +402,7 @@ export async function createLimitedWallet(plan: LimitPlan, usdcBase: bigint): Pr
       { feePayer: owner },
       await getAddAuthorityInstructions(swig, OWNER_ROLE, createEd25519AuthorityInfo(signer.publicKey), limitedActions(plan.limits)),
       [],
-      "Let Gap Guard hedge from the separate wallet, up to the limits shown on the page. You can cancel this at any time."
+      "Let Afterbell hedge from the separate wallet, up to the limits shown on the page. You can cancel this at any time."
     )
   );
   for (const signed of await requestApproval(owner, steps)) await sendBuilt(signed);
@@ -416,7 +416,7 @@ interface Progress {
   usdcBase: bigint;
   collateralUsd: number;
   lamports: number;
-  /** In the account of Gap Guard's key. */
+  /** In the account of Afterbell's key. */
   feeLamports: number;
 }
 
@@ -505,7 +505,7 @@ export async function addToLimitedWallet(usdcBase: bigint): Promise<{ signature:
 }
 
 /**
- * Moves USDC back to the user's own wallet, and its SOL too unless Gap Guard is using the wallet. If that takes the
+ * Moves USDC back to the user's own wallet, and its SOL too unless Afterbell is using the wallet. If that takes the
  * security as well, the lender gives it back first, which their wallet asks about separately. While a hedge is
  * open the security stays.
  */
@@ -541,7 +541,7 @@ export async function takeFromLimitedWallet(id: number, amount: bigint | "all"):
 }
 
 /**
- * Takes Gap Guard's key off the wallet. From then on only the user can use it, and closing a hedge that is
+ * Takes Afterbell's key off the wallet. From then on only the user can use it, and closing a hedge that is
  * still open in it asks them to approve.
  */
 export async function cancelLimitedWallet(): Promise<void> {
@@ -556,7 +556,7 @@ export async function cancelLimitedWallet(): Promise<void> {
       { feePayer: owner },
       await getRemoveAuthorityInstructions(swig, OWNER_ROLE, role.id),
       [],
-      "Take away Gap Guard's permission to use the separate wallet. Your money stays in it until you move it back."
+      "Take away Afterbell's permission to use the separate wallet. Your money stays in it until you move it back."
     );
     const [signed] = await requestApproval(owner, [built]);
     await sendBuilt(signed!);

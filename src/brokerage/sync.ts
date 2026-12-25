@@ -37,7 +37,7 @@ function describeChanges(r: SaveResult): string[] {
   const missing = r.newlyMissing.filter((label) => !twice.has(label));
   if (missing.length > 0) {
     out.push(
-      `*Your holdings may be out of date*\nMissing from the broker's list: ${list(missing)}. Gap Guard keeps the last known holdings. ` +
+      `*Your holdings may be out of date*\nMissing from the broker's list: ${list(missing)}. Afterbell keeps the last known holdings. ` +
         `If you disconnected this yourself, remove it on the dashboard.`
     );
   }

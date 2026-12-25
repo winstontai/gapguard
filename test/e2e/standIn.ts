@@ -185,7 +185,7 @@ export class StandIn {
     if (token !== this.telegramToken) return this.send(res, 401, { ok: false, error_code: 401, description: "Unauthorized" });
 
     if (method === "getMe") {
-      return this.send(res, 200, { ok: true, result: { id: 1, is_bot: true, first_name: "Gap Guard", username: "gapguard_stand_in_bot" } });
+      return this.send(res, 200, { ok: true, result: { id: 1, is_bot: true, first_name: "Afterbell", username: "gapguard_stand_in_bot" } });
     }
     if (method === "getUpdates") {
       const offset = Number(body.offset ?? 0);

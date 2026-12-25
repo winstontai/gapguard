@@ -29,8 +29,8 @@ export interface HedgeWallet {
   /**
    * test: a key in a file, for a local copy of Solana only
    * approve: the user's own wallet, which asks them about every transaction
-   * limited: a smart wallet with limits, signed for by Gap Guard's key
-   * limited-owner: the same smart wallet, signed for by the user once Gap Guard's key is off it
+   * limited: a smart wallet with limits, signed for by Afterbell's key
+   * limited-owner: the same smart wallet, signed for by the user once Afterbell's key is off it
    */
   kind: "test" | "approve" | "limited" | "limited-owner";
   /** Holds the USDC, the xStocks and the loan. */

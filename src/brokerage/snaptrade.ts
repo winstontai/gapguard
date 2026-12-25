@@ -125,7 +125,7 @@ function requester(options: SnapTradeKey, params: Record<string, string>): Reque
     if (!res.ok) throw new SnapTradeError(describeFailure(res.status), res.status);
 
     const parsed = schema.safeParse(await res.json().catch(() => undefined));
-    if (!parsed.success) throw new SnapTradeError("SnapTrade sent a reply Gap Guard doesn't understand.", res.status);
+    if (!parsed.success) throw new SnapTradeError("SnapTrade sent a reply Afterbell doesn't understand.", res.status);
     return parsed.data;
   };
 }

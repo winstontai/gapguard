@@ -1,4 +1,4 @@
-# Running Gap Guard
+# Running Afterbell
 
 For whoever installs it, keeps it running and gets the message when it breaks. What the product does is in
 the [README](../README.md).
@@ -40,7 +40,7 @@ in the database and survive a restart. So does the record of which gap alerts an
 `failing` means it failed on the last try and may fix itself. A part appears once it has been used.
 
 The owner gets a message when a part breaks and another when it works again, under Alerts on the dashboard and on
-Telegram if it is set up. **Gap Guard can't report its own death**, so have something outside it call `/healthz` every few
+Telegram if it is set up. **Afterbell can't report its own death**, so have something outside it call `/healthz` every few
 minutes. It answers only on the same computer, unless it is [hosted](hosting.md).
 
 Time the computer spends asleep doesn't count as a breakdown. Instead, two minutes after it wakes up for good, the owner gets one
@@ -54,7 +54,7 @@ not when an outside service is down, because a restart wouldn't fix that.
 
 ## Logs
 
-One line per event on standard output, as JSON when `NODE_ENV=production`. Gap Guard doesn't write or rotate log files,
+One line per event on standard output, as JSON when `NODE_ENV=production`. Afterbell doesn't write or rotate log files,
 so send the output somewhere that does. `level` 40 is a warning, 50 an error, 60 fatal. `LOG_LEVEL=debug` shows more.
 
 | Look for | Meaning |
@@ -86,11 +86,11 @@ a Solana explorer.
 Everything is in the SQLite file at `DATABASE_PATH`. The broker sign-in inside it is encrypted, with the key in
 `secret.key` beside it. Treat both as private, and keep them apart when you copy them somewhere.
 
-Gap Guard copies the database once a day to `data/backups` and keeps the last 14. To make a copy now, or go back to one:
+Afterbell copies the database once a day to `data/backups` and keeps the last 14. To make a copy now, or go back to one:
 
 ```bash
 npm run admin -- backup
-npm run admin -- restore data/backups/<file>    # stop Gap Guard first
+npm run admin -- restore data/backups/<file>    # stop Afterbell first
 ```
 
 Restoring keeps the replaced database beside it. Don't copy the live file by hand: recent changes are in the `-wal`
@@ -131,7 +131,7 @@ not open them, resume or raise limits.
 1. Message [@BotFather](https://t.me/BotFather), send `/newbot`, and copy the token.
 2. Message [@userinfobot](https://t.me/userinfobot) to get your chat id.
 3. Send any message to your new bot. A bot can't write to you first.
-4. Put both in `.env` as `TELEGRAM_BOT_TOKEN` and `TELEGRAM_OWNER_CHAT_ID`, and restart. "Gap Guard started" should arrive.
+4. Put both in `.env` as `TELEGRAM_BOT_TOKEN` and `TELEGRAM_OWNER_CHAT_ID`, and restart. "Afterbell started" should arrive.
 
 In `mainnet-live` this isn't optional. No real hedge opens until a test message has reached the chat, because a warning that
 a hedge is near liquidation has to reach someone: press **Account**, then **Send a test**. Do it again after changing the

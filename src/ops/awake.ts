@@ -106,7 +106,7 @@ function describeSleep(gaps: Gap[]): string {
   const at = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
   return [
     "*Nothing was watched while the computer slept*",
-    escapeMd(`From ${at.format(gaps[0]!.from)} to ${at.format(gaps.at(-1)!.to)}, Gap Guard couldn't send alerts, or open or close hedges${gaps.length > 1 ? ", apart from a few short moments" : ""}. It is watching again.`),
+    escapeMd(`From ${at.format(gaps[0]!.from)} to ${at.format(gaps.at(-1)!.to)}, Afterbell couldn't send alerts, or open or close hedges${gaps.length > 1 ? ", apart from a few short moments" : ""}. It is watching again.`),
     "To avoid this, keep the computer awake, above all around the market's close and opening.",
   ].join("\n");
 }
@@ -116,10 +116,10 @@ function describePauses(gaps: Gap[], owner: boolean): string {
   const at = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
   const when = `from ${at.format(gaps[0]!.from)} to ${at.format(gaps.at(-1)!.to)}`;
   return [
-    "*Gap Guard was paused, so nothing was watched*",
+    "*Afterbell was paused, so nothing was watched*",
     escapeMd(gaps.length === 1 ? `This was ${when}.` : `This happened ${gaps.length} times ${when}, for ${Math.round(total(gaps) / 60_000)} minutes in total.`),
     "While paused it couldn't send alerts, or open or close hedges. Check any hedge you have open.",
-    ...(owner ? ["This is a fault of the server or its host, which has to keep Gap Guard running all the time. The log lists every pause."] : []),
+    ...(owner ? ["This is a fault of the server or its host, which has to keep Afterbell running all the time. The log lists every pause."] : []),
   ].join("\n");
 }
 

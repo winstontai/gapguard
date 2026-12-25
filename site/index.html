@@ -4,19 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self' https://api.jup.ag; base-uri 'none'; form-action 'none'">
-<title>Gap Guard: see your overnight and weekend stock gap</title>
+<title>Afterbell: see your overnight and weekend stock gap</title>
 <meta name="description" content="See how far your stocks have moved while the market is closed, and decide whether to hedge. Open source, and free to try with simulated hedges.">
 <link rel="canonical" href="https://winstontys.github.io/gapguard/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Gap Guard">
+<meta property="og:site_name" content="Afterbell">
 <meta property="og:title" content="The stock market is closed 135 hours a week. Solana isn't.">
 <meta property="og:description" content="See how far your stocks have moved while the market is closed, and decide whether to hedge. Open source, and free to try with simulated hedges.">
 <meta property="og:url" content="https://winstontys.github.io/gapguard/">
 <meta property="og:image" content="https://winstontys.github.io/gapguard/share.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Gap Guard: the stock market is closed 135 hours a week. Your stocks keep moving.">
+<meta property="og:image:alt" content="Afterbell: the stock market is closed 135 hours a week. Your stocks keep moving.">
 <meta name="twitter:card" content="summary_large_image">
 <style>
 /*
@@ -102,7 +102,7 @@ label { display: block; font-weight: 600; font-size: 13.5px; } label > input, la
 <body>
 <div class="sheet">
   <header class="masthead">
-    <div><div class="mark">Gap Guard</div><div class="lbl">Overnight and weekend protection for real stocks</div></div>
+    <div><div class="mark">Afterbell</div><div class="lbl">Overnight and weekend protection for real stocks</div></div>
     <a class="button" href="https://github.com/winstontys/gapguard">Source on GitHub</a>
   </header>
 
@@ -111,7 +111,7 @@ label { display: block; font-weight: 600; font-size: 13.5px; } label > input, la
     <div>
       <span class="lbl">Summary</span>
       <h1>The stock market is closed <span class="ul">135 hours</span> a week. Solana isn't.</h1>
-      <p class="standfirst">Tokens that follow US stocks keep trading while the market is shut. Gap Guard reads those prices, shows what your stocks may open at, and can hedge the nights that look risky.</p>
+      <p class="standfirst">Tokens that follow US stocks keep trading while the market is shut. Afterbell reads those prices, shows what your stocks may open at, and can hedge the nights that look risky.</p>
       <div class="go"><a class="button main" href="#run">Run it on your computer</a><a class="button" href="#live">See the live gaps</a></div>
     </div>
     <div>
@@ -170,9 +170,9 @@ label { display: block; font-weight: 600; font-size: 13.5px; } label > input, la
     <div class="lbl">How it works</div>
     <div>
       <h2>A hedge that gains when your stock falls.</h2>
-      <p>Gap Guard borrows the token that follows your stock and sells it. If the price drops overnight, buying it back costs less, and that gain offsets part of your loss. If the price rises, the hedge loses.</p>
+      <p>Afterbell borrows the token that follows your stock and sells it. If the price drops overnight, buying it back costs less, and that gain offsets part of your loss. If the price rises, the hedge loses.</p>
       <ol class="seq">
-        <li><div><h3>You add what you own</h3><p>Type in your stocks or connect a broker account. Gap Guard can only read it. It can't trade there and never sees your password.</p></div></li>
+        <li><div><h3>You add what you own</h3><p>Type in your stocks or connect a broker account. Afterbell can only read it. It can't trade there and never sees your password.</p></div></li>
         <li><div><h3>It looks at the night ahead</h3><p>Before the close, it checks whether tonight looks riskier than usual, or whether a company is expected to report results.</p></div></li>
         <li><div><h3>It asks you, or acts within your limits</h3><p>You see what the hedge costs and what it could lose. If you say yes, it opens about ten minutes before the close and covers half your holding, unless you choose another share or your dollar limit is lower.</p></div></li>
         <li><div><h3>It closes the hedge when the market opens</h3><p>Then it shows how far the stock really moved and what the hedge made or lost.</p></div></li>
@@ -216,7 +216,7 @@ label { display: block; font-weight: 600; font-size: 13.5px; } label > input, la
     <div class="lbl">Hedge test</div>
     <div>
       <h2>Does hedging the night work?</h2>
-      <p>As insurance, yes. It made the worst nights smaller, and it cost money. No rule we tested is a way to earn, and it <strong>isn't proven that Gap Guard picks risky nights better than chance</strong>.</p>
+      <p>As insurance, yes. It made the worst nights smaller, and it cost money. No rule we tested is a way to earn, and it <strong>isn't proven that Afterbell picks risky nights better than chance</strong>.</p>
       <div class="tbl"><table>
         <thead><tr><th scope="col" class="lbl">When it hedges a whole holding</th><th scope="col" class="lbl">Nights hedged</th><th scope="col" class="lbl">Cut from the worst nights</th><th scope="col" class="lbl">Likely range</th></tr></thead>
         <tbody>
@@ -270,7 +270,7 @@ npm run dev
 </main>
 
   <footer class="colophon lbl">
-    <span>Gap Guard, MIT licensed</span>
+    <span>Afterbell, MIT licensed</span>
     <span><a href="https://github.com/winstontys/gapguard">Source code</a> &nbsp; <a href="https://github.com/winstontys/gapguard/issues">Report a problem</a> &nbsp; <a href="https://github.com/winstontys/gapguard/blob/main/LICENSE">License</a></span>
   </footer>
 </div>

@@ -1,5 +1,5 @@
 /**
- * What Solana refuses to do for Gap Guard's key to a separate wallet, on a local copy of mainnet with fake
+ * What Solana refuses to do for Afterbell's key to a separate wallet, on a local copy of mainnet with fake
  * funds. Plays a thief who has the key. Every attempt is also made by the wallet's owner, where it has to
  * work: otherwise a refusal could just be a mistake in the attempt. Started like fork-wallets.ts.
  */

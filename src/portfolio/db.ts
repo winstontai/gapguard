@@ -227,7 +227,7 @@ export interface OpenedLoan {
 }
 
 /**
- * What Gap Guard borrowed in this wallet and hasn't repaid, per xStock ticker in base units, without interest.
+ * What Afterbell borrowed in this wallet and hasn't repaid, per xStock ticker in base units, without interest.
  * A wallet can also hold loans its owner took out elsewhere, and those aren't ours to close.
  */
 export function listOpenedLoans(walletAddress: string): Map<string, OpenedLoan> {

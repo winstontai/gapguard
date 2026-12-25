@@ -273,7 +273,7 @@ const OPEN_PAGES = new Set(["GET /welcome", "GET /welcome.js", ...Object.keys(PA
 /** Says only that this browser has been past the introduction. */
 const WELCOMED_COOKIE = "gapguard-welcomed=1";
 
-/** Whether to introduce Gap Guard instead of opening it: until someone has signed in here, or on a copy without sign-in, has added a stock or gone past the introduction. */
+/** Whether to introduce Afterbell instead of opening it: until someone has signed in here, or on a copy without sign-in, has added a stock or gone past the introduction. */
 function isNewHere(req: IncomingMessage, url: URL): boolean {
   if (signInRequired) return !hasSignedInBefore(req);
   if (url.searchParams.has("open") || (req.headers.cookie ?? "").split(/;\s*/).includes(WELCOMED_COOKIE)) return false;
@@ -285,11 +285,11 @@ const perUser = new RateLimit(240, 60_000);
 const outside = new RateLimit(20, 10 * 60_000);
 const OUTSIDE_ROUTES = new Set(["/api/brokerage/sync", "/api/brokerage/connect", "/api/wallet/balance", "/api/account/telegram", "/api/account/telegram/test"]);
 
-/** Linking a wallet, or giving Gap Guard its own way into one. Taking that away again never needs a password. */
+/** Linking a wallet, or giving Afterbell its own way into one. Taking that away again never needs a password. */
 const WALLET_ROUTES_CONFIRMED = new Set(["/api/wallet/prove/finish", "/api/wallet/limited/create", "/api/wallet/limited/resume"]);
 
 /**
- * When Gap Guard signs by itself, no wallet asks before real money is spent, so the password does. Only for
+ * When Afterbell signs by itself, no wallet asks before real money is spent, so the password does. Only for
  * opening a hedge: closing one must never have to wait for it.
  */
 function confirmOpening(session: Session | null): void {
@@ -449,7 +449,7 @@ async function finishMoomoo(url: URL, res: ServerResponse): Promise<void> {
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
   });
-  res.end(`<!doctype html><meta charset="utf-8"><title>Gap Guard</title><p style="font:16px system-ui;margin:3em">${text}</p>`);
+  res.end(`<!doctype html><meta charset="utf-8"><title>Afterbell</title><p style="font:16px system-ui;margin:3em">${text}</p>`);
 }
 
 /**
@@ -552,7 +552,7 @@ export function startWebServer(settingsStore: SettingsStore, protection: () => P
   });
 
   server.on("error", (err) => {
-    logger.fatal({ err, port: config.WEB_PORT }, "the dashboard can't start. Is another copy of Gap Guard using this port?");
+    logger.fatal({ err, port: config.WEB_PORT }, "the dashboard can't start. Is another copy of Afterbell using this port?");
     process.exit(1);
   });
 

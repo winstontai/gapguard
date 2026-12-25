@@ -8,7 +8,7 @@ import { isSignedBy } from "./signature.js";
 
 /*
  * Asks the user's own wallet to sign. The wallet lives in their browser, so the request waits here until
- * the dashboard picks it up, shows it to the wallet and brings the signed transactions back. Gap Guard
+ * the dashboard picks it up, shows it to the wallet and brings the signed transactions back. Afterbell
  * sends them, never the browser, so each one is recorded first.
  */
 
@@ -53,7 +53,7 @@ export function assertPageOpen(owner: PublicKey, now = Date.now()): void {
   const address = owner.toBase58();
   if (pages.some((p) => p.address === address)) return;
   if (pages.length > 0) throw new ApprovalError(`this needs the account ${address.slice(0, 4)}…${address.slice(-4)}. Switch to it in your wallet, connect it here, then try again`);
-  throw new ApprovalError("your wallet has to approve this. Open Gap Guard in the browser that has your wallet, then try again");
+  throw new ApprovalError("your wallet has to approve this. Open Afterbell in the browser that has your wallet, then try again");
 }
 
 export async function requestApproval(owner: PublicKey, built: BuiltTx[]): Promise<BuiltTx[]> {

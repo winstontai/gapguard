@@ -23,7 +23,7 @@ export interface UncoveredPosition {
 const SHARE_KINDS = new Set(["stock", "etf"]);
 
 /**
- * Splits an account's positions into the ones Gap Guard can watch and the ones it can't, with why.
+ * Splits an account's positions into the ones Afterbell can watch and the ones it can't, with why.
  * Everything that isn't cash lands in one list or the other, so nothing a person owns is dropped
  * without being shown.
  */

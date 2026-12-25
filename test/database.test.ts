@@ -165,7 +165,7 @@ describe("backups", () => {
     app.addHolding("TSLA", "TSLAX", 1);
     const other = join(dir, "other.sqlite");
     new Database(other).exec("CREATE TABLE x (y)").close();
-    expect(() => app.restore(other)).toThrow("isn't a Gap Guard database");
+    expect(() => app.restore(other)).toThrow("isn't an Afterbell database");
     expect(() => app.restore(join(dir, "missing.sqlite"))).toThrow();
     expect(app.listHoldings()).toHaveLength(1);
     app.getDb().close();

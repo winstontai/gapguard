@@ -28,7 +28,7 @@ async function tryToLink(ctx: Context, chatId: string): Promise<void> {
   // In a group, everyone in it could trade on the account.
   if (ctx.chat?.type !== "private" || !code) return void logger.warn({ chatId }, "ignored a message from a chat that isn't linked");
   const user = linkTelegram(chatId, code);
-  await ctx.reply(user ? "Linked. Gap Guard's alerts for your account now come here. Send /start for the commands." : "That code is wrong, was already used, or has expired. Make a new one on the dashboard.");
+  await ctx.reply(user ? "Linked. Afterbell's alerts for your account now come here. Send /start for the commands." : "That code is wrong, was already used, or has expired. Make a new one on the dashboard.");
 }
 
 export function getBot(): Bot {
@@ -82,7 +82,7 @@ export const telegramTestsPassed = (userId: number): number => testsPassed.get(u
 export async function testTelegram(userId: number): Promise<void> {
   const chatId = telegramEnabled ? telegramChatOf(userId) : null;
   if (!chatId) throw new AccountError("Connect Telegram first.");
-  if (!(await sendTelegram(userId, "This is a test from Gap Guard. Warnings about your hedges will arrive here, so keep notifications on for this chat."))) {
+  if (!(await sendTelegram(userId, "This is a test from Afterbell. Warnings about your hedges will arrive here, so keep notifications on for this chat."))) {
     throw new AccountError("Telegram didn't accept the message. Check that you started the chat with the bot and haven't blocked it, then try again.");
   }
   setTestedChat(userId, chatId);

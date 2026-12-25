@@ -33,7 +33,7 @@ export function startOwnershipProof(address: unknown, now = Date.now()): { messa
   const owner = parseAddress(address);
   const expiresTs = now + VALID_MS;
   const message = [
-    "Gap Guard: confirm this wallet is yours",
+    "Afterbell: confirm this wallet is yours",
     "",
     "This is not a transaction. It is free and can't move your money.",
     "",

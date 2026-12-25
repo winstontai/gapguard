@@ -91,7 +91,7 @@ export function registerCommands(settingsStore: SettingsStore, protection: () =>
   bot.command("start", (ctx) =>
     ctx.reply(
       [
-        "*Gap Guard* — protects your real stock portfolio during the hours your broker is closed but the xStock market isn't.",
+        "*Afterbell* — protects your real stock portfolio during the hours your broker is closed but the xStock market isn't.",
         `Mode: ${config.RUN_MODE}`,
         `Dashboard: ${appUrl}`,
         "",

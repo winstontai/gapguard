@@ -74,7 +74,7 @@ beforeEach(() => {
   passwordTyped(16);
 });
 
-describe("when Gap Guard signs by itself", () => {
+describe("when Afterbell signs by itself", () => {
   beforeEach(() => void wallet("separate", "active"));
 
   it("opening a hedge needs the password again", async () => {

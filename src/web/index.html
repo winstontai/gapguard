@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>Gap Guard</title>
+<title>Afterbell</title>
 <link rel="stylesheet" href="/style.css" />
 <style>
   /* The dashboard. The shared look is in style.css. */
@@ -140,7 +140,7 @@
 <div id="money" role="status"><div class="wrap">Loading…</div></div>
 <header>
   <div class="wrap">
-    <a class="mark" href="#top">Gap Guard</a>
+    <a class="mark" href="#top">Afterbell</a>
     <nav aria-label="Sections">
       <a href="#stocksSection">Stocks</a>
       <a href="#guard">Guard</a>
@@ -167,7 +167,7 @@
     </section>
     <section class="panel" aria-label="Permission">
         <fieldset id="modes" hidden>
-          <legend><h2>What Gap Guard may do</h2></legend>
+          <legend><h2>What Afterbell may do</h2></legend>
           <label class="mode"><input type="radio" name="mode" value="approve" />Ask me first<span>It suggests a hedge before the close and waits for your yes.</span></label>
           <label class="mode"><input type="radio" name="mode" value="auto" />Act on its own<span>It opens and closes hedges within your limits, without asking.</span></label>
           <label class="mode"><input type="radio" name="mode" value="off" />Only watch<span>It shows you the moves and never suggests a hedge.</span></label>
@@ -205,7 +205,7 @@
     <section class="panel" id="setup" hidden>
       <h2>Three steps to get started</h2>
       <ol class="steps">
-        <li><h3>Connect your broker</h3><p class="soft">Gap Guard reads what you own. It can't trade in your account and never sees your password.</p>
+        <li><h3>Connect your broker</h3><p class="soft">Afterbell reads what you own. It can't trade in your account and never sees your password.</p>
           <div class="actions"><button class="main" data-drawer>Connect a broker</button><button data-drawer="manual">Add a stock by hand</button></div></li>
         <li><h3>Connect a wallet</h3><p class="soft" id="setupWallet"></p><div class="actions" id="setupWalletGo" hidden><button id="setupWalletBtn">Connect a wallet</button></div></li>
         <li><h3>Choose how much it does alone</h3><p class="soft" id="setupMode"></p></li>
@@ -213,7 +213,7 @@
     </section>
 
     <section class="panel" id="guard">
-      <h2>What Gap Guard is doing</h2>
+      <h2>What Afterbell is doing</h2>
       <p class="now" id="guardNow"></p>
       <ol class="stages" id="stages"></ol>
       <p class="small soft" id="guardWhy"></p>
@@ -233,7 +233,7 @@
     </section>
   </div>
 </main>
-<footer><div class="wrap small soft"><p class="prose">A hedge can only offset a further fall after it opens, and it loses money if the price climbs back. Prices while the market is closed come from tokenized versions of your stocks that trade around the clock, and can differ from the price your broker opens at.</p><p style="margin-top:10px"><a href="/welcome">How Gap Guard works</a></p></div></footer>
+<footer><div class="wrap small soft"><p class="prose">A hedge can only offset a further fall after it opens, and it loses money if the price climbs back. Prices while the market is closed come from tokenized versions of your stocks that trade around the clock, and can differ from the price your broker opens at.</p><p style="margin-top:10px"><a href="/welcome">How Afterbell works</a></p></div></footer>
 
 <dialog id="drawer" aria-labelledby="drawerTitle">
   <div class="head"><h2 id="drawerTitle">Stocks and accounts</h2><div class="actions" style="margin:0"><button class="stop" id="drawerStop" hidden>Stop hedging</button><button class="quiet" id="drawerClose">Close</button></div></div>
@@ -248,7 +248,7 @@
     <datalist id="tickerList"></datalist>
   </section>
   <section id="uncoveredSection" hidden><h3>Not protected</h3>
-    <p class="soft">You hold these, but Gap Guard can't watch or hedge them.</p>
+    <p class="soft">You hold these, but Afterbell can't watch or hedge them.</p>
     <ul class="list" id="uncovered"></ul>
   </section>
   <section><h3>Wallet</h3><div id="wallet"></div><div id="walletPanel" hidden></div></section>

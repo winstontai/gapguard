@@ -109,5 +109,5 @@ export function lastSessionEnd(xstockTicker: string): number | null {
 
 /** A proposal caught mid-hedge by a crash. It may have gone through, so it is never retried. */
 export function closeInterruptedProposals(now: number): number {
-  return getDb().prepare(`UPDATE hedge_proposals SET status = 'failed', blocked_reason = 'Gapguard stopped in the middle of this hedge.', decided_ts = ? WHERE user_id = ? AND status = 'executing'`).run(now, currentUserId()).changes;
+  return getDb().prepare(`UPDATE hedge_proposals SET status = 'failed', blocked_reason = 'Afterbell stopped in the middle of this hedge.', decided_ts = ? WHERE user_id = ? AND status = 'executing'`).run(now, currentUserId()).changes;
 }

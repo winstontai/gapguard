@@ -33,7 +33,7 @@ export function openLimitUsd(settings: Settings): number {
   return settings.maxOpenUsd ?? settings.maxDailyUsd;
 }
 
-/** Whether a change lets Gap Guard hedge more, sooner or with less asking. Someone who got in must not be able to do that easily. */
+/** Whether a change lets Afterbell hedge more, sooner or with less asking. Someone who got in must not be able to do that easily. */
 export function loosens(before: Settings, changes: Partial<Settings>): boolean {
   const after = { ...before, ...changes };
   return (

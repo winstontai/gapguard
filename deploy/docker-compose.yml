@@ -1,4 +1,4 @@
-# Gap Guard on your own server, with an https address from Caddy. Setup steps: docs/hosting.md
+# Afterbell on your own server, with an https address from Caddy. Setup steps: docs/hosting.md
 services:
   gapguard:
     build: ..

@@ -3,7 +3,7 @@ import { logger } from "../logger.js";
 import { escapeMd } from "../telegram/format.js";
 import { awake, LOOK_EVERY_MS } from "./awake.js";
 
-/** What Gap Guard depends on. Each reports in as it works or fails; nothing here makes requests of its own. */
+/** What Afterbell depends on. Each reports in as it works or fails; nothing here makes requests of its own. */
 const PARTS = {
   checks: { name: "The regular check of your holdings", effect: "Drops aren't noticed until this is fixed." },
   protection: { name: "Automatic protection", effect: "No hedge is proposed, opened or closed until this is fixed." },
@@ -76,7 +76,7 @@ export class Health {
     const state = this.parts.get(part);
     if (!state) return null;
     if (state.failingSince !== null && this.lasted(state.failingSince, ALERT_AFTER_MS)) return state.error;
-    if (LOOPS.includes(part) && state.okAt !== null && this.lasted(state.okAt, LOOP_STALL_MS)) return "It has stopped running. Restart Gap Guard.";
+    if (LOOPS.includes(part) && state.okAt !== null && this.lasted(state.okAt, LOOP_STALL_MS)) return "It has stopped running. Restart Afterbell.";
     return null;
   }
 

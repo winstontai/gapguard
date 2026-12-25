@@ -91,7 +91,7 @@ async function main() {
   await runAsUser(OWNER_ID, () =>
     notifyUser(
       [
-        `Gap Guard started in *${config.RUN_MODE}* mode.`,
+        `Afterbell started in *${config.RUN_MODE}* mode.`,
         status,
         `Dashboard: ${appUrl}`,
         "Add holdings with /holdings add <TICKER> <SHARES>.",

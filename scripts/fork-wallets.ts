@@ -70,7 +70,7 @@ if (part === "approve" || part === "away") {
   person.away = true;
   const stillOpen = await loan();
   // Nobody at the browser: the request can't be answered, so nothing changes.
-  await refused(() => hedge("unwind", "all"), /in time|Open Gap Guard/, "closing while the user is away doesn't happen");
+  await refused(() => hedge("unwind", "all"), /in time|Open Afterbell/, "closing while the user is away doesn't happen");
   check((await loan()).debt >= stillOpen.debt && listPendingHedges().length === 0, "the hedge is still open, and nothing is left half done");
   person.away = false;
   pendingApproval(userAddress);
@@ -87,7 +87,7 @@ if (part === "approve" || part === "away") {
   console.log("      plan", plan);
   person.answer = "approve once, then decline";
   await refused(() => post("limited/create", { hedgeUsd: SIZE, usdc: plan.suggestedUsdc, stocks: plan.stocks }), /didn't approve/, "stopping halfway through making it");
-  check(currentLimitedWallet()?.status === "creating" && hedgeWalletMode() === "approve", "Gap Guard has no way in yet");
+  check(currentLimitedWallet()?.status === "creating" && hedgeWalletMode() === "approve", "Afterbell has no way in yet");
   const half = currentLimitedWallet()!.address;
   person.answer = "approve";
   const { address } = await post("limited/create", { hedgeUsd: SIZE, usdc: plan.suggestedUsdc, stocks: plan.stocks });
@@ -190,7 +190,7 @@ if (part === "approve" || part === "away") {
   check(protection.proposalsView().length === 0, "and nothing is left to answer");
   console.log("      told:", told);
 } else if (part === "own-loan") {
-  // The user's own business with the same lender, which Gap Guard has to leave alone.
+  // The user's own business with the same lender, which Afterbell has to leave alone.
   const own: HedgeWallet = {
     kind: "approve", owner: user.publicKey, feePayer: user.publicKey, interactive: true,
     async sign(txs) {
@@ -213,10 +213,10 @@ if (part === "approve" || part === "away") {
   await hedge("unwind", "all");
   const left = await loan();
   check(Math.abs(left.debt - 0.05) < 0.001 && left.collateral > 200, `closing the hedge leaves their own loan (${left.debt.toFixed(4)}) and the security`);
-  await refused(() => hedge("unwind", "all"), /wasn't opened by Gap Guard/, "and closing again doesn't touch it");
+  await refused(() => hedge("unwind", "all"), /wasn't opened by Afterbell/, "and closing again doesn't touch it");
 } else if (part === "interest") {
   // A long wait can't be played here, because Kamino refuses old prices. Writing down that a little less was
-  // borrowed looks the same from here: more is owed than Gap Guard's records say.
+  // borrowed looks the same from here: more is owed than Afterbell's records say.
   const earns = (part: number) =>
     getDb().prepare("UPDATE hedge_steps SET data = json_set(data, '$.qtyBase', CAST(CAST(json_extract(data, '$.qtyBase') * ? AS INTEGER) AS TEXT)) WHERE step = 'borrow'").run(1 - part);
   await hedge("open", SIZE);

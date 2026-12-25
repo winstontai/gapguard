@@ -1,6 +1,6 @@
 # Does hedging the gap work, and when?
 
-Gapguard hedges a stock through the hours its broker is closed by shorting the matching token on Solana. This tests
+Afterbell hedges a stock through the hours its broker is closed by shorting the matching token on Solana. This tests
 which rule to use. [METHOD.md](METHOD.md) was written and committed before any rule was run.
 
 ## Answer
@@ -10,16 +10,16 @@ which rule to use. [METHOD.md](METHOD.md) was written and committed before any r
 - **It is expensive.** Doing that every night costs far more than most people should pay: see the table below. No rule
   here is a way to make money.
 - **Hedging only risky nights** removed 22% (interval 9% to 34%) while hedging one night in five. That is what
-  Gapguard does.
-- **Adding company results nights helped,** in a test made after those results were known: 27% (interval 14% to 39%). Gapguard
+  Afterbell does.
+- **Adding company results nights helped,** in a test made after those results were known: 27% (interval 14% to 39%). Afterbell
   does that too now. See [Results nights](#results-nights-a-later-test).
 - **It isn't proven that the forecast picks nights better than chance.** It beat hedging the same amount spread over every
   night by 4.5 points, but the interval runs from -7 to +14. In 2010 to 2025 the edge was 8.6 points.
-- **Waiting for a 2% drop, Gapguard's first rule, isn't reliable.** It made the worst sessions 21% worse from July
+- **Waiting for a 2% drop, Afterbell's first rule, isn't reliable.** It made the worst sessions 21% worse from July
   2025 to March 2026, then 18% better from April to December 2026. It was removed.
 - **Hedging other stocks with QQQ failed.** It made their worst sessions about 10% worse. It isn't offered.
 
-So the recommendation is: **use Gapguard for warnings and for a hedge on nights that matter to you. For lasting protection,
+So the recommendation is: **use Afterbell for warnings and for a hedge on nights that matter to you. For lasting protection,
 holding less of the stock does the same job without the trading costs.**
 
 ## What it costs

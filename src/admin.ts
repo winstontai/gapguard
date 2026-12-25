@@ -1,5 +1,5 @@
 /**
- * For the person running Gap Guard, on the machine it runs on:
+ * For the person running Afterbell, on the machine it runs on:
  *
  *   npm run admin -- help          (in the container: node dist/admin.js help)
  */
@@ -22,8 +22,8 @@ const HELP = `Usage:
   disable <email>        Sign someone out and stop everything that runs for them. Their data stays.
   enable <email>         Undo that
   backup                 Copy the database now
-  restore <file>         Replace the database with a backup. Stop Gap Guard first.
-  rotate-key             Encrypt stored secrets again after changing ENCRYPTION_KEY. Stop Gap Guard first.`;
+  restore <file>         Replace the database with a backup. Stop Afterbell first.
+  rotate-key             Encrypt stored secrets again after changing ENCRYPTION_KEY. Stop Afterbell first.`;
 
 function userWith(email: string | undefined): User {
   const user = findUserByEmail(checkedEmail(email));
@@ -47,7 +47,7 @@ async function run(command: string | undefined, argument: string | undefined): P
   if (command === "restore") {
     if (!argument) throw new Error("Which file? Usage: restore <file>");
     const replaced = restore(argument);
-    return `Restored ${argument}.${replaced ? ` The database it replaced is at ${replaced}.` : ""} Start Gap Guard again.`;
+    return `Restored ${argument}.${replaced ? ` The database it replaced is at ${replaced}.` : ""} Start Afterbell again.`;
   }
   if (["owner", "reset-link"].includes(command ?? "") && !signInRequired) {
     throw new Error("This copy has one user, who doesn't sign in. Set REQUIRE_SIGN_IN=true to ask for a password, or HOSTED=true for several people.");

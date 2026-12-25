@@ -15,7 +15,7 @@
   page.confirmPassword = (needsCode) => new Promise((resolve) => {
     confirmBox.innerHTML = `<form>
       <h2 id="confirmTitle">Enter your password</h2>
-      <p class="soft">This spends real money, gives Gap Guard more room to act or affects your account, so it checks that it's you.</p>
+      <p class="soft">This spends real money, gives Afterbell more room to act or affects your account, so it checks that it's you.</p>
       <label>Password<input name="password" type="password" autocomplete="current-password" required autofocus /></label>
       ${needsCode ? `<label>Code from your authenticator app<input name="code" autocomplete="one-time-code" required /></label>` : ""}
       <p class="loss" role="alert" hidden></p>

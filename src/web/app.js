@@ -122,10 +122,10 @@ function renderCore(s, stocks, total) {
   const read = (before, figure, after, cls = "") => put($("headline"), figure ? `${before} <span class="${cls}">${figure}</span> ${after}` : before);
   if (empty) {
     read("See what your stocks do while your broker is closed");
-    $("sub").textContent = "Connect your account and Gap Guard watches your stocks through nights, weekends and holidays. It can only read your account, never trade in it.";
+    $("sub").textContent = "Connect your account and Afterbell watches your stocks through nights, weekends and holidays. It can only read your account, never trade in it.";
   } else if (s.market.isOpen) {
     read("The market is open for another", esc(s.market.countdown), "");
-    $("sub").textContent = `You can trade as usual. Gap Guard takes over the watch when it closes, ${next} your time.`;
+    $("sub").textContent = `You can trade as usual. Afterbell takes over the watch when it closes, ${next} your time.`;
   } else {
     const since = session ? `since ${marketDay(session.closeTs)}'s close` : "since the market closed";
     if (priced.length === 0) read("No prices for your stocks right now");
@@ -263,7 +263,7 @@ function renderAccounts(s) {
   put($("brokerage"),
     (b.error ? `<p class="loss prose" style="margin-bottom:12px">The last update failed: ${esc(b.error)}${b.accounts.length ? " These are the last known holdings." : ""}</p>` : "") +
     (twice.length ? `<p class="loss prose" style="margin-bottom:12px">${esc(twice.join(", "))} ${twice.length === 1 ? "is" : "are"} in your broker account and also added by hand, so the shares count twice. If it's the same holding, remove the one added by hand.</p>` : "") +
-    (b.accounts.length === 0 ? `<p class="prose">Connect an account to load your holdings. Gap Guard can only read it. It can't trade there and never sees your broker password.</p>`
+    (b.accounts.length === 0 ? `<p class="prose">Connect an account to load your holdings. Afterbell can only read it. It can't trade there and never sees your broker password.</p>`
       : `<ul class="list">${b.accounts.map((a) => `<li class="plain">
           <div><b>${esc(a.label)}</b><div class="small ${a.status === "ok" || a.status === "pending" ? "soft" : "loss"}">${a.message ? esc(a.message) : a.asOf ? `Updated ${esc(when(a.asOf))}` : "Connected"}</div></div>
           <div></div><div class="right act">${a.status === "reconnect" ? (a.source === "moomoo" ? `<button data-connect="MOOMOO">Reconnect</button>` : `<button data-connect="" data-connection="${esc(a.connectionId)}">Reconnect</button>`) : a.source === "moomoo" ? `<button class="quiet" data-moomoo-off>Disconnect</button>` : ""}${a.removable ? ` <button class="quiet" data-forget="${esc(a.id)}">Remove</button>` : ""}</div>
@@ -275,12 +275,12 @@ function renderAccounts(s) {
       ${b.enabled || b.moomooConnected ? `<button class="quiet" data-sync>Update now</button>` : ""}
     </div>
     <div class="small soft" style="margin-top:18px">
-      ${b.moomooConnected ? (b.accounts.some((a) => a.source === "moomoo") ? "" : `<p class="prose"><button class="quiet" data-moomoo-off>Disconnect Moomoo</button></p>`) : `<p class="prose"><b>Moomoo:</b> on its sign-in page, allow reading only. Gap Guard refuses a sign-in that could place orders.</p>`}
+      ${b.moomooConnected ? (b.accounts.some((a) => a.source === "moomoo") ? "" : `<p class="prose"><button class="quiet" data-moomoo-off>Disconnect Moomoo</button></p>`) : `<p class="prose"><b>Moomoo:</b> on its sign-in page, allow reading only. Afterbell refuses a sign-in that could place orders.</p>`}
       ${b.enabled
         ? `<p class="prose"><b>Interactive Brokers:</b> first turn on SnapTrade on its website, under Performance &amp; Reports, Third-Party Reports. Its holdings can be up to a business day old.</p>
            <p class="prose">See ${link("https://support.snaptrade.com/brokerages", "all supported brokers")}, or ${link("https://dashboard.snaptrade.com/home", "disconnect a broker at SnapTrade")}.</p>`
         : s.account?.hosted ? `<p class="prose"><b>Interactive Brokers and others</b> can't be connected here yet. You can add those stocks by hand below.</p>`
-        : `<p class="prose"><b>Interactive Brokers and others</b> connect through SnapTrade, which isn't set up on this copy yet. Create a free Personal key at ${link("https://dashboard.snaptrade.com/api-key", "SnapTrade")}, add it to the <code>.env</code> file as <code>SNAPTRADE_CLIENT_ID</code> and <code>SNAPTRADE_CONSUMER_KEY</code>, then restart Gap Guard.</p>`}
+        : `<p class="prose"><b>Interactive Brokers and others</b> connect through SnapTrade, which isn't set up on this copy yet. Create a free Personal key at ${link("https://dashboard.snaptrade.com/api-key", "SnapTrade")}, add it to the <code>.env</code> file as <code>SNAPTRADE_CLIENT_ID</code> and <code>SNAPTRADE_CONSUMER_KEY</code>, then restart Afterbell.</p>`}
     </div>`);
 
   put($("brokerBrief"), (b.accounts ?? []).map((a) => `<div class="link-row${a.status === "ok" || a.status === "pending" ? "" : " bad"}"><span>${esc(a.label)}</span>${a.status === "reconnect" ? (a.source === "moomoo" ? `<button data-connect="MOOMOO">Reconnect</button>` : `<button data-connect="" data-connection="${esc(a.connectionId)}">Reconnect</button>`) : ""}</div>`).join("")
@@ -301,10 +301,10 @@ function renderAccounts(s) {
 }
 
 const isLater = (a, b) => new Date(a).toDateString() !== new Date(b).toDateString();
-const OPENED_BY = { auto: "Gap Guard opened it", approved: "You approved it" };
+const OPENED_BY = { auto: "Afterbell opened it", approved: "You approved it" };
 const openedBy = (t) => OPENED_BY[t.openedBy] ?? "You opened it";
-const closedBy = (t) => t.closedBy === "auto:reopen" ? "Gap Guard closed it at the open" : "You closed it";
-const whoRan = (t) => !t.closedTs ? openedBy(t) : t.openedBy === "auto" && t.closedBy === "auto:reopen" ? "Gap Guard opened and closed it" : `${openedBy(t)}, ${closedBy(t).replace(/^You/, "you")}`;
+const closedBy = (t) => t.closedBy === "auto:reopen" ? "Afterbell closed it at the open" : "You closed it";
+const whoRan = (t) => !t.closedTs ? openedBy(t) : t.openedBy === "auto" && t.closedBy === "auto:reopen" ? "Afterbell opened and closed it" : `${openedBy(t)}, ${closedBy(t).replace(/^You/, "you")}`;
 const tx = (sig, text) => sig ? ` <a href="https://solscan.io/tx/${encodeURIComponent(sig)}" target="_blank" rel="noreferrer">${text}</a>` : "";
 
 /** Every hedge with its result next to the stock's own move, because a losing hedge can still have done its job. */
@@ -394,7 +394,7 @@ function renderReport(rows) {
       ? `<li><div><b>${esc(r.xstockTicker)}</b><div class="soft small">${esc(r.error)}</div></div></li>`
       : `<li class="plain"><div><b>${esc(r.underlyingTicker)}</b>
           <div class="small">Closed at ${usd(r.priorClose)} on ${esc(date(r.closeDate))}, opened at ${usd(r.realOpen)} on ${esc(date(r.reopenDate))}.
-          ${r.predictedGapPct === null ? "There were no prices in between." : `Gap Guard's overnight price had moved ${pct(r.predictedGapPct)}.`}
+          ${r.predictedGapPct === null ? "There were no prices in between." : `Afterbell's overnight price had moved ${pct(r.predictedGapPct)}.`}
           ${r.hedgeCount === 0 ? "" : `${r.simulated ? "Your practice hedge" : "Your hedge"} ${r.hedgePnlUsd < 0 ? "lost" : "made"} ${usd(Math.abs(r.hedgePnlUsd))}, so you ended ${signed(r.netChangeUsd)} overall.`}</div></div>
           <div class="right"><span class="${tone(r.exposureChangeUsd)}">${signed(r.exposureChangeUsd)}</span><div class="soft small">${pct(r.actualGapPct)}</div></div></li>`).join("")}</ul>`);
 }
@@ -503,7 +503,7 @@ async function refresh() {
     if (mine !== refreshes) return;
     $("offline").hidden = false;
     $("offlineText").textContent = updatedAt
-      ? `Can't reach Gap Guard, so these numbers are from ${updatedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Check that it's still running.`
+      ? `Can't reach Afterbell, so these numbers are from ${updatedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Check that it's still running.`
       : `Can't load your stocks: ${err.message}`;
   }
 }
@@ -592,7 +592,7 @@ document.addEventListener("click", (e) => {
   if ((v = hit("remove")) !== undefined) return act(async () => { await api("/api/holdings/remove", { id: Number(v) }); await refresh(); void loadReport(); });
   if ((v = hit("connect")) !== undefined) return connectBroker(v, hit("connection"));
   if (e.target.closest("[data-moomoo-off]")) {
-    return ask(`<h2 id="dialogTitle">Disconnect Moomoo?</h2><p>Its holdings are removed from Gap Guard and are no longer watched.</p>${buttons("Disconnect Moomoo", "Keep it connected")}`, async () => {
+    return ask(`<h2 id="dialogTitle">Disconnect Moomoo?</h2><p>Its holdings are removed from Afterbell and are no longer watched.</p>${buttons("Disconnect Moomoo", "Keep it connected")}`, async () => {
       await api("/api/brokerage/moomoo/disconnect", {});
       say("Moomoo is disconnected.");
       await refresh(); void loadReport();
@@ -600,7 +600,7 @@ document.addEventListener("click", (e) => {
   }
   if ((v = hit("forget")) !== undefined) {
     const label = state.brokerage.accounts.find((a) => a.id === v)?.label ?? "this account";
-    return ask(`<h2 id="dialogTitle">Remove ${esc(label)}?</h2><p>Its holdings are removed from Gap Guard and are no longer watched. If the broker lists the account again, it comes back.</p>${buttons("Remove account", "Keep it")}`, async () => {
+    return ask(`<h2 id="dialogTitle">Remove ${esc(label)}?</h2><p>Its holdings are removed from Afterbell and are no longer watched. If the broker lists the account again, it comes back.</p>${buttons("Remove account", "Keep it")}`, async () => {
       await api("/api/brokerage/remove", { id: v });
       say(`${label} is removed.`);
       await refresh(); void loadReport();
@@ -686,11 +686,11 @@ $("modes").onchange = (e) => {
   const save = async () => {
     try {
       await api("/api/permission", { mode });
-      say({ approve: "Gap Guard will ask before every hedge.", auto: "Gap Guard will act on its own, within your limits.", off: "Gap Guard will only watch." }[mode]);
+      say({ approve: "Afterbell will ask before every hedge.", auto: "Afterbell will act on its own, within your limits.", off: "Afterbell will only watch." }[mode]);
     } finally { await refresh(); }
   };
   if (mode !== "auto") return act(save);
-  ask(`<h2 id="dialogTitle">Let Gap Guard act on its own?</h2>
+  ask(`<h2 id="dialogTitle">Let Afterbell act on its own?</h2>
     <p>${p.nights === "every" ? "Before every close" : "Before the close on nights that look riskier than usual"}, it will open ${practice() ? "practice hedges" : "hedges"} without asking. It closes them when the market reopens.</p>
     <p>Hedging is insurance, not a way to earn. ${known(p.yearlyCostUsd) ? `At these settings, expect to pay about ${usd(p.yearlyCostUsd, 0)} a year.` : "Expect it to cost money on most nights."}</p>
     <p>It stays within ${usd(l.maxUsdPerHedge, 0)} per hedge, ${usd(l.maxDailyUsd, 0)} per day and ${usd(l.maxOpenUsd, 0)} open at once. ${practice() ? "No money moves in practice mode." : "This uses real money, and a hedge loses money if the price climbs back."}</p>

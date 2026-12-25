@@ -12,7 +12,7 @@ let cachedKeypair: Keypair | null = null;
  * copy of Solana with TEST_WALLET on. Never logs the secret, only the address.
  */
 export function loadKeypair(): Keypair {
-  // There is one key, and it belongs to whoever installed Gap Guard. It never signs for anyone else.
+  // There is one key, and it belongs to whoever installed Afterbell. It never signs for anyone else.
   if (currentUserId() !== OWNER_ID) throw new Error("No wallet configured for this account");
   if (!config.TEST_WALLET) throw new Error("No wallet configured: keys in .env are only for testing");
   if (cachedKeypair) return cachedKeypair;

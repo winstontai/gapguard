@@ -3,7 +3,7 @@ import { app, SATURDAY, weekend } from "./weekend.js";
 
 const goes = async (path: string, cookie = "") => (await app.raw(path, { redirect: "manual", headers: { Cookie: cookie } })).headers.get("location");
 
-it("introduces Gap Guard to someone new, and opens the dashboard once they have gone past that or added a stock", async () => {
+it("introduces Afterbell to someone new, and opens the dashboard once they have gone past that or added a stock", async () => {
   await weekend(() => ({ SNAPTRADE_CLIENT_ID: "", SNAPTRADE_CONSUMER_KEY: "" }));
   await app.start(SATURDAY);
   expect(await goes("/")).toBe("/welcome");

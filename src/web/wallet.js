@@ -132,7 +132,7 @@
     remember(null);
     render();
     page.say(`${wallet.name} is disconnected.`);
-    // Gap Guard has already let go of it, so a wallet that fails here changes nothing on this side.
+    // Afterbell has already let go of it, so a wallet that fails here changes nothing on this side.
     try { await wallet.features["standard:disconnect"]?.disconnect(); } catch { /* see above */ }
   }
 
@@ -241,13 +241,13 @@
   const whole = (n) => `$${Math.ceil(n).toLocaleString("en-US")}`;
 
   /** The true worst case, in the place where the user decides. */
-  const worstCase = (plan) => `If someone broke into Gap Guard and stole its key, they could take up to ${whole(plan.atRiskUsd)} and ${plan.atRiskSol} SOL of this wallet's money at a time, and the same again whenever the limit refills, so in the end all of it. It refills about every ${hours(plan.refillHours)}, and the first two times can come close together. That key can't touch your own wallet. So only put in what you could stand to lose.`;
+  const worstCase = (plan) => `If someone broke into Afterbell and stole its key, they could take up to ${whole(plan.atRiskUsd)} and ${plan.atRiskSol} SOL of this wallet's money at a time, and the same again whenever the limit refills, so in the end all of it. It refills about every ${hours(plan.refillHours)}, and the first two times can come close together. That key can't touch your own wallet. So only put in what you could stand to lose.`;
 
   async function setUpLimited() {
     let plan;
     try { plan = await page.api("/api/wallet/limited/plan", {}); } catch (err) { return page.say(err.message, false); }
-    page.ask(`<h2 id="dialogTitle">Let Gap Guard act on its own</h2>
-      <p>Your own wallet always asks you, so it can't hedge while you're away. For that, Gap Guard needs a separate wallet with some money in it. You own it, and you can cancel or empty it whenever you like. It will only work for ${page.esc(plan.stocks.join(", "))}. If you add another stock later, set it up again to include it.</p>
+    page.ask(`<h2 id="dialogTitle">Let Afterbell act on its own</h2>
+      <p>Your own wallet always asks you, so it can't hedge while you're away. For that, Afterbell needs a separate wallet with some money in it. You own it, and you can cancel or empty it whenever you like. It will only work for ${page.esc(plan.stocks.join(", "))}. If you add another stock later, set it up again to include it.</p>
       <label>Biggest hedge it should handle, in dollars (one about every ${hours(plan.refillHours)})<input id="limitedHedge" type="number" min="10" max="1000" step="1" value="50" required></label>
       <label>USDC to move into it<input id="limitedUsdc" type="number" min="${Number(plan.suggestedUsdc)}" max="100000" step="1" value="${Number(plan.suggestedUsdc)}" required></label>
       <p class="small soft">A hedge needs about four times its size as security. You put that up once with the lender, Kamino, where it stays between hedges until you take it out. Setting up also moves ${Number(plan.sol)} SOL for network costs, more than half of which you can take back.</p>
@@ -278,7 +278,7 @@
     page.ask(`<h2 id="dialogTitle">${into ? "Add money" : "Take money out"}</h2>
       <p>${into ? "Moves USDC from your own wallet to the separate wallet, and tops up its SOL for network costs if that has run low." : wallet.hedgeOpen
         ? `The separate wallet has ${usd(wallet.usdc)} USDC free. The security can come out once the open hedge is closed.`
-        : `You can take out ${usd(total)} USDC. ${usd(wallet.securityUsd)} of it is security at Kamino. Taking more than ${usd(wallet.usdc)} takes all the security back first, so Gap Guard can't hedge until you add it again, and your wallet asks twice.`}</p>
+        : `You can take out ${usd(total)} USDC. ${usd(wallet.securityUsd)} of it is security at Kamino. Taking more than ${usd(wallet.usdc)} takes all the security back first, so Afterbell can't hedge until you add it again, and your wallet asks twice.`}</p>
       <label>USDC<input id="moveUsdc" type="number" min="0.01" step="0.01" ${into ? "" : `max="${most}" value="${most}"`} required></label>
       <div class="choices"><button class="main" value="yes">${into ? "Add" : "Take out"}</button><button class="quiet" value="" formnovalidate>Cancel</button></div>`, async () => {
       const usdc = Number(field.value);
@@ -297,17 +297,17 @@
       <div class="choices"><button class="main" value="yes">Cancel it</button><button class="quiet" value="">Keep it</button></div>`,
       () => run(() => page.api("/api/wallet/limited/cancel", {}), "Cancelled."));
     }
-    page.ask(`<h2 id="dialogTitle">Take away Gap Guard's access?</h2>
-      <p>Gap Guard can no longer use the separate wallet. The money stays in it until you take it out, and an open hedge stays open until you close it and approve that in your wallet.</p>
+    page.ask(`<h2 id="dialogTitle">Take away Afterbell's access?</h2>
+      <p>Afterbell can no longer use the separate wallet. The money stays in it until you take it out, and an open hedge stays open until you close it and approve that in your wallet.</p>
       <div class="choices"><button class="main" value="yes">Take away access</button><button class="quiet" value="">Keep it</button></div>`,
-      () => run(() => page.api("/api/wallet/limited/cancel", {}), "Gap Guard can't use the separate wallet any more."));
+      () => run(() => page.api("/api/wallet/limited/cancel", {}), "Afterbell can't use the separate wallet any more."));
   }
 
-  /** Where the money is, for the day Gap Guard itself is gone. Both are public. */
+  /** Where the money is, for the day Afterbell itself is gone. Both are public. */
   function addresses(w) {
-    const text = `Gap Guard separate wallet\nWallet address: ${w.address}\nSwig config address: ${w.configAddress}\nOwner: ${w.ownerAddress}`;
+    const text = `Afterbell separate wallet\nWallet address: ${w.address}\nSwig config address: ${w.configAddress}\nOwner: ${w.ownerAddress}`;
     return [
-      el("p", { className: "small soft prose" }, "Keep these two addresses somewhere safe. If Gap Guard is ever gone, they and your own wallet are what you need to reach the money, with other software that supports Swig."),
+      el("p", { className: "small soft prose" }, "Keep these two addresses somewhere safe. If Afterbell is ever gone, they and your own wallet are what you need to reach the money, with other software that supports Swig."),
       el("p", { className: "small", style: "overflow-wrap:anywhere" }, `Wallet: ${w.address}`, el("br"), `Swig config: ${w.configAddress}`),
       el("div", { className: "actions" }, el("button", {
         type: "button", className: "quiet",
@@ -338,15 +338,15 @@
       out.push(
         el("h4", {}, on ? "Separate wallet" : unfinished ? "Separate wallet, not finished" : "Separate wallet, access taken away"),
         p(on
-          ? `Gap Guard hedges ${w.stocks.join(", ")} from this wallet on its own, up to about ${whole(w.hedgeUsd)} every ${hours(hedging.refillHours)}. It holds ${usd(w.usdc)} USDC, plus ${usd(w.securityUsd)} as security at Kamino.`
-          : unfinished ? `Setting it up stopped halfway, so Gap Guard can't use it yet. It holds ${holds(w)}.`
-          : `Gap Guard can't use it any more. It still holds ${holds(w)}.`),
+          ? `Afterbell hedges ${w.stocks.join(", ")} from this wallet on its own, up to about ${whole(w.hedgeUsd)} every ${hours(hedging.refillHours)}. It holds ${usd(w.usdc)} USDC, plus ${usd(w.securityUsd)} as security at Kamino.`
+          : unfinished ? `Setting it up stopped halfway, so Afterbell can't use it yet. It holds ${holds(w)}.`
+          : `Afterbell can't use it any more. It still holds ${holds(w)}.`),
         elsewhere ? p(`It belongs to ${short(w.ownerAddress)}. Connect that wallet and use it for hedges to ${unfinished ? "finish this one, or to " : ""}take the money out.`) : null,
         w.paused ? p(`Paused. ${w.paused.text}. An open hedge is still closed as usual.`) : null,
         w.lowOnSol ? p("It is low on SOL, which pays the network. Without it an open hedge might not be closed. Add money, even just 1 USDC, and the SOL is topped up from your wallet too.") : null,
         el("div", { className: "actions" },
           on ? button("Add money", () => moveMoney(w, true)) : null,
-          w.paused?.canGoOn ? button("Let it go on", () => run(() => page.api("/api/wallet/limited/resume", {}), "Gap Guard may hedge from the separate wallet again."), true) : null,
+          w.paused?.canGoOn ? button("Let it go on", () => run(() => page.api("/api/wallet/limited/resume", {}), "Afterbell may hedge from the separate wallet again."), true) : null,
           unfinished && !elsewhere && hedging.separateAvailable ? button("Finish setting it up", setUpLimited, true) : null,
           !elsewhere && (dollars || (!on && w.sol >= 0.002)) ? button("Take money out", takeOut, !on && !unfinished) : null,
           unfinished ? button("Cancel it", () => cancelLimited(true)) : null,
@@ -358,7 +358,7 @@
       out.unshift(
         p(`${current.wallet.name} pays for your hedges and asks you each time: once to open one, and once more to close it.`),
         p("A hedge stays open until you approve closing it. Keep this page open around the market's opening so your wallet can ask.", true),
-        hedging.separateAvailable ? null : p("Gap Guard can't act on its own with real money yet. That needs a separate wallet, which is still being tested.", true));
+        hedging.separateAvailable ? null : p("Afterbell can't act on its own with real money yet. That needs a separate wallet, which is still being tested.", true));
       out.push(el("div", { className: "actions" }, hedging.separateAvailable && !started ? button("Let it act while I'm away", setUpLimited) : null, button("Stop using this wallet", () =>
         run(() => page.api("/api/wallet/forget", {}), "This wallet no longer pays for hedges."))));
     }
@@ -416,7 +416,7 @@
 
   function emptyView() {
     return [
-      el("p", { className: "prose" }, "Connect your own wallet to see its balance here. Gap Guard gets its address and looks up the balance on a public Solana server. Connecting lets it move nothing, and it will never ask for your recovery phrase or private key."),
+      el("p", { className: "prose" }, "Connect your own wallet to see its balance here. Afterbell gets its address and looks up the balance on a public Solana server. Connecting lets it move nothing, and it will never ask for your recovery phrase or private key."),
       el("div", { className: "actions" },
         el("button", { type: "button", className: "main", onclick: choose }, waitingFor ? `Waiting for ${waitingFor}…` : "Connect wallet")),
     ];
@@ -436,7 +436,7 @@
           el("div", { className: "right" }, holds),
           el("div", { className: "right act" }, el("button", { type: "button", className: "quiet", onclick: disconnect }, "Disconnect")))),
       balance?.error ? el("p", { className: "small loss prose" }, balance.error) : null,
-      ...(live() ? hedgingView() : [el("p", { className: "small soft prose" }, "Hedges are practice for now, so this wallet doesn't pay for them. Gap Guard can only look at it.")]),
+      ...(live() ? hedgingView() : [el("p", { className: "small soft prose" }, "Hedges are practice for now, so this wallet doesn't pay for them. Afterbell can only look at it.")]),
       el("div", { className: "actions" }, el("button", { type: "button", className: "quiet", onclick: loadBalance }, "Update balance")),
     ].filter(Boolean);
   }
@@ -444,9 +444,9 @@
   function choose() {
     const rows = WALLETS.map(({ name, site }) => `<li class="plain"><div><b>${name}</b><div class="soft small">${found.has(name) ? "Found in this browser" : "Not found in this browser"}</div></div><div></div>
       <div class="right act">${found.has(name) ? `<button type="button" class="main" data-wallet="${name}">Connect</button>` : `<a href="${site}" target="_blank" rel="noreferrer">Get ${name}</a>`}</div></li>`).join("");
-    const other = location.hostname === "localhost" ? "" : ` If it still doesn't show, open Gap Guard at <a href="http://localhost:${Number(location.port)}/">localhost:${Number(location.port)}</a> instead.`;
+    const other = location.hostname === "localhost" ? "" : ` If it still doesn't show, open Afterbell at <a href="http://localhost:${Number(location.port)}/">localhost:${Number(location.port)}</a> instead.`;
     page.ask(`<h2 id="dialogTitle">Connect your wallet</h2>
-      <p>Your wallet asks you to approve. Gap Guard only gets your address, and looks up its balance on a public Solana server.</p>
+      <p>Your wallet asks you to approve. Afterbell only gets your address, and looks up its balance on a public Solana server.</p>
       <ul class="list" style="margin-top:16px">${rows}</ul>
       ${found.size === WALLETS.length ? "" : `<p class="small soft">Just installed one? Reload this page.${other}</p>`}
       <p class="small soft">Never type your recovery phrase or private key into any website, including this one.</p>

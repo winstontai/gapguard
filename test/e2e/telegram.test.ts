@@ -7,7 +7,7 @@ describe("Telegram", () => {
     await weekend(telegramEnv);
     await app.start(MORNING);
     const heard = (what: RegExp) => app.until(`a message matching ${what}`, () => world.messages.find((m) => what.test(m.text)));
-    await heard(/Gap Guard started/);
+    await heard(/Afterbell started/);
 
     world.prices.QQQX = 480;
     await app.setClock(EVENING);

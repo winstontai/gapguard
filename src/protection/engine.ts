@@ -188,7 +188,7 @@ export class Protection {
       const now = this.deps.now();
       const opensAt = this.deps.session(now).closeAt - OPEN_BEFORE_CLOSE_MS;
       if (now >= opensAt) return this.run(id, "user");
-      if (this.settingsStore.get().paused) throw new ProtectionError("Gapguard is paused. Resume it first.");
+      if (this.settingsStore.get().paused) throw new ProtectionError("Afterbell is paused. Resume it first.");
       if (!moveProposal(id, "pending", "approved", now, "user")) throw new ProtectionError("This hedge has already been decided.");
       return { scheduled: true, ticker: proposal.ticker, usdAmount: proposal.usdAmount, opensAt };
     });
@@ -204,7 +204,7 @@ export class Protection {
 
   setMode(mode: Settings["protectionMode"], changes: Partial<Pick<Settings, "hedgePct" | "hedgeNights">> = {}): void {
     if (mode === "auto" && !this.canActAlone()) {
-      throw new ProtectionError("Your wallet asks you to confirm every transaction, so Gapguard can't act on its own with it.");
+      throw new ProtectionError("Your wallet asks you to confirm every transaction, so Afterbell can't act on its own with it.");
     }
     this.settingsStore.update({ protectionMode: mode, ...changes });
     logger.warn({ mode, ...changes }, "protection permission changed");
@@ -415,7 +415,7 @@ export class Protection {
   private async expire(isLate: (p: Proposal) => boolean): Promise<void> {
     for (const p of this.undecidedOpens().filter(isLate)) {
       if (!moveProposal(p.id, p.status, "expired", this.deps.now())) continue;
-      if (p.status === "approved" && !this.toldSpent.has(p.id)) await this.tell(`unopened:${p.id}`, `*The ${p.ticker} hedge didn't open*\n${escapeMd(p.blockedReason ?? "Gapguard couldn't open it in the two hours after the close.")}`);
+      if (p.status === "approved" && !this.toldSpent.has(p.id)) await this.tell(`unopened:${p.id}`, `*The ${p.ticker} hedge didn't open*\n${escapeMd(p.blockedReason ?? "Afterbell couldn't open it in the two hours after the close.")}`);
     }
   }
 
@@ -423,7 +423,7 @@ export class Protection {
     if (!this.deps.available) throw new ProtectionError("Automatic protection only works in simulation for now.");
     const proposal = this.requireUndecided(id, true);
     const settings = this.settingsStore.get();
-    if (settings.paused) throw new ProtectionError("Gapguard is paused. Resume it first.");
+    if (settings.paused) throw new ProtectionError("Afterbell is paused. Resume it first.");
 
     const now = this.deps.now();
     const session = this.deps.session(now);
@@ -561,7 +561,7 @@ export class Protection {
     this.refused.set(xstockTicker, { times, retryAt: now + Math.min(RETRY_CLOSE_WITHIN_MS, 60_000 * 2 ** (times - 1)), toldAt: tell ? now : before.toldAt });
     if (!tell) return;
     const why = sentence(err instanceof Error ? err.message : String(err));
-    await this.tell(`refused:${xstockTicker}`, `*The ${ticker} hedge is still open*\nThe market has reopened, but closing it didn't work. ${escapeMd(why)}\nGapguard keeps trying. Until it closes, it loses money whenever ${ticker} rises.`, xstockTicker);
+    await this.tell(`refused:${xstockTicker}`, `*The ${ticker} hedge is still open*\nThe market has reopened, but closing it didn't work. ${escapeMd(why)}\nAfterbell keeps trying. Until it closes, it loses money whenever ${ticker} rises.`, xstockTicker);
   }
 
   /** For a wallet only the user can sign with. The hedge counts as open until their close has gone through. */

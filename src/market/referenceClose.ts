@@ -86,7 +86,7 @@ async function requestDailyChart(ticker: string, range: string): Promise<YahooCh
 /**
  * Most recent regular-session price for a real, publicly-listed US ticker,
  * from Yahoo Finance's unofficial (but free, no-key) chart endpoint. This is
- * the "what your broker still thinks it's worth" anchor Gap Guard compares
+ * the "what your broker still thinks it's worth" anchor Afterbell compares
  * the live 24/7 xStock price against.
  *
  * `regularMarketPrice` tracks the last regular-session trade: while the real

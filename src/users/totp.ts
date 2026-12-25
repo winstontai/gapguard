@@ -37,7 +37,7 @@ export function startTwoFactor(userId: number, email: string): { key: string; ur
   const bytes = randomBytes(20);
   setSecret(userId, "totp-new", bytes.toString("base64"));
   const key = base32(bytes);
-  return { key, uri: `otpauth://totp/${encodeURIComponent(`Gap Guard:${email}`)}?secret=${key}&issuer=Gap%20Guard` };
+  return { key, uri: `otpauth://totp/${encodeURIComponent(`Afterbell:${email}`)}?secret=${key}&issuer=Afterbell` };
 }
 
 /** Second half. Returns recovery codes to write down, or null if the code is wrong. */

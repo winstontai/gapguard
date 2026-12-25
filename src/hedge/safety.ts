@@ -19,7 +19,7 @@ const URGENT_REPEAT_MS = 30 * 60 * 1000;
 // Being unable to see the loan is itself a risk, so the owner hears about it after this many misses.
 const BLIND_AFTER_FAILURES = 5;
 
-/** Every xStock Gap Guard can short, for reading the loan. */
+/** Every xStock Afterbell can short, for reading the loan. */
 export function trackedXStocks(): XStockEntry[] {
   return listMappedXStockTickers()
     .map((ticker) => resolveTicker(ticker))

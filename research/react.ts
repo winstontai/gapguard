@@ -1,5 +1,5 @@
 /**
- * Step 3: rules that wait for the token to fall, including the 2% rule Gapguard started with. The threshold is
+ * Step 3: rules that wait for the token to fall, including the 2% rule Afterbell started with. The threshold is
  * chosen on July 2025 to March 2026, and the choice is then judged once on April to December 2026.
  */
 import { average, intervals, score, TICKERS, type Row } from "./measure.js";

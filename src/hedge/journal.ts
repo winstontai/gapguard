@@ -64,7 +64,7 @@ export async function runStep(
     }
     throw new OutcomeUnknownError(
       `the ${step} transaction ${tx.signature} was sent but its result isn't known yet. ` +
-        `Gap Guard will keep checking and finish or cancel this hedge; don't repeat it. Cause: ${message}`
+        `Afterbell will keep checking and finish or cancel this hedge; don't repeat it. Cause: ${message}`
     );
   }
 }

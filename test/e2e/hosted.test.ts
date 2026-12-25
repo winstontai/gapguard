@@ -37,7 +37,7 @@ describe("a hosted copy", () => {
       await app.setClock((now += 75_000));
       await new Promise((done) => setTimeout(done, 400));
     }
-    const paused = /Gap Guard was paused/;
+    const paused = /Afterbell was paused/;
     await app.until("the owner to hear about it", async () => (await alertsOf(owner)).some((text) => paused.test(text)));
     await app.until("the user with stocks to hear about it", async () => (await alertsOf(holder)).some((text) => paused.test(text)));
     await app.settle();

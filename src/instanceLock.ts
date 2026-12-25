@@ -19,7 +19,7 @@ export function holdInstanceLock(waitMs = WAIT_MS): void {
     file.exec("BEGIN EXCLUSIVE");
   } catch {
     file.close();
-    throw new Error(`Gap Guard is already running on ${config.DATABASE_PATH}. Stop that copy first.`);
+    throw new Error(`Afterbell is already running on ${config.DATABASE_PATH}. Stop that copy first.`);
   }
   lock = file;
 }
