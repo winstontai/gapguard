@@ -7,8 +7,11 @@ import {
   AuthorityType, createApproveInstruction, createAssociatedTokenAccountIdempotentInstruction, createCloseAccountInstruction,
   createSetAuthorityInstruction, createTransferInstruction, getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
-import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, TransactionInstruction, TransactionMessage, type AddressLookupTableAccount } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, SYSVAR_INSTRUCTIONS_PUBKEY, TransactionInstruction, TransactionMessage, type AddressLookupTableAccount } from "@solana/web3.js";
 import { Actions, createEd25519AuthorityInfo, fetchSwig, getAddAuthorityInstructions, getRemoveAuthorityInstructions } from "@swig-wallet/classic";
+import { PROGRAM_ID, VanillaObligation } from "@kamino-finance/klend-sdk";
+import { address } from "@solana/kit";
+import { config } from "../src/config.js";
 import { recordHedge } from "../src/hedge/executor.js";
 import { getQuote, prepareSwap, USDC_MINT } from "../src/hedge/jupiter.js";
 import { prepareKaminoOp, type KaminoOp } from "../src/hedge/kamino.js";
@@ -126,6 +129,30 @@ for (const [what, op, swap] of [
   const stolen = await attempt(thiefs, ...(await lending(op, [swap])));
   check(stolen !== null, `${what}: refused (${stolen})`);
 }
+
+// Handing over the whole loan account, with the security in it. No limit of the key's covers this: Kamino itself
+// doesn't take this step from another program, which is how a separate wallet does everything. If that changes, this fails.
+const CPI_DISABLED = 6080;
+const market = new PublicKey(config.KAMINO_XSTOCKS_MARKET);
+const loanAccount = new PublicKey(await new VanillaObligation(PROGRAM_ID).toPda(address(market.toBase58()), address(row.address)));
+check((await connection.getAccountInfo(loanAccount)) !== null, "the loan account is where it should be");
+const handOver = (owner: PublicKey) => new TransactionInstruction({
+  programId: new PublicKey(PROGRAM_ID),
+  keys: [
+    { pubkey: owner, isSigner: true, isWritable: false },
+    { pubkey: loanAccount, isSigner: false, isWritable: true },
+    { pubkey: SYSVAR_INSTRUCTIONS_PUBKEY, isSigner: false, isWritable: false },
+  ],
+  // initiateObligationOwnershipTransfer(newOwner)
+  data: Buffer.concat([Buffer.from([127, 42, 81, 218, 147, 171, 76, 153]), thief.toBuffer()]),
+});
+const handedOver = await attempt(thiefs, [handOver(wallet)]);
+check(handedOver?.includes(`"Custom":${CPI_DISABLED}`) === true, `handing the loan account to someone else: refused (${handedOver})`);
+// Sent directly it gets further, to the question of whose loan it is. So the refusal above is about who sends it.
+const direct = await buildFor(asUser, [handOver(user.publicKey)], [], "");
+direct.tx.sign([user]);
+const notTheirs = JSON.stringify((await connection.simulateTransaction(direct.tx, { sigVerify: true })).value.err);
+check(notTheirs !== "null" && !notTheirs.includes(String(CPI_DISABLED)), `and to anyone who isn't its owner, for a different reason (${notTheirs})`);
 
 // Over the limit, through a program the key may use. The hedge has used most of it already.
 const limit = BigInt(row.limits[USDC_MINT]!);

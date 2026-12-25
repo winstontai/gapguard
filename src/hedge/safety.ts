@@ -97,7 +97,7 @@ export function createSafetyChecker(settingsStore: SettingsStore, notify: (text:
   async function checkSeparateWallet(): Promise<void> {
     const wallet = currentLimitedWallet();
     const paused = wallet?.status === "active" ? await pausedBecause(wallet) : null;
-    const key = `${wallet?.id}:${paused?.reason}`;
+    const key = `${wallet?.id}:${paused?.key}`;
     if (!paused || announcedPauses.has(key)) return;
     if (await notify(`*Acting on its own is paused*\n${escapeMd(paused.text)}. A hedge that is open is still closed as usual.`, `paused:${key}`)) announcedPauses.add(key);
   }

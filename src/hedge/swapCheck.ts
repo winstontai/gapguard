@@ -8,6 +8,7 @@ import {
   type MessageAccountKeys,
   type VersionedTransaction,
 } from "@solana/web3.js";
+import { logger } from "../logger.js";
 import { RiskLimitError } from "./riskLimits.js";
 
 /*
@@ -161,6 +162,7 @@ export async function checkSwapEffects(
       break;
     }
     // The RPC may not have caught up with the borrow that came just before.
+    if (attempt === SIMULATION_ATTEMPTS) logger.warn({ err: value.err, logs: value.logs?.slice(-12) }, "a swap failed its test run");
     if (attempt === SIMULATION_ATTEMPTS) refuse(`it failed a test run (${JSON.stringify(value.err)})`);
     await new Promise((resolve) => setTimeout(resolve, SIMULATION_RETRY_MS));
   }

@@ -9,8 +9,9 @@ import { listHoldings } from "../portfolio/db.js";
 import { SHORTABLE } from "../protection/plan.js";
 import { answerApproval, declineApproval, pendingApproval } from "../wallet/approvals.js";
 import { getRawTokenBalance } from "../wallet/balances.js";
+import { getConnection } from "../wallet/connection.js";
 import {
-  acceptSwigVersion,
+  acceptProgramVersions,
   addToLimitedWallet,
   cancelLimitedWallet,
   createLimitedWallet,
@@ -34,6 +35,9 @@ import { resolveXStockFor } from "../xstocks/underlying.js";
 
 const DEFAULT_HEDGE_USD = 50;
 const MAX_HEDGE_USD = 1_000;
+
+/** Less than this mostly goes on the fee for taking it, or has to stay behind. */
+const WORTH_TAKING_SOL = 0.002;
 
 type Body = Record<string, unknown>;
 
@@ -85,7 +89,8 @@ async function overview(): Promise<unknown> {
   if (!isLiveMode) return { mode };
   const wallets = await Promise.all(
     listLimitedWallets().map(async (w) => {
-      const [account, held] = await Promise.all([getKaminoAccount(w.address, []), getRawTokenBalance(new PublicKey(w.address), USDC_MINT)]);
+      const address = new PublicKey(w.address);
+      const [account, held, lamports] = await Promise.all([getKaminoAccount(w.address, []), getRawTokenBalance(address, USDC_MINT), getConnection().getBalance(address)]);
       return {
       id: w.id,
       address: w.address,
@@ -95,6 +100,7 @@ async function overview(): Promise<unknown> {
       hedgeUsd: w.hedgeUsd,
       stocks: [...SHORTABLE].filter((t) => xstocksFor([t]).some((x) => w.limits[x.mint])),
       usdc: Number(held) / 1e6,
+      sol: lamports / 1e9,
       securityUsd: account.collateralUsd,
       hedgeOpen: account.debtUsd > 0.01,
       paused: w.status === "active" ? await pausedBecause(w) : null,
@@ -107,7 +113,7 @@ async function overview(): Promise<unknown> {
     separateAvailable: await isLocalCopy(),
     refillHours: wallets.some((w) => w.status === "active") ? await refillHours() : undefined,
     // Cancelled ones only matter while there is something to take out.
-    limited: wallets.filter((w) => w.status !== "cancelled" || w.usdc + w.securityUsd >= 0.01),
+    limited: wallets.filter((w) => w.status !== "cancelled" || w.usdc + w.securityUsd >= 0.01 || w.sol >= WORTH_TAKING_SOL),
   };
 }
 
@@ -168,10 +174,12 @@ export async function handleWalletRoute(route: string, body: Body): Promise<unkn
     case "POST /api/wallet/limited/take":
       return betweenHedges(async () => ({ signature: await takeFromLimitedWallet(Number(body.id), body.usdc === "all" ? "all" : toRawCeil(amountIn(body.usdc, 0.01, 1_000_000, "The amount to move"), 6)) }));
     case "POST /api/wallet/limited/resume":
-      await acceptSwigVersion();
+      await acceptProgramVersions();
       return { resumed: true };
     case "POST /api/wallet/limited/cancel":
-      await cancelLimitedWallet();
+      // Not in the middle of making it, which would then go on. One in use can be cancelled at any time.
+      if (currentLimitedWallet()?.status === "creating") await betweenHedges(cancelLimitedWallet);
+      else await cancelLimitedWallet();
       logger.warn("limited wallet cancelled from dashboard");
       return { cancelled: true };
   }

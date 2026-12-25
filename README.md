@@ -347,17 +347,20 @@ hedges. So Gap Guard's key only needs enough to sell, buy back and repay.
 
 **The worst case for the separate wallet:** the limits can't say where a swap pays out, so someone who stole
 Gap Guard's key could take up to the limit each time it refills, and in the end everything in it. For $50 hedges
-of QQQ that is about $175 and 0.025 SOL each time, and more with more stocks. The first two times can come close
+of QQQ that is about $175 and 0.035 SOL each time, and more with more stocks. The first two times can come close
 together. The limits count Solana's slots, so they refill sooner if Solana gets faster: under a day once slots
 take less than 144 ms (217 ms in December 2026). They can't touch the user's own wallet.
 
-Swig can be updated by its makers. When that happens, no new hedges are opened from the separate wallet until the
-user agrees to go on. Closing one always works. The same goes if Kamino turns on orders, which the limits don't cover.
+Swig and Kamino can be updated by their makers. When that happens, no new hedges are opened from the separate wallet until
+the user agrees to go on. If Kamino turns on orders, which the limits don't cover, none are opened at all. Closing one always works.
+
+If setting it up breaks off, the dashboard shows what is already in it and its addresses. The user can carry on, take the money
+out or cancel it. A new one can't be started from another wallet until then.
 
 Gap Guard only closes loans it opened. It won't hedge from a wallet that already has a loan or money of its own
 in Kamino's xStocks market.
 
-`npm run fork:wallets -- approve|away|limited|cancel-open|night-approve|night-limited|own-loan` tests all of this on a local copy of mainnet, and
+`npm run fork:wallets -- approve|away|limited|cancel-open|night-approve|night-limited|own-loan|interest|broken-setup` tests all of this on a local copy of mainnet, and
 `npm run fork:refusals` plays a thief with the key and shows what Solana refuses.
 
 ## Setup

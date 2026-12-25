@@ -52,8 +52,9 @@ const USUAL_SLOT_MS = 217;
 const WALLET_PDA_SEED = "swig-wallet-address";
 const SWIG_PROGRAM = new PublicKey("swigypWHEksbC64pWKwah1WTeh9JXwx8H1rJHLdbQMB");
 /** Lending, its reward accounts, swaps, and opening token accounts. Nothing that transfers directly. */
+const LENDING_PROGRAM = "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD";
 const ALLOWED_PROGRAMS = [
-  "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
+  LENDING_PROGRAM,
   "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr",
   "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
   "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
@@ -62,10 +63,11 @@ const UPGRADEABLE_LOADER = new PublicKey("BPFLoaderUpgradeab1e111111111111111111
 /** For opening the lending accounts, most of which comes back only if they are closed: some for any hedge, some per stock. */
 export const rentLamports = (stocks: number): number => 50_000_000 + 15_000_000 * stocks;
 /**
- * What the key may spend of it until the limit refills. The user opens the lending accounts, so this only has to
- * cover a swap that goes through another token, which costs about 0.002 SOL the first time.
+ * What the key may spend of it until the limit refills. The user opens the lending accounts, but a swap can go
+ * through up to three other tokens, and opens an account of about 0.0021 SOL for each one the first time. This
+ * covers that both ways. Too little here would leave a hedge open, because it couldn't be bought back.
  */
-export const KEY_LAMPORTS = 5_000_000;
+export const KEY_LAMPORTS = 15_000_000;
 /** What Gap Guard's key pays network fees from. Returned when the wallet is cancelled. */
 export const FEE_LAMPORTS = 20_000_000;
 const KEEP_LAMPORTS = 1_000_000;
@@ -84,6 +86,9 @@ export interface LimitedWalletRow {
   securityUsdc: string;
   /** The Swig version the user agreed to. */
   programSlot: number | null;
+  /** The version of Kamino's lending program the user agreed to. */
+  lenderSlot: number | null;
+  createdTs: number;
   status: "creating" | "active" | "cancelled";
 }
 
@@ -93,7 +98,8 @@ function rows(where: string, ...params: unknown[]): LimitedWalletRow[] {
   const found = getDb()
     .prepare(
       `SELECT id, address, config_address AS configAddress, owner_address AS ownerAddress, signer_address AS signerAddress,
-              hedge_usd AS hedgeUsd, limits, security_usdc AS securityUsdc, program_slot AS programSlot, status FROM limited_wallets WHERE user_id = ? AND ${where} ORDER BY id DESC`
+              hedge_usd AS hedgeUsd, limits, security_usdc AS securityUsdc, program_slot AS programSlot, lender_slot AS lenderSlot,
+              created_ts AS createdTs, status FROM limited_wallets WHERE user_id = ? AND ${where} ORDER BY id DESC`
     )
     .all(currentUserId(), ...params) as (Omit<LimitedWalletRow, "limits"> & { limits: string })[];
   return found.map((r) => ({ ...r, limits: JSON.parse(r.limits) as Record<string, string> }));
@@ -137,32 +143,52 @@ function limitedRole(swig: Swig, row: LimitedWalletRow) {
   return role;
 }
 
-/** When Swig itself was last changed on Solana, as a slot. */
-async function swigVersion(): Promise<number> {
-  const [programData] = PublicKey.findProgramAddressSync([SWIG_PROGRAM.toBuffer()], UPGRADEABLE_LOADER);
-  const info = await getConnection().getAccountInfo(programData, "confirmed");
-  if (!info) throw new LimitedWalletError("couldn't check which version of Swig is running");
-  return Number(info.data.readBigUInt64LE(4));
+/** When Swig and Kamino's lending program were last changed on Solana, as slots. */
+async function programVersions(): Promise<{ swig: number; lender: number }> {
+  const [swig, lender] = await Promise.all(
+    [SWIG_PROGRAM, new PublicKey(LENDING_PROGRAM)].map(async (program) => {
+      const [programData] = PublicKey.findProgramAddressSync([program.toBuffer()], UPGRADEABLE_LOADER);
+      const info = await getConnection().getAccountInfo(programData, "confirmed");
+      if (!info) throw new LimitedWalletError("couldn't check which versions of Swig and Kamino are running");
+      return Number(info.data.readBigUInt64LE(4));
+    })
+  );
+  return { swig: swig!, lender: lender! };
 }
 
-export type PauseReason = "swig" | "orders";
-const PAUSED: Record<PauseReason, string> = {
-  swig: "Swig, the program the separate wallet runs on, was changed by its makers. The limits depend on it, so no new hedges are opened from it until you say it may go on",
-  orders: "Kamino turned on a feature that the separate wallet's limits don't cover, so no new hedges are opened from it",
-};
+const ORDERS_ON = "Kamino turned on a feature that the separate wallet's limits don't cover, so no new hedges are opened from it";
+
+export interface Pause {
+  text: string;
+  /** Whether the user can decide to go on anyway. */
+  canGoOn: boolean;
+  /** Different for every new change, so the user hears about each one once. */
+  key: string;
+}
 
 /** Why no new hedge should be opened from this wallet right now, or null. Closing one is always allowed. */
-export async function pausedBecause(row: LimitedWalletRow): Promise<{ reason: PauseReason; text: string } | null> {
-  const reason = (await marketAllowsOrders()) ? "orders" : row.programSlot !== (await swigVersion()) ? "swig" : null;
-  return reason && { reason, text: PAUSED[reason] };
+export async function pausedBecause(row: LimitedWalletRow): Promise<Pause | null> {
+  if (await marketAllowsOrders()) return { text: ORDERS_ON, canGoOn: false, key: "orders" };
+  const now = await programVersions();
+  const changed = [
+    ...(row.programSlot !== now.swig ? ["Swig, the program the separate wallet runs on,"] : []),
+    ...(row.lenderSlot !== now.lender ? ["Kamino's lending program"] : []),
+  ];
+  if (changed.length === 0) return null;
+  return {
+    text: `${changed.join(" and ")} ${changed.length > 1 ? "were" : "was"} changed by the makers. The limits depend on it, so no new hedges are opened from the separate wallet until you say it may go on`,
+    canGoOn: true,
+    key: `changed:${now.swig}:${now.lender}`,
+  };
 }
 
-/** The user has read that Swig changed and wants to go on with the version running now. */
-export async function acceptSwigVersion(): Promise<void> {
+/** The user has read what changed and wants to go on with the versions running now. */
+export async function acceptProgramVersions(): Promise<void> {
   const row = currentLimitedWallet();
   if (row?.status !== "active") throw new LimitedWalletError("there is no separate wallet");
-  getDb().prepare(`UPDATE limited_wallets SET program_slot = ? WHERE id = ? AND user_id = ?`).run(await swigVersion(), row.id, currentUserId());
-  logger.warn({ userId: currentUserId() }, "new Swig version accepted");
+  const { swig, lender } = await programVersions();
+  getDb().prepare(`UPDATE limited_wallets SET program_slot = ?, lender_slot = ? WHERE id = ? AND user_id = ?`).run(swig, lender, row.id, currentUserId());
+  logger.warn({ userId: currentUserId(), swig, lender }, "new program versions accepted");
 }
 
 /** The wallet as Gap Guard uses it: its own key, held to the limits. */
@@ -277,16 +303,23 @@ export async function createLimitedWallet(plan: LimitPlan, usdcBase: bigint): Pr
   if (existing?.status === "active") throw new LimitedWalletError("you already have a separate wallet");
   const owner = new PublicKey(mine.address);
   const connection = getConnection();
-  await assertHasUsdc(owner, usdcBase);
+  const before = existing && (await progressOf(existing));
+  if (before?.exists && existing!.ownerAddress !== mine.address) {
+    const { ownerAddress: other } = existing!;
+    throw new LimitedWalletError(`you already started a separate wallet from ${other.slice(0, 4)}…${other.slice(-4)}. Finish it from there, or take its money out and cancel it first`);
+  }
+  let row = before?.exists ? existing : null;
   const rent = rentLamports(Object.keys(plan.limits).length - 1);
-  const version = await swigVersion();
-  const needed = rent + FEE_LAMPORTS + 10_000_000;
+  const { swig: swigSlot, lender: lenderSlot } = await programVersions();
+  // What an earlier attempt already moved doesn't have to be there again.
+  const missingSol = (p: Progress | null) => ({ wallet: Math.max(0, rent - (p?.lamports ?? 0)), fees: Math.max(0, FEE_LAMPORTS - (p?.feeLamports ?? 0)) });
+  const missingUsdc = (p: Progress | null) => atLeastZero(usdcBase - (p?.usdcBase ?? 0n) - toRaw(p?.collateralUsd ?? 0, 6));
+  await assertHasUsdc(owner, missingUsdc(before));
+  const needed = missingSol(before).wallet + missingSol(before).fees + 10_000_000;
   if ((await connection.getBalance(owner)) < needed) throw new LimitedWalletError(`your wallet needs at least ${sol(needed)} SOL for this`);
 
-  if (await marketAllowsOrders()) throw new LimitedWalletError(PAUSED.orders);
+  if (await marketAllowsOrders()) throw new LimitedWalletError(ORDERS_ON);
 
-  let row = existing?.ownerAddress === mine.address ? existing : null;
-  if (row && !(await fetchNullableSwig(connection, new PublicKey(row.configAddress)))) row = null;
   if (!row) {
     const id = Uint8Array.from(randomBytes(32));
     const config = findSwigPda(id);
@@ -297,7 +330,7 @@ export async function createLimitedWallet(plan: LimitPlan, usdcBase: bigint): Pr
       "Create a separate wallet that belongs to you. Nothing goes into it yet."
     );
     const [signed] = await requestApproval(owner, [created]);
-    row = insertRow(config, owner, plan);
+    row = insertRow(config, owner, plan, existing);
     await sendBuilt(signed!);
   }
 
@@ -310,30 +343,24 @@ export async function createLimitedWallet(plan: LimitPlan, usdcBase: bigint): Pr
   }
   // The limits asked for now, which may differ from the ones when this was started.
   getDb()
-    .prepare(`UPDATE limited_wallets SET hedge_usd = ?, limits = ?, security_usdc = ?, program_slot = ? WHERE id = ? AND user_id = ?`)
-    .run(plan.hedgeUsd, JSON.stringify(plan.limits), plan.securityUsdc, version, row.id, currentUserId());
+    .prepare(`UPDATE limited_wallets SET hedge_usd = ?, limits = ?, security_usdc = ?, program_slot = ?, lender_slot = ? WHERE id = ? AND user_id = ?`)
+    .run(plan.hedgeUsd, JSON.stringify(plan.limits), plan.securityUsdc, swigSlot, lenderSlot, row.id, currentUserId());
   row = currentLimitedWallet()!;
   const signer = signerOf(row);
   // An earlier attempt may have done part of this already.
-  const [held, { collateralUsd }, lamports, feeLamports] = await Promise.all([
-    getRawTokenBalance(wallet, USDC_MINT),
-    getKaminoAccount(row.address, []),
-    connection.getBalance(wallet),
-    connection.getBalance(signer.publicKey),
-  ]);
-  const toMove = atLeastZero(usdcBase - held - toRaw(collateralUsd, 6));
+  const done = await progressOf(row);
+  const [toMove, solToMove] = [missingUsdc(done), missingSol(done)];
   const transfers = [
-    ...[[wallet, rent - lamports] as const, [signer.publicKey, FEE_LAMPORTS - feeLamports] as const]
+    ...[[wallet, solToMove.wallet] as const, [signer.publicKey, solToMove.fees] as const]
       .filter(([, missing]) => missing > 0)
       .map(([toPubkey, missing]) => SystemProgram.transfer({ fromPubkey: owner, toPubkey, lamports: missing })),
     ...(toMove > 0n ? fundingInstructions(owner, wallet, toMove) : []),
   ];
   const steps: BuiltTx[] = [];
   if (transfers.length > 0) {
-    const solMoved = Math.max(0, rent - lamports) + Math.max(0, FEE_LAMPORTS - feeLamports);
-    steps.push(await buildFor({ feePayer: owner }, transfers, [], `Move ${usdcIn(toMove)} USDC and ${sol(solMoved)} SOL for network costs from your wallet to the separate wallet.`));
+    steps.push(await buildFor({ feePayer: owner }, transfers, [], `Move ${usdcIn(toMove)} USDC and ${sol(solToMove.wallet + solToMove.fees)} SOL for network costs from your wallet to the separate wallet.`));
   }
-  steps.push(...(await securitySteps(row, collateralUsd)));
+  steps.push(...(await securitySteps(row, done.collateralUsd)));
   steps.push(
     await buildFor(
       { feePayer: owner },
@@ -348,6 +375,32 @@ export async function createLimitedWallet(plan: LimitPlan, usdcBase: bigint): Pr
   return currentLimitedWallet()!;
 }
 
+interface Progress {
+  exists: boolean;
+  usdcBase: bigint;
+  collateralUsd: number;
+  lamports: number;
+  /** In the account of Gap Guard's key. */
+  feeLamports: number;
+}
+
+/** How far making this wallet got, as Solana has it. */
+async function progressOf(row: LimitedWalletRow): Promise<Progress> {
+  const connection = getConnection();
+  const wallet = new PublicKey(row.address);
+  const [swig, usdcBase, { collateralUsd }, lamports, feeLamports] = await Promise.all([
+    fetchNullableSwig(connection, new PublicKey(row.configAddress)),
+    getRawTokenBalance(wallet, USDC_MINT),
+    getKaminoAccount(row.address, []),
+    connection.getBalance(wallet),
+    connection.getBalance(new PublicKey(row.signerAddress)),
+  ]);
+  if (!swig && (usdcBase > 0n || collateralUsd > 0 || lamports > 0)) throw new LimitedWalletError("couldn't read the separate wallet you started. Try again in a minute");
+  // It may have been sent a moment ago and still land.
+  if (!swig && Date.now() - row.createdTs < 2 * 60_000) throw new LimitedWalletError("the separate wallet you started may still be on its way. Try again in two minutes");
+  return { exists: swig !== null, usdcBase, collateralUsd, lamports, feeLamports };
+}
+
 const atLeastZero = (n: bigint) => (n > 0n ? n : 0n);
 
 /** Brings the security with the lender up to what the limits were made for, and opens the accounts hedges need. */
@@ -360,13 +413,13 @@ async function securitySteps(row: LimitedWalletRow, collateralUsd: number): Prom
   return prepareStandingSecurity(limitedWalletAsOwner(row), deposit, stocks, `Put ${usdcIn(deposit)} USDC from the separate wallet into Kamino, as security for hedges.`);
 }
 
-/** Saved before the wallet is created on Solana, so its key can't be lost. Replaces an attempt that never got that far. */
-function insertRow(config: PublicKey, owner: PublicKey, plan: LimitPlan): LimitedWalletRow {
+/** Saved before the wallet is created on Solana, so its key can't be lost. `neverMade` is an attempt that didn't get that far, which this replaces. */
+function insertRow(config: PublicKey, owner: PublicKey, plan: LimitPlan, neverMade: LimitedWalletRow | null): LimitedWalletRow {
   const userId = currentUserId();
   const signer = Keypair.generate();
   const [address] = PublicKey.findProgramAddressSync([Buffer.from(WALLET_PDA_SEED), config.toBuffer()], SWIG_PROGRAM);
   getDb().transaction(() => {
-    getDb().prepare(`DELETE FROM limited_wallets WHERE user_id = ? AND status = 'creating'`).run(userId);
+    if (neverMade) getDb().prepare(`DELETE FROM limited_wallets WHERE id = ? AND user_id = ? AND status = 'creating'`).run(neverMade.id, userId);
     getDb()
       .prepare(
         `INSERT INTO limited_wallets (user_id, address, config_address, owner_address, signer_address, hedge_usd, limits, security_usdc, status, created_ts)
@@ -399,13 +452,13 @@ export async function addToLimitedWallet(usdcBase: bigint): Promise<string> {
 }
 
 /**
- * Moves USDC back to the user's own wallet, and its SOL too once the wallet is cancelled. If that takes the
+ * Moves USDC back to the user's own wallet, and its SOL too unless Gap Guard is using the wallet. If that takes the
  * security as well, the lender gives it back first, which their wallet asks about separately. While a hedge is
  * open the security stays.
  */
 export async function takeFromLimitedWallet(id: number, amount: bigint | "all"): Promise<string> {
   const row = rows(`id = ?`, id)[0];
-  if (!row || row.status === "creating") throw new LimitedWalletError("there is no such wallet");
+  if (!row) throw new LimitedWalletError("there is no such wallet");
   const asOwner = limitedWalletAsOwner(row);
   const { owner: wallet, feePayer: owner } = asOwner;
   const account = await getKaminoAccount(row.address, []);
@@ -418,7 +471,7 @@ export async function takeFromLimitedWallet(id: number, amount: bigint | "all"):
   const lamports = await getConnection().getBalance(wallet);
   const usdcBase = amount === "all" ? usdcHeld : amount;
   if (usdcBase > usdcHeld) throw new LimitedWalletError(`the separate wallet has ${usdcIn(usdcHeld)} USDC free to take out`);
-  const spareSol = row.status === "cancelled" && amount === "all" ? Math.max(0, lamports - KEEP_LAMPORTS) : 0;
+  const spareSol = row.status !== "active" && amount === "all" ? Math.max(0, lamports - KEEP_LAMPORTS) : 0;
   const mint = new PublicKey(USDC_MINT);
   const ixs: TransactionInstruction[] = [];
   if (usdcBase > 0n) {
