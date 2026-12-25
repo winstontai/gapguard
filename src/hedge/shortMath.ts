@@ -22,6 +22,17 @@ export function buybackRaw(repayRaw: bigint, walletRaw: bigint, bufferBps: bigin
   return target > walletRaw ? target - walletRaw : 0n;
 }
 
+/**
+ * How much of a loan can be bought back and repaid when what may be spent doesn't cover all of it. A little under
+ * the exact share, because a smaller amount gets a new quote.
+ */
+export function affordableRepay(p: { repayRaw: bigint; walletRaw: bigint; bufferBps: bigint; costUsdc: bigint; usdcLeft: bigint; xstockLeft: bigint }): bigint {
+  const share = Math.min(1, (Number(p.usdcLeft) / Number(p.costUsdc)) * 0.99);
+  const bought = Number(buybackRaw(p.repayRaw, p.walletRaw, p.bufferBps)) * share;
+  const byUsdc = (bought + Number(p.walletRaw)) / (1 + Number(p.bufferBps) / 10_000);
+  return BigInt(Math.floor(Math.max(0, Math.min(Number(p.repayRaw), byUsdc, Number(p.xstockLeft) / 1.005))));
+}
+
 export function toRaw(amount: number, decimals: number): bigint {
   return BigInt(Math.floor(amount * 10 ** decimals));
 }

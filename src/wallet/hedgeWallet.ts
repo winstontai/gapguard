@@ -43,6 +43,8 @@ export interface HedgeWallet {
   wrap?: (ixs: TransactionInstruction[]) => Promise<TransactionInstruction[]>;
   /** How much of a token it may still spend, the whole limit, and when that refills. Undefined if nothing limits it. */
   spendable?: (mint: string) => Promise<{ left: bigint; limit: bigint; refillsInMs: number }>;
+  /** The SOL it can still pay for new token accounts, and why there isn't more. Undefined if nothing limits it. */
+  spendableSol?: () => Promise<{ left: bigint; feesLeft: bigint; refillsInMs: number; low: boolean }>;
   /** Its security stays with the lender after a hedge is closed. */
   keepsSecurity?: boolean;
   /** Checked before a new hedge. Throws if this wallet shouldn't be used for one right now. */

@@ -12,11 +12,14 @@ await assertLocalCopy();
 // A fork freezes each account when it's first touched. Market makers that re-quote every slot refuse to
 // trade against that, so quotes here stick to ordinary liquidity pools. A route through several pools also
 // fails now and then, because each was frozen at a different moment. Only these scripts do this.
+/** With `direct` off, swaps go through a token in between, as they often do for real. */
+export const swaps = { direct: true };
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   if (input instanceof URL && input.pathname.endsWith("/quote")) {
-    input.searchParams.set("dexes", "Raydium CLMM,Whirlpool,Meteora DLMM");
-    input.searchParams.set("onlyDirectRoutes", "true");
+    if (swaps.direct) input.searchParams.set("onlyDirectRoutes", "true");
+    // Left to itself, this one has no single pool that beats going through another token.
+    input.searchParams.set("dexes", input.searchParams.has("onlyDirectRoutes") ? "Raydium CLMM,Whirlpool,Meteora DLMM" : "Whirlpool");
   }
   // Jupiter's free tier allows about one request a second, and these tests may run side by side.
   for (let attempt = 0; ; attempt++) {

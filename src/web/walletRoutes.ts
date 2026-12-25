@@ -19,6 +19,7 @@ import {
   FEE_LAMPORTS,
   KEY_LAMPORTS,
   listLimitedWallets,
+  lowOnSol,
   pausedBecause,
   planLimits,
   refillHours,
@@ -103,6 +104,7 @@ async function overview(): Promise<unknown> {
       sol: lamports / 1e9,
       securityUsd: account.collateralUsd,
       hedgeOpen: account.debtUsd > 0.01,
+      lowOnSol: w.status === "active" && (await lowOnSol(w)),
       paused: w.status === "active" ? await pausedBecause(w) : null,
       };
     })

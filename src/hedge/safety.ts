@@ -10,7 +10,7 @@ import { listMappedXStockTickers } from "../xstocks/underlying.js";
 import type { KaminoAccount } from "./kamino.js";
 import { assessLiquidation, LiquidationAlerter, type LiquidationRisk } from "./liquidation.js";
 import { recoverInterruptedHedges, type RecoveryResult } from "./recovery.js";
-import { currentLimitedWallet, pausedBecause } from "../wallet/limitedWallet.js";
+import { currentLimitedWallet, lowOnSol, pausedBecause } from "../wallet/limitedWallet.js";
 import { readHedgeAccounts } from "./wallets.js";
 
 const URGENT_REPEAT_MS = 30 * 60 * 1000;
@@ -69,6 +69,7 @@ export function createSafetyChecker(settingsStore: SettingsStore, notify: (text:
   };
   const announcedWaiting = new Set<number>();
   const announcedPauses = new Set<string>();
+  let announcedLow = false;
   let failures = 0;
 
   async function recover(): Promise<void> {
@@ -94,6 +95,19 @@ export function createSafetyChecker(settingsStore: SettingsStore, notify: (text:
     }
   }
 
+  async function checkNetworkCosts(): Promise<void> {
+    const wallet = currentLimitedWallet();
+    if (wallet?.status !== "active" || !(await lowOnSol(wallet))) {
+      announcedLow = false;
+      return;
+    }
+    if (announcedLow) return;
+    announcedLow = await notify(
+      "*The separate wallet is low on SOL*\nIt pays the network with it. If it runs out, no new hedges are opened and an open one might not be closed. Add money to the wallet, which tops up the SOL as well.",
+      `low-sol:${wallet.id}`
+    );
+  }
+
   async function checkSeparateWallet(): Promise<void> {
     const wallet = currentLimitedWallet();
     const paused = wallet?.status === "active" ? await pausedBecause(wallet) : null;
@@ -105,6 +119,7 @@ export function createSafetyChecker(settingsStore: SettingsStore, notify: (text:
   return {
     async check() {
       await checkSeparateWallet().catch((err) => logger.error({ err }, "couldn't check the separate wallet"));
+      await checkNetworkCosts().catch((err) => logger.error({ err }, "couldn't check the separate wallet's SOL"));
       await recover().catch((err) => logger.error({ err }, "hedge recovery failed"));
       try {
         await checkLiquidation();

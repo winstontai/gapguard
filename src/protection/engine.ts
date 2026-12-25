@@ -4,7 +4,7 @@ import { brokerageStatus } from "../brokerage/sync.js";
 import { recordHedge, type HedgeOutcome } from "../hedge/executor.js";
 import { hedgeWalletMode, type HedgeWalletMode } from "../hedge/wallets.js";
 import { simulatedOpenUsd } from "../hedge/openShorts.js";
-import { RiskLimitError } from "../hedge/riskLimits.js";
+import { RiskLimitError, WalletSpentError } from "../hedge/riskLimits.js";
 import { logger } from "../logger.js";
 import { health } from "../ops/health.js";
 import { closedSession, type ClosedSession } from "../market/clock.js";
@@ -50,6 +50,9 @@ import { getGapRisk } from "./riskFeed.js";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const REMIND_EVERY_MS = 60 * 60_000;
 const DUST_USD = 1;
+/** A close that keeps being refused is tried less often, but never less than this. */
+const RETRY_CLOSE_WITHIN_MS = 10 * 60_000;
+const REPEAT_REFUSED_MS = 6 * 60 * 60_000;
 
 /** A request that can't be carried out, with a message meant for the user. */
 export class ProtectionError extends Error {}
@@ -114,6 +117,10 @@ export class Protection {
   private readonly deps: ProtectionDeps;
   private readonly tonight = new Map<string, { risk: GapRisk; valueUsd: number }>();
   private readonly reminded = new Map<string, number>();
+  /** Hedges the user was told the separate wallet can't pay for tonight. */
+  private readonly toldSpent = new Set<number>();
+  /** Automatic closes that were refused, per xStock. */
+  private readonly refused = new Map<string, { times: number; retryAt: number; toldAt: number }>();
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -379,8 +386,11 @@ export class Protection {
       );
     } catch (err) {
       // Stays waiting with the reason shown, and is tried again on the next check.
-      if (err instanceof RiskLimitError || err instanceof ProtectionError) logger.info({ id, reason: err.message }, "hedge held back");
-      else throw err;
+      if (!(err instanceof RiskLimitError || err instanceof ProtectionError)) throw err;
+      logger.info({ id, reason: err.message }, "hedge held back");
+      if (!(err instanceof WalletSpentError) || this.toldSpent.has(id)) return;
+      this.toldSpent.add(id);
+      await this.deps.notify(`*The ${ticker} hedge didn't open*\n${escapeMd(sentence(err.message))}\nUntil then, ${ticker} has no new hedge.`);
     }
   }
 
@@ -388,7 +398,7 @@ export class Protection {
   private async expire(isLate: (p: Proposal) => boolean): Promise<void> {
     for (const p of this.undecidedOpens().filter(isLate)) {
       if (!moveProposal(p.id, p.status, "expired", this.deps.now())) continue;
-      if (p.status === "approved") await this.deps.notify(`*The ${p.ticker} hedge didn't open*\n${escapeMd(p.blockedReason ?? "Gapguard couldn't open it in the two hours after the close.")}`);
+      if (p.status === "approved" && !this.toldSpent.has(p.id)) await this.deps.notify(`*The ${p.ticker} hedge didn't open*\n${escapeMd(p.blockedReason ?? "Gapguard couldn't open it in the two hours after the close.")}`);
     }
   }
 
@@ -456,6 +466,7 @@ export class Protection {
       try {
         const { protection, total } = protectionShortShares(listHedgeFillsBetween(xstockTicker, 0, now + 1));
         const reopenedAt = lastSessionEnd(xstockTicker) ?? 0;
+        if (protection === 0) this.refused.delete(xstockTicker);
         if (protection === 0 || reopenedAt > now) continue;
         const gap = await this.deps.gap(xstockTicker);
         const { livePrice, underlyingTicker } = gap;
@@ -464,14 +475,38 @@ export class Protection {
           await this.askToClose(gap, protection, reopenedAt, now);
           continue;
         }
+        const before = this.refused.get(xstockTicker);
+        if (before && now < before.retryAt) continue;
         const amount = total - protection < 1e-6 ? "all" : protection * livePrice;
-        const outcome = await this.deps.execute("unwind", xstockTicker, amount, () => this.settingsStore.get(), "auto:reopen");
+        const outcome = await this.deps
+          .execute("unwind", xstockTicker, amount, () => this.settingsStore.get(), "auto:reopen")
+          .catch(async (err: unknown) => {
+            await this.closeRefused(xstockTicker, underlyingTicker, err, now);
+            throw err;
+          });
+        this.refused.delete(xstockTicker);
+        // The rest can't close straight away, and the user hears about it now.
+        if (outcome.rest) this.refused.set(xstockTicker, { times: 1, retryAt: now + RETRY_CLOSE_WITHIN_MS, toldAt: now });
         logger.info({ xstockTicker, usdAmount: outcome.usdAmount }, "hedge closed after the reopening");
-        await this.deps.notify(`*${outcome.live ? "" : "Simulated: "}closed the ${underlyingTicker} hedge*\nThe market has reopened. Bought back ${usd(outcome.usdAmount)} at ${usd(outcome.priceUsd)}.`);
+        await this.deps.notify(
+          `*${outcome.live ? "" : "Simulated: "}closed ${outcome.rest ? "part of " : ""}the ${underlyingTicker} hedge*\nThe market has reopened. Bought back ${usd(outcome.usdAmount)} at ${usd(outcome.priceUsd)}.` +
+            (outcome.rest ? `\n${escapeMd(outcome.rest)}.` : "")
+        );
       } catch (err) {
         logger.error({ err, xstockTicker }, "closing a hedge failed, will retry on the next check");
       }
     }
+  }
+
+  /** Tells the user straight away, because until it closes the hedge loses money whenever the stock rises. */
+  private async closeRefused(xstockTicker: string, ticker: string, err: unknown, now: number): Promise<void> {
+    const before = this.refused.get(xstockTicker);
+    const times = (before?.times ?? 0) + 1;
+    const tell = !before || now - before.toldAt >= REPEAT_REFUSED_MS;
+    this.refused.set(xstockTicker, { times, retryAt: now + Math.min(RETRY_CLOSE_WITHIN_MS, 60_000 * 2 ** (times - 1)), toldAt: tell ? now : before.toldAt });
+    if (!tell) return;
+    const why = sentence(err instanceof Error ? err.message : String(err));
+    await this.deps.notify(`*The ${ticker} hedge is still open*\nThe market has reopened, but closing it didn't work. ${escapeMd(why)}\nGapguard keeps trying. Until it closes, it loses money whenever ${ticker} rises.`);
   }
 
   /** For a wallet only the user can sign with. The hedge counts as open until their close has gone through. */
