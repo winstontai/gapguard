@@ -3,734 +3,276 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self' https://api.jup.ag; base-uri 'none'; form-action 'none'">
 <title>Gap Guard: see your overnight and weekend stock gap</title>
-<meta name="description" content="See how far your stocks have moved while your broker is closed. Gap Guard reads tokenized US stocks that trade 24/7. Open source, and free to try with simulated hedges.">
+<meta name="description" content="See how far your stocks have moved while the market is closed, and decide whether to hedge. Open source, and free to try with simulated hedges.">
 <link rel="canonical" href="https://winstontai.github.io/gapguard/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Gap Guard">
-<meta property="og:title" content="Your broker is closed 135 hours a week. Solana isn't.">
-<meta property="og:description" content="See how far your stocks have moved while your broker is closed. Gap Guard reads tokenized US stocks that trade 24/7. Open source, and free to try with simulated hedges.">
+<meta property="og:title" content="The stock market is closed 135 hours a week. Solana isn't.">
+<meta property="og:description" content="See how far your stocks have moved while the market is closed, and decide whether to hedge. Open source, and free to try with simulated hedges.">
 <meta property="og:url" content="https://winstontai.github.io/gapguard/">
 <meta property="og:image" content="https://winstontai.github.io/gapguard/share.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Gap Guard: your broker is closed 135 hours a week. Solana isn't.">
+<meta property="og:image:alt" content="Gap Guard: the stock market is closed 135 hours a week. Your stocks keep moving.">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Public+Sans:wght@400;500;700&family=Azeret+Mono:wght@400;500&display=swap">
 <style>
-  :root {
-    --paper:    #F4F5F3;
-    --sheet:    #FFFFFF;
-    --ink:      #14161A;
-    --ink-2:    #4A5058;
-    --ink-3:    #878D96;
-    --rule:     #C9CCC8;
-    --rule-2:   #E2E4E0;
-    --neg:      #B4121B;
-    --pos:      #1B6B3A;
+/*
+ * The look every page shares: a printed factsheet. White sheet on pale paper, black rules, small typewriter labels.
+ * Red and green are only losses and gains, and red also marks what is stopped or urgent.
+ */
+@font-face { font-family: Archivo; src: url(fonts/archivo.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Public Sans"; src: url(fonts/public-sans.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Azeret Mono"; src: url(fonts/azeret-mono.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+:root {
+  --paper: #f4f5f3; --sheet: #fff; --hover: #edeeeb; --ink: #14161a; --ink-2: #4a5058; --ink-3: #6b7179; --rule: #c9ccc8; --rule-2: #e2e4e0;
+  --neg: #b4121b; --pos: #1b6b3a;
+  --display: Archivo, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --text: "Public Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --data: "Azeret Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 15px/1.6 var(--text); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, dl, dd { margin: 0; }
+h1 { font: 800 clamp(30px, 4.6vw, 46px)/1.06 var(--display); letter-spacing: -.028em; word-spacing: .05em; text-wrap: balance; }
+h2 { font: 700 21px/1.25 var(--display); letter-spacing: -.018em; text-wrap: balance; }
+h3 { font-size: 15.5px; line-height: 1.4; font-weight: 700; letter-spacing: -.005em; }
+b, strong { font-weight: 600; }
+a { color: var(--ink); text-underline-offset: 2px; text-decoration-thickness: 1px; }
+a:hover { background: var(--hover); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.mark { font: 800 21px/1.3 var(--display); letter-spacing: -.02em; text-transform: uppercase; word-spacing: .1em; color: var(--ink); text-decoration: none; }
+.lbl { font: 500 10.5px/1.6 var(--data); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+.soft { color: var(--ink-2); } .small { font-size: 13.5px; }
+.loss { color: var(--neg); } .gain { color: var(--pos); }
 
-    --display: "Archivo", "Helvetica Neue", Helvetica, Arial, sans-serif;
-    --text:    "Public Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
-    --data:    "Azeret Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+button, input, select { font: inherit; color: inherit; border-radius: 0; }
+button, .button { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 7px 16px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); font-weight: 600; text-decoration: none; cursor: pointer; transition: background .15s, border-color .15s; }
+button:hover, .button:hover { background: var(--hover); border-color: var(--ink-3); }
+button:disabled { opacity: .45; cursor: default; }
+button.main, button.decide, .button.main { background: var(--ink); border-color: var(--ink); color: #fff; } button.main:hover, button.decide:hover, .button.main:hover { background: #33373e; }
+button.stop { color: var(--neg); border-color: var(--neg); } button.stop:hover { background: #fbeeee; border-color: var(--neg); }
+input, select { width: 100%; min-width: 0; min-height: 44px; padding: 8px 11px; border: 1px solid var(--rule); background: var(--sheet); } input:focus, select:focus { border-color: var(--ink); }
+label { display: block; font-weight: 600; font-size: 13.5px; } label > input, label > select { margin-top: 4px; font-weight: 400; font-size: 16px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
-    color-scheme: light;
-  }
+  /* The same front page as src/web/welcome.html, so change both together. */
+  .sheet { max-width: 1000px; margin-inline: auto; background: var(--sheet); border: solid var(--rule-2); border-width: 0 1px; padding-inline: 32px; }
+  p { margin-top: 14px; max-width: 62ch; color: var(--ink-2); } p strong { color: var(--ink); } h2 { font-size: clamp(21px, 2.5vw, 25px); line-height: 1.2; max-width: 26ch; }
 
-  * { box-sizing: border-box; }
-  img { max-width: 100%; }
+  .masthead { display: flex; justify-content: space-between; align-items: end; gap: 18px 32px; padding-block: 24px 14px; border-bottom: 3px solid var(--ink); }
+  .masthead .button { min-height: 40px; }
 
-  body {
-    margin: 0;
-    background: var(--paper);
-    color: var(--ink);
-    font-family: var(--text);
-    font-size: 15px;
-    line-height: 1.62;
-    -webkit-font-smoothing: antialiased;
-  }
+  /* The claim on the left, its evidence beside it. */
+  .hero { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); gap: 22px 44px; align-items: start; padding-block: 36px; border-bottom: 1px solid var(--rule-2); }
+  .hero h1 { max-width: 17ch; margin-top: 12px; } h1 .ul { box-shadow: inset 0 -.1em 0 var(--neg); }
+  .standfirst { margin-top: 20px; font-size: 16.5px; } .go { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; } .go .button { min-height: 48px; padding-inline: 20px; }
+  .key { display: flex; gap: 16px; margin: 8px 0 10px; } .key span { display: flex; align-items: center; gap: 6px; } .key i { width: 11px; height: 11px; background: var(--ink); } .key .open { background: none; border: 1px solid var(--rule); } .key .now { background: var(--neg); }
+  .weekgrid { display: grid; grid-template-columns: 28px repeat(24, minmax(0, 1fr)); gap: 1.5px; font: 500 9px/1 var(--data); color: var(--ink-3); }
+  .weekgrid .day { display: flex; align-items: center; } .weekgrid .hr { aspect-ratio: 1 / 1.15; background: var(--ink); } .weekgrid .open { background: none; box-shadow: inset 0 0 0 1px var(--rule); } .weekgrid .edge { background: #9a9ea4; } .weekgrid .now { background: var(--neg); box-shadow: none; } .weekgrid .ax { padding-top: 5px; text-align: center; }
+  .tally { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 20px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--rule); }
+  .tally b { display: block; font: 500 19px/1.4 var(--data); letter-spacing: -.02em; } .tally span { font-size: 13px; color: var(--ink-2); }
 
-  .sheet {
-    max-width: 1000px;
-    margin-inline: auto;
-    background: var(--sheet);
-    border-left: 1px solid var(--rule-2);
-    border-right: 1px solid var(--rule-2);
-    padding-inline: 32px;
-    padding-block: 0 0;
-  }
-  @media (max-width: 700px) { .sheet { padding-inline: 18px; } }
+  .row { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 32px; padding-block: 36px; border-bottom: 1px solid var(--rule-2); scroll-margin-top: 10px; } .row > .lbl { padding-top: 6px; } .row:last-of-type { border: 0; }
+  figure { margin: 20px 0 0; } figure svg { display: block; width: 100%; height: auto; border: 1px solid var(--rule-2); } figcaption, .fn { margin-top: 10px; font-size: 13px; color: var(--ink-3); max-width: 62ch; }
+  svg text { font-family: var(--data); }
 
-  a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
-  a:hover { background: #EDEEEB; }
-  a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .tbl { margin-top: 18px; overflow-x: auto; } table { width: 100%; border-collapse: collapse; } th, td { padding: 9px 0 9px 14px; text-align: right; } th:first-child, td:first-child { text-align: left; padding-left: 0; }
+  thead th { border-bottom: 1.5px solid var(--ink); vertical-align: bottom; } tbody td { font: 400 13px/1.6 var(--data); font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--rule-2); } tbody td:first-child { font: 500 14.5px/1.5 var(--text); }
+  tr.sum td { border-top: 1.5px solid var(--ink); border-bottom: 0; font-weight: 500; } td.neg { color: var(--neg); } td.pos { color: var(--pos); } tbody td.wait { font: 400 14px/1.5 var(--text); color: var(--ink-3); }
+  .mon-status { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px; padding: 5px 10px; border: 1px solid var(--rule); color: var(--ink-2); } .mon-status i { width: 8px; height: 8px; background: var(--ink-3); flex: none; } .is-shut i { background: var(--neg); } .is-open i { background: var(--pos); }
 
-  .lbl {
-    font-family: var(--data);
-    font-size: 10px;
-    font-weight: 500;
-    letter-spacing: .11em;
-    text-transform: uppercase;
-    color: var(--ink-3);
-  }
+  .seq { margin: 18px 0 0; padding: 0; list-style: none; counter-reset: s; border-top: 1.5px solid var(--ink); }
+  .seq li { counter-increment: s; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--rule-2); } .seq li::before { content: counter(s, decimal-leading-zero); padding-top: 5px; font: 500 11px/1.4 var(--data); color: var(--ink-3); } .seq p { margin-top: 4px; }
+  .rec { margin-top: 18px; border-top: 1.5px solid var(--ink); } .rec div { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 4px 20px; padding: 12px 0; border-bottom: 1px solid var(--rule-2); } .rec dt { font-weight: 700; } .rec dd { color: var(--ink-2); }
+  .lim { margin: 16px 0 0; padding: 0; list-style: none; border-top: 1.5px solid var(--ink); } .lim li { padding: 12px 0; border-bottom: 1px solid var(--rule-2); color: var(--ink-2); } .lim b { color: var(--ink); font-weight: 700; }
+  pre { margin: 16px 0 0; padding: 13px 15px; overflow-x: auto; background: var(--paper); border: 1px solid var(--rule-2); font: 12.5px/1.75 var(--data); }
+  .colophon { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-block: 16px 30px; border-top: 3px solid var(--ink); }
 
-  /* ---------- factsheet masthead ---------- */
-  .masthead {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 24px 32px;
-    align-items: end;
-    padding-block: 26px 14px;
-    border-bottom: 3px solid var(--ink);
-  }
-  .mark {
-    font-family: var(--display);
-    font-weight: 800;
-    font-size: 21px;
-    letter-spacing: -.02em;
-    text-transform: uppercase;
-  }
-  .masthead .sub { margin-top: 1px; }
-  .masthead .right { text-align: right; }
-  .masthead .right div + div { margin-top: 3px; }
-  @media (max-width: 560px) {
-    .masthead { grid-template-columns: 1fr; align-items: start; }
-    .masthead .right { text-align: left; }
-  }
-
-  /* ---------- marginalia grid ---------- */
-  .row {
-    display: grid;
-    grid-template-columns: 132px minmax(0, 1fr);
-    gap: 32px;
-    border-bottom: 1px solid var(--rule-2);
-    padding-block: 34px;
-  }
-  .row:last-of-type { border-bottom: none; }
-  .row > .margin { padding-top: 4px; }
-  @media (max-width: 760px) {
-    .row { grid-template-columns: minmax(0, 1fr); gap: 12px; padding-block: 28px; }
-  }
-
-  /* Asymmetric opener: the claim on the left, its evidence immediately beside it.
-     Never a centred block — the page reads as a document, not a poster. */
-  .hero {
-    display: grid;
-    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
-    gap: 22px 44px;
-    align-items: start;
-    padding-block: 34px;
-    border-bottom: 1px solid var(--rule-2);
-  }
-  @media (max-width: 900px) {
-    .hero { grid-template-columns: minmax(0, 1fr); gap: 30px; padding-block: 28px; }
-  }
-  .hero > div > .lbl { display: block; margin-bottom: 12px; }
-  /* The schedule sits in a narrower column here, so it tightens rather than scrolls. */
-  .hero .weekgrid { min-width: 424px; grid-template-columns: 24px repeat(24, 1fr); gap: 1.5px; }
-  .hero .tally { grid-template-columns: repeat(2, 1fr); gap: 12px 20px; }
-
-  h1 {
-    font-family: var(--display);
-    font-weight: 800;
-    font-size: clamp(30px, 4.6vw, 46px);
-    line-height: 1.06;
-    letter-spacing: -.028em;
-    margin: 0;
-    max-width: 17ch;
-    text-wrap: balance;
-  }
-  h1 .ul { box-shadow: inset 0 -0.10em 0 var(--neg); }
-  .standfirst { margin: 20px 0 0; max-width: 60ch; font-size: 16.5px; color: var(--ink-2); }
-
-  h2 {
-    font-family: var(--display);
-    font-weight: 700;
-    font-size: clamp(20px, 2.5vw, 25px);
-    line-height: 1.2;
-    letter-spacing: -.018em;
-    margin: 0;
-    max-width: 26ch;
-    text-wrap: balance;
-  }
-  p { margin: 14px 0 0; max-width: 62ch; color: var(--ink-2); }
-  p:first-child { margin-top: 0; }
-  p strong { color: var(--ink); font-weight: 500; }
-  .row > div > h2 + p { margin-top: 12px; }
-
-  /* ---------- week schedule ---------- */
-  .sched { margin-top: 4px; }
-  .sched-head { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 10px; }
-  .key { display: flex; gap: 16px; }
-  .key span { display: flex; align-items: center; gap: 6px; }
-  .key i { width: 11px; height: 11px; display: block; }
-  .key .frozen { background: var(--ink); }
-  .key .open { background: var(--sheet); border: 1px solid var(--rule); }
-
-  .sched-scroll { overflow-x: auto; }
-  .weekgrid {
-    display: grid;
-    grid-template-columns: 30px repeat(24, 1fr);
-    gap: 2px;
-    min-width: 600px;
-  }
-  .weekgrid .day {
-    font-family: var(--data); font-size: 9px; font-weight: 500; letter-spacing: .06em;
-    color: var(--ink-3); display: flex; align-items: center;
-  }
-  .weekgrid .hr { aspect-ratio: 1 / 1.15; background: var(--ink); }
-  .weekgrid .hr.open { background: var(--sheet); box-shadow: inset 0 0 0 1px var(--rule); }
-  .weekgrid .hr.edge { background: #9A9EA4; }
-  .weekgrid .ax {
-    font-family: var(--data); font-size: 9px; color: var(--ink-3);
-    text-align: center; padding-top: 5px;
-  }
-
-  .tally {
-    margin-top: 16px; border-top: 1px solid var(--rule); padding-top: 10px;
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px;
-  }
-  @media (max-width: 560px) { .tally { grid-template-columns: repeat(2, 1fr); } }
-  .tally b {
-    display: block; font-family: var(--data); font-weight: 500; font-size: 19px;
-    letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--ink);
-  }
-  .tally span { display: block; font-size: 12.5px; color: var(--ink-2); margin-top: 1px; }
-
-  /* ---------- exhibit ---------- */
-  figure { margin: 20px 0 0; }
-  figure svg { display: block; width: 100%; height: auto; border: 1px solid var(--rule-2); }
-  figcaption { margin-top: 8px; font-size: 12.5px; color: var(--ink-3); max-width: 62ch; }
-  figcaption b { font-family: var(--data); font-size: 10px; font-weight: 500; letter-spacing: .11em; text-transform: uppercase; color: var(--ink-2); }
-
-  /* ---------- table ---------- */
-  .tbl-scroll { margin-top: 18px; overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; min-width: 540px; }
-  th, td { padding: 9px 12px 9px 0; text-align: right; }
-  th:first-child, td:first-child { text-align: left; }
-  thead th { border-bottom: 1.5px solid var(--ink); font-weight: 500; }
-  tbody td {
-    font-family: var(--data); font-size: 13px; font-weight: 400;
-    font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--rule-2);
-  }
-  tbody td:first-child { font-family: var(--text); font-size: 14.5px; font-weight: 500; }
-  tbody tr.flag td { color: var(--neg); }
-  tbody tr.flag td:first-child::after {
-    content: " †"; font-family: var(--text);
-  }
-  tbody tr.sum td { border-bottom: none; border-top: 1.5px solid var(--ink); color: var(--ink); font-weight: 500; }
-  .fn { margin-top: 10px; font-size: 12.5px; color: var(--ink-3); max-width: 62ch; }
-  .fn .neg { color: var(--neg); }
-
-  /* ---------- live monitor ---------- */
-  .mon-status {
-    display: inline-flex; align-items: center; gap: 8px;
-    border: 1px solid var(--rule); padding: 5px 10px; margin-top: 16px;
-    color: var(--ink-2);
-  }
-  .mon-status i { width: 8px; height: 8px; display: block; background: var(--ink-3); flex: none; }
-  .mon-status.is-shut i { background: var(--neg); }
-  .mon-status.is-open i { background: var(--pos); }
-  td.neg { color: var(--neg); }
-  td.pos { color: var(--pos); }
-  td.wait { color: var(--ink-3); font-family: var(--text); font-size: 13.5px; }
-
-  /* ---------- sequence ---------- */
-  ol.seq { margin: 18px 0 0; padding: 0; list-style: none; counter-reset: s; }
-  ol.seq li {
-    counter-increment: s;
-    display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 14px;
-    padding: 13px 0; border-top: 1px solid var(--rule-2);
-  }
-  ol.seq li:first-child { border-top: 1.5px solid var(--ink); }
-  ol.seq li::before {
-    content: counter(s, decimal-leading-zero);
-    font-family: var(--data); font-size: 11px; font-weight: 500; color: var(--ink-3);
-    padding-top: 4px;
-  }
-  ol.seq h3 { margin: 0; font-family: var(--text); font-size: 15.5px; font-weight: 700; letter-spacing: -.005em; }
-  ol.seq p { margin-top: 4px; font-size: 14.5px; }
-
-  /* ---------- figures list ---------- */
-  dl.rec { margin: 18px 0 0; border-top: 1.5px solid var(--ink); }
-  dl.rec div {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px;
-    padding: 9px 0; border-bottom: 1px solid var(--rule-2); align-items: baseline;
-  }
-  dl.rec dt { color: var(--ink-2); font-size: 14.5px; }
-  dl.rec dd {
-    margin: 0; font-family: var(--data); font-size: 13.5px; font-weight: 500;
-    font-variant-numeric: tabular-nums; text-align: right;
-  }
-
-  /* ---------- limits ---------- */
-  ul.lim { margin: 16px 0 0; padding: 0; list-style: none; }
-  ul.lim li { padding: 11px 0; border-bottom: 1px solid var(--rule-2); color: var(--ink-2); font-size: 14.5px; max-width: 62ch; }
-  ul.lim li:first-child { border-top: 1px solid var(--rule-2); }
-  ul.lim b { color: var(--ink); font-weight: 700; }
-
-  /* ---------- code ---------- */
-  pre {
-    margin: 16px 0 0; background: var(--paper); border: 1px solid var(--rule-2);
-    padding: 13px 15px; overflow-x: auto;
-    font-family: var(--data); font-size: 12.5px; line-height: 1.75; color: var(--ink);
-  }
-  pre i { color: var(--ink-3); font-style: normal; }
-
-  /* ---------- colophon ---------- */
-  .colophon {
-    border-top: 3px solid var(--ink);
-    padding-block: 16px 30px;
-    display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
-  }
+  @media (max-width: 900px) { .hero { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-block: 28px; } }
+  @media (max-width: 760px) { .row { grid-template-columns: minmax(0, 1fr); gap: 10px; padding-block: 30px; } .row > .lbl { padding: 0; } .row > .lbl br { display: none; } .rec div { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 700px) { .sheet { padding-inline: 18px; } .masthead .lbl { display: none; } .masthead { align-items: center; padding-block: 14px 12px; } th, td { padding-left: 8px; } thead th { letter-spacing: .04em; font-size: 10px; } .go .button { flex: 1 1 200px; } figure svg text { font-size: 19px; } figure .extra { display: none; } }
 </style>
+<script src="site.js" defer></script>
 </head>
 <body>
-
 <div class="sheet">
-
   <header class="masthead">
-    <div>
-      <div class="mark">Gap Guard</div>
-      <div class="lbl sub">Overnight &amp; weekend gap hedging for real stock portfolios</div>
-    </div>
-    <div class="right lbl">
-      <div>Solana mainnet · xStocks · Kamino</div>
-      <div><a href="https://github.com/winstontai/gapguard">Source on GitHub</a> · MIT</div>
-    </div>
+    <div><div class="mark">Gap Guard</div><div class="lbl">Overnight and weekend protection for real stocks</div></div>
+    <a class="button" href="https://github.com/winstontai/gapguard">Source on GitHub</a>
   </header>
 
+<main>
   <section class="hero">
     <div>
       <span class="lbl">Summary</span>
-      <h1>Your broker is closed <span class="ul">135 hours</span> a week. Solana isn't.</h1>
-      <p class="standfirst">
-        Tokenized US equities keep trading while the NYSE is dark. Gap Guard reads that tape, tells
-        you what your frozen portfolio is exposed to, and hedges it with a real on-chain short — then
-        shows you exactly how right or wrong it was.
-      </p>
-      <p>
-        <a href="#live">See the live gaps</a> &nbsp;·&nbsp;
-        <a href="#run">Run it free on your computer</a>
-      </p>
+      <h1>The stock market is closed <span class="ul">135 hours</span> a week. Solana isn't.</h1>
+      <p class="standfirst">Tokens that follow US stocks keep trading while the market is shut. Gap Guard reads those prices, shows what your stocks may open at, and can hedge the nights that look risky.</p>
+      <div class="go"><a class="button main" href="#run">Run it on your computer</a><a class="button" href="#live">See the live gaps</a></div>
     </div>
-
-    <div class="sched">
-      <span class="lbl">Exhibit A · One trading week, 09:30–16:00 ET</span>
-      <div class="sched-head">
-        <span class="key lbl">
-          <span><i class="frozen"></i>Frozen</span>
-          <span><i class="open"></i>Broker open</span>
-        </span>
-      </div>
-      <div class="sched-scroll">
-        <div class="weekgrid" id="weekgrid"></div>
-      </div>
+    <div>
+      <span class="lbl">Exhibit A: one week in New York</span>
+      <div class="key lbl"><span><i></i>Closed</span><span><i class="open"></i>Open</span><span><i class="now"></i>Now</span></div>
+      <div class="weekgrid" id="weekgrid" role="img" aria-label="A week as 168 hours. The market is open for six and a half of them each weekday, and closed for the rest."></div>
       <div class="tally">
-        <div><b>32</b><span>hours you can act</span></div>
-        <div><b>135</b><span>hours you cannot</span></div>
-        <div><b>81%</b><span>of open directions called</span></div>
-        <div><b>248</b><span>windows measured</span></div>
+        <div><b>32</b><span>hours you can trade as usual</span></div>
+        <div><b>135</b><span>hours the market is closed</span></div>
+        <div><b>80%</b><span>of openings called in the right direction</span></div>
+        <div><b>252</b><span>nights and weekends measured</span></div>
       </div>
     </div>
   </section>
 
   <section class="row" id="live">
-    <div class="margin lbl">Live<br>Gap monitor</div>
+    <div class="lbl">Live<br> gap monitor</div>
     <div>
-      <h2>What the tape is saying right now.</h2>
-      <p>
-        Live xStock prices read in your browser from Jupiter, against each stock's last settled
-        close. While the NYSE is shut this is the gap you're carrying — the move your broker won't
-        let you act on until the bell.
-      </p>
-
+      <h2>What has moved since the last close.</h2>
+      <p>Live token prices against each stock's last closing price. While the market is closed, this is the gap you may wake up to.</p>
       <div class="mon-status lbl" id="monStatus"><i></i><span>Reading live prices…</span></div>
-
-      <div class="tbl-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th scope="col" class="lbl">Stock</th>
-              <th scope="col" class="lbl">Last close</th>
-              <th scope="col" class="lbl">xStock now</th>
-              <th scope="col" class="lbl">Implied gap</th>
-            </tr>
-          </thead>
-          <tbody id="monBody">
-            <tr><td class="wait" colspan="4">Reading live prices…</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="fn" id="monMeta">
-        Closes are refreshed once each trading day; prices are live. Largest moves first.
-      </p>
+      <div class="tbl"><table>
+        <thead><tr><th scope="col" class="lbl">Stock</th><th scope="col" class="lbl">Last close</th><th scope="col" class="lbl">Token now</th><th scope="col" class="lbl">Gap</th></tr></thead>
+        <tbody id="monBody"><tr><td class="wait" colspan="4">Reading live prices…</td></tr></tbody>
+      </table></div>
+      <button id="monAll" type="button" style="margin-top:14px" hidden>Show all</button>
+      <p class="fn" id="monMeta">Largest moves first.</p>
+      <p class="fn">Your browser gets the live prices straight from Jupiter, so Jupiter can see your IP address. This page has no analytics or cookies.</p>
     </div>
   </section>
 
   <section class="row">
-    <div class="margin lbl">Market closed</div>
+    <div class="lbl">Market closed</div>
     <div>
-      <h2>The gap is where retail risk actually lives.</h2>
-      <p>
-        Earnings leak on a Friday evening. A supplier catches fire on a Saturday. You watch it happen,
-        you understand what it means for the things you own, and you can do nothing until 09:30 — at
-        which point the stock doesn't open where it closed. It opens at a price that has already
-        absorbed all of it.
-      </p>
-      <p>
-        Institutions hedge this with futures and swaps. For someone holding 100 shares of NVDA that
-        door is shut: <strong>one ES contract is roughly $300k of notional</strong>, weekend puts cost a
-        full weekend of time value, and extended-hours trading doesn't cover weekends at all.
-      </p>
-
+      <h2>The gap is where the risk lives.</h2>
+      <p>Bad results come out after the close. A supplier catches fire on a Saturday. You watch it happen, you know what it means for the stocks you own, and then the market opens at a price that has already absorbed all of it.</p>
+      <p>Large investors hedge this with futures. For someone with 100 shares of NVDA that is a poor fit: <strong>one S&amp;P 500 futures contract covers more than $300,000 of stock</strong>, and stock options don't trade at weekends.</p>
       <figure>
-        <svg viewBox="0 0 660 236" role="img" aria-label="A price line into Friday's close, a dashed weekend tape drifting lower, and Monday opening 1.8 percent below the close.">
-          <rect x="0" y="0" width="660" height="236" fill="#FFFFFF"></rect>
-          <rect x="228" y="16" width="216" height="152" fill="#F4F5F3"></rect>
-
-          <line x1="24" y1="168" x2="636" y2="168" stroke="#C9CCC8" stroke-width="1"></line>
-          <line x1="228" y1="16" x2="228" y2="168" stroke="#C9CCC8" stroke-width="1"></line>
-          <line x1="444" y1="16" x2="444" y2="168" stroke="#C9CCC8" stroke-width="1"></line>
-
-          <text x="336" y="30" fill="#878D96" font-family="Azeret Mono, monospace" font-size="9" letter-spacing="1.2" text-anchor="middle">BROKER SHUT · 62 HOURS</text>
-
-          <path d="M24 96 L58 84 L92 92 L126 76 L160 82 L194 74 L228 78" fill="none" stroke="#14161A" stroke-width="1.75"></path>
-          <path d="M228 78 L272 92 L316 88 L360 114 L404 124 L444 131" fill="none" stroke="#B4121B" stroke-width="1.75" stroke-dasharray="4 3"></path>
-          <path d="M444 134 L482 139 L520 129 L558 141 L598 135 L636 145" fill="none" stroke="#14161A" stroke-width="1.75"></path>
-
-          <circle cx="228" cy="78" r="3" fill="#14161A"></circle>
-          <circle cx="444" cy="134" r="3" fill="#14161A"></circle>
-
-          <line x1="458" y1="78" x2="458" y2="134" stroke="#B4121B" stroke-width="1"></line>
-          <line x1="453" y1="78" x2="463" y2="78" stroke="#B4121B" stroke-width="1"></line>
-          <line x1="453" y1="134" x2="463" y2="134" stroke="#B4121B" stroke-width="1"></line>
-          <text x="470" y="110" fill="#B4121B" font-family="Azeret Mono, monospace" font-size="11" font-weight="500">GAP −1.8%</text>
-
-          <text x="24" y="186" fill="#4A5058" font-family="Azeret Mono, monospace" font-size="9">FRI SESSION</text>
-          <text x="228" y="186" fill="#4A5058" font-family="Azeret Mono, monospace" font-size="9" text-anchor="middle">FRI CLOSE</text>
-          <text x="444" y="186" fill="#4A5058" font-family="Azeret Mono, monospace" font-size="9" text-anchor="middle">MON OPEN</text>
-          <text x="636" y="186" fill="#4A5058" font-family="Azeret Mono, monospace" font-size="9" text-anchor="end">MON SESSION</text>
-
-          <line x1="24" y1="212" x2="52" y2="212" stroke="#B4121B" stroke-width="1.75" stroke-dasharray="4 3"></line>
-          <text x="60" y="216" fill="#878D96" font-family="Azeret Mono, monospace" font-size="9">xStock tape — the only live price for this stock while the NYSE is dark</text>
+        <svg viewBox="0 0 660 200" role="img" aria-label="An example. A price line runs into Friday's close, a dashed line drifts lower over the weekend, and Monday opens 1.8 percent below the close.">
+          <rect x="228" y="16" width="216" height="152" fill="#F4F5F3"/>
+          <path d="M24 168H636M228 16V168M444 16V168" stroke="#C9CCC8"/>
+          <text x="336" y="32" fill="#6B7179" font-size="10" letter-spacing="1" text-anchor="middle">CLOSED 65 HOURS</text>
+          <path d="M24 96L58 84L92 92L126 76L160 82L194 74L228 78M444 134L482 139L520 129L558 141L598 135L636 145" fill="none" stroke="#14161A" stroke-width="1.75"/>
+          <path d="M228 78L272 92L316 88L360 114L404 124L444 131" fill="none" stroke="#B4121B" stroke-width="1.75" stroke-dasharray="4 3"/>
+          <circle cx="228" cy="78" r="3"/><circle cx="444" cy="134" r="3"/>
+          <path d="M458 78V134M453 78H463M453 134H463" stroke="#B4121B"/>
+          <text x="470" y="110" fill="#B4121B" font-size="12" font-weight="500">GAP −1.8%</text>
+          <g fill="#4A5058" font-size="10"><text class="extra" x="24" y="187">FRIDAY</text><text x="228" y="187" text-anchor="middle">FRI CLOSE</text><text x="444" y="187" text-anchor="middle">MON OPEN</text><text class="extra" x="636" y="187" text-anchor="end">MONDAY</text></g>
         </svg>
-        <figcaption>
-          <b>Exhibit B</b> · The dashed line is the part nobody could previously act on: a tradeable,
-          1:1-backed claim on the same stock, printing a price every hour of the weekend.
-        </figcaption>
+        <figcaption>Exhibit B: an example weekend. The dashed line is the token, which keeps trading while the stock can't.</figcaption>
       </figure>
     </div>
   </section>
 
-  <section class="row">
-    <div class="margin lbl">Price discovery<br>Backtest</div>
+  <section class="row" id="how">
+    <div class="lbl">How it works</div>
     <div>
-      <h2>Does that tape actually predict the open?</h2>
-      <p>
-        This is the load-bearing claim, so it's measured rather than asserted. Every close-to-open
-        window compares how far the xStock moved while the market was shut against how far the stock
-        actually gapped. The baseline is <strong>assuming no gap at all</strong> — precisely what you're
-        stuck with today.
-      </p>
-
-      <div class="tbl-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th scope="col" class="lbl">Ticker</th>
-              <th scope="col" class="lbl">Mean abs. error</th>
-              <th scope="col" class="lbl">Baseline</th>
-              <th scope="col" class="lbl">Direction called</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><td>SPY</td><td>0.29pp</td><td>0.40pp</td><td>42/51 · 82%</td></tr>
-            <tr><td>QQQ</td><td>0.49pp</td><td>0.81pp</td><td>48/56 · 86%</td></tr>
-            <tr><td>NVDA</td><td>0.92pp</td><td>1.14pp</td><td>47/60 · 78%</td></tr>
-            <tr class="flag"><td>TSLA</td><td>1.22pp</td><td>1.06pp</td><td>42/54 · 78%</td></tr>
-            <tr class="sum"><td>All</td><td>0.73pp</td><td>0.85pp</td><td>179/221 · 81%</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="fn">
-        248 windows over 3 months to September 2026. <span class="neg">† TSLA loses to the baseline.</span>
-        TSLAx's off-hours book is thin enough that it overshoots badly — one weekend it predicted
-        +3.66% against a −0.44% actual. That row is on this page for the same reason it's in the
-        README: a tool that only reports its wins tells you nothing about how far to trust it next
-        weekend.
-      </p>
-      <p class="fn">
-        The comparison is move-vs-move rather than price levels, because xStocks carry a persistent
-        premium — SPYx averaged +0.56% — that would otherwise be baked into every error.
-      </p>
-    </div>
-  </section>
-
-  <section class="row">
-    <div class="margin lbl">The hedge<br>Mechanism</div>
-    <div>
-      <h2>A spot sell can't hedge shares held at a broker.</h2>
-      <p>
-        If you don't already hold the token, selling it doesn't reduce your exposure — you've just
-        spent money. A hedge has to <strong>gain when the stock falls</strong>, which means borrowing the
-        asset and selling it. The hedge leg composes two protocols that already exist: Kamino for the
-        borrow, Jupiter for the execution.
-      </p>
-
+      <h2>A hedge that gains when your stock falls.</h2>
+      <p>Gap Guard borrows the token that follows your stock and sells it. If the price drops overnight, buying it back costs less, and that gain offsets part of your loss. If the price rises, the hedge loses.</p>
       <ol class="seq">
-        <li>
-          <div>
-            <h3>You enter what you actually hold</h3>
-            <p>Type in a ticker and a share count, or connect a brokerage account read-only. Gap Guard never sees your broker password.</p>
-          </div>
-        </li>
-        <li>
-          <div>
-            <h3>It measures the drift while you're locked out</h3>
-            <p>The matching xStock's move from the last real close, converted to dollars across your positions, with one alert per ticker per closed session — not forty as a threshold oscillates.</p>
-          </div>
-        </li>
-        <li>
-          <div>
-            <h3>Borrow the xStock, sell it</h3>
-            <p>Collateral is sized for Kamino's borrow factor — 1.66× on SPYx and QQQx, 2.25× on NVDAx and TSLAx — so a $50 short posts $207.50 of USDC. Anything that would open above 60% LTV is refused.</p>
-          </div>
-        </li>
-        <li>
-          <div>
-            <h3>After the open, it marks its own homework</h3>
-            <p>Actual gap, what your frozen position moved, how many percentage points the prediction was off by, and what the hedge earned at the official open.</p>
-          </div>
-        </li>
+        <li><div><h3>You add what you own</h3><p>Type in your stocks or connect a broker account. Gap Guard can only read it. It can't trade there and never sees your password.</p></div></li>
+        <li><div><h3>It looks at the night ahead</h3><p>Before the close, it checks whether tonight looks riskier than usual, or whether a company is expected to report results.</p></div></li>
+        <li><div><h3>It asks you, or acts within your limits</h3><p>You see what the hedge costs and what it could lose. If you say yes, it opens about ten minutes before the close and covers half your holding, unless you choose another share or your dollar limit is lower.</p></div></li>
+        <li><div><h3>It closes the hedge when the market opens</h3><p>Then it shows how far the stock really moved and what the hedge made or lost.</p></div></li>
       </ol>
     </div>
   </section>
 
   <section class="row">
-    <div class="margin lbl">Proof<br>Fork trial</div>
+    <div class="lbl">Your choice</div>
     <div>
-      <h2>Run end to end with real signed transactions.</h2>
-      <p>
-        Built with no funding, so the full cycle was executed against a local <strong>surfpool mainnet
-        fork</strong> — real Kamino programs, real Jupiter routes, real signed transactions, fake funds.
-        Reproducible on any machine with <code>npm run fork:e2e</code>.
-      </p>
-
+      <h2>You decide how much it does on its own.</h2>
       <dl class="rec">
-        <div><dt>USDC collateral deposited</dt><dd>$207.50</dd></div>
-        <div><dt>QQQx borrowed and sold</dt><dd>0.0698</dd></div>
-        <div><dt>Loan-to-value at open</dt><dd>40.0%</dd></div>
-        <div><dt>Signed transactions</dt><dd>5</dd></div>
-        <div><dt>Round-trip cost</dt><dd>~$0.03</dd></div>
+        <div><dt>Ask me first</dt><dd>It suggests a hedge before the close and waits for your yes.</dd></div>
+        <div><dt>Act on its own</dt><dd>It opens and closes hedges inside the limits you set, without asking.</dd></div>
+        <div><dt>Only watch</dt><dd>It shows you the moves and never suggests a hedge.</dd></div>
       </dl>
-      <p class="fn">
-        A $50 QQQ short, opened and unwound. The run covers first-time Kamino account setup, which a
-        plain mainnet simulation can't reach — the accounts don't exist yet, so there's nothing to
-        simulate against.
-      </p>
+      <p class="fn">The first two only work with practice hedges for now, so no money moves. With real money turned on, you start each hedge yourself, and your wallet asks you to approve opening it and closing it.</p>
     </div>
   </section>
 
   <section class="row">
-    <div class="margin lbl">Limits</div>
+    <div class="lbl">Price test</div>
+    <div>
+      <h2>Do overnight prices predict the open?</h2>
+      <p>They called the direction right 80% of the time. They are only roughly right about the size: the usual miss is two thirds of the gap itself. The table compares them with <strong>assuming no gap at all</strong>.</p>
+      <div class="tbl"><table>
+        <thead><tr><th scope="col" class="lbl">Stock</th><th scope="col" class="lbl">Average miss</th><th scope="col" class="lbl">Assuming no gap</th><th scope="col" class="lbl">Direction right</th></tr></thead>
+        <tbody>
+          <tr><td>SPY</td><td>0.45 pts</td><td>0.56 pts</td><td>40 of 56</td></tr>
+          <tr><td>QQQ</td><td>0.59 pts</td><td>0.98 pts</td><td>51 of 61</td></tr>
+          <tr><td>NVDA</td><td>1.31 pts</td><td>2.68 pts</td><td>51 of 60</td></tr>
+          <tr><td>TSLA</td><td>1.51 pts</td><td>1.67 pts</td><td>49 of 61</td></tr>
+          <tr class="sum"><td>All</td><td>0.97 pts</td><td>1.47 pts</td><td>191 of 238</td></tr>
+        </tbody>
+      </table></div>
+      <p class="fn">252 closed periods over 3 months to December 24, 2026, in percentage points. TSLA is the weakest: in the three months to September 2026 it did worse than assuming no gap.</p>
+    </div>
+  </section>
+
+  <section class="row">
+    <div class="lbl">Hedge test</div>
+    <div>
+      <h2>Does hedging the night work?</h2>
+      <p>As insurance, yes. It made the worst nights smaller, and it cost money. No rule we tested is a way to earn, and it <strong>isn't proven that Gap Guard picks risky nights better than chance</strong>.</p>
+      <div class="tbl"><table>
+        <thead><tr><th scope="col" class="lbl">When it hedges a whole holding</th><th scope="col" class="lbl">Nights hedged</th><th scope="col" class="lbl">Cut from the worst nights</th><th scope="col" class="lbl">Likely range</th></tr></thead>
+        <tbody>
+          <tr><td>Risky nights, before results nights were added</td><td>21%</td><td>22%</td><td>9 to 34%</td></tr>
+          <tr><td>Risky nights and results nights, a later test</td><td>23%</td><td>27%</td><td>14 to 39%</td></tr>
+          <tr><td>Every night</td><td>98%</td><td>57%</td><td>46 to 66%</td></tr>
+        </tbody>
+      </table></div>
+      <p class="fn">Share of the average loss in the worst 5% of 1,418 closed sessions since July 2025, for SPY, QQQ, NVDA and TSLA, with 95% ranges. The later test was made after the first results were known, so it is weaker evidence. Hedging half a holding, which is the default, kept about 70% of the effect at half the cost.</p>
+      <div class="tbl"><table>
+        <thead><tr><th scope="col" class="lbl">Cost of hedging $1,000</th><th scope="col" class="lbl">One night</th><th scope="col" class="lbl">A year of risky nights</th><th scope="col" class="lbl">A year of every night</th></tr></thead>
+        <tbody>
+          <tr><td>TSLA</td><td>$1.01</td><td>$71</td><td>$276</td></tr>
+          <tr><td>SPY</td><td>$1.27</td><td>$72</td><td>$342</td></tr>
+          <tr><td>NVDA</td><td>$2.87</td><td>$168</td><td>$745</td></tr>
+          <tr><td>QQQ</td><td>$5.71</td><td>$307</td><td>$1,460</td></tr>
+        </tbody>
+      </table></div>
+      <p class="fn">Estimated from quotes on December 24, 2026, not real trades, and before what the hedge itself gains or loses. <a href="https://github.com/winstontai/gapguard/blob/main/research/README.md">Read the full test and its weaknesses</a></p>
+    </div>
+  </section>
+
+  <section class="row">
+    <div class="lbl">Limits</div>
     <div>
       <h2>What it doesn't do.</h2>
       <ul class="lim">
-        <li><b>The signal is directional, not a magnitude.</b> Sizing a hedge off the raw predicted move would over-hedge.</li>
-        <li><b>Brokerage import is new.</b> It hasn't been run against a real account yet. Typing in holdings works without it.</li>
-        <li><b>xStocks aren't available everywhere.</b> Kraken, for one, <a href="https://support.kraken.com/articles/xstocks-availability">doesn't offer them</a> in the US, UK, Canada or Australia. The gap reading still works there; hedging may not be open to you.</li>
-        <li><b>A short's legs aren't atomic.</b> Each failure path leaves you flat rather than half-hedged, and says how to finish it.</li>
-        <li><b>Kamino's weekend oracle can stall</b> on a large move, exactly when a hedge is most wanted. Gap Guard explains that rather than surfacing a raw program error.</li>
-        <li><b>Only SPYx, QQQx, NVDAx and TSLAx are shortable</b> today. Everything else is collateral-only.</li>
+        <li><b>It isn't income.</b> Expect to lose a little on most nights. Holding less of a stock also lowers your risk, without the trading costs.</li>
+        <li><b>Only SPY, QQQ, NVDA and TSLA can be hedged</b> today. Other stocks can be watched.</li>
+        <li><b>The tokens aren't offered everywhere.</b> Kraken, for one, <a href="https://support.kraken.com/articles/xstocks-availability">doesn't offer them</a> in the US, UK, Canada or Australia. You can still see the gaps there, but hedging may not be open to you.</li>
+        <li><b>A big weekend move can block a hedge.</b> The lender's price feed can stall, just when you want the hedge most.</li>
+        <li><b>Broker and wallet connections are new.</b> Neither has been run against a real account yet. Real hedges have only been run on a copy of the live network with fake funds.</li>
       </ul>
     </div>
   </section>
 
   <section class="row" id="run">
-    <div class="margin lbl">Run it</div>
+    <div class="lbl">Run it</div>
     <div>
       <h2>No account, no key, no money.</h2>
-      <p>
-        Dry-run mode uses live xStock and stock prices and simulates hedges, so the whole thing can be
-        tried without connecting or funding anything.
-      </p>
-<pre><i># dashboard on http://127.0.0.1:8788</i>
+      <p>Practice mode uses live prices and simulated hedges, so you can try the whole thing without connecting or funding anything. You need Node.js 22.12 or newer.</p>
+<pre tabindex="0" aria-label="Setup commands">git clone https://github.com/winstontai/gapguard
+cd gapguard
 npm install &amp;&amp; cp .env.example .env
 npm run dev
 
-<i># score the core claim against real historical gaps</i>
-npm run backtest</pre>
-      <p class="fn">
-        Built for the <a href="https://hackathons.solana.com/hackathons/stocklana">Stocklana hackathon</a>.
-        The code is unit tested, and the security model is written up in the README — the dashboard holds a hot
-        wallet, so it's loopback-only behind Host, Origin and custom-header checks that close CSRF and
-        DNS rebinding.
-      </p>
+# then open http://127.0.0.1:8788</pre>
+      <p class="fn">Built for the <a href="https://hackathons.solana.com/hackathons/stocklana">Stocklana hackathon</a>. The <a href="https://github.com/winstontai/gapguard#readme">README</a> covers how it works and how it is secured.</p>
     </div>
   </section>
+</main>
 
   <footer class="colophon lbl">
-    <span>Gap Guard · MIT licensed</span>
-    <span><a href="https://github.com/winstontai/gapguard">Source code</a> ·
-      <a href="https://github.com/winstontai/gapguard/issues">Report a problem</a> ·
-      <a href="https://github.com/winstontai/gapguard/blob/main/LICENSE">License</a></span>
+    <span>Gap Guard, MIT licensed</span>
+    <span><a href="https://github.com/winstontai/gapguard">Source code</a> &nbsp; <a href="https://github.com/winstontai/gapguard/issues">Report a problem</a> &nbsp; <a href="https://github.com/winstontai/gapguard/blob/main/LICENSE">License</a></span>
   </footer>
-
 </div>
-
-<script>
-  (function () {
-    var days = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
-    var out = "";
-    for (var d = 0; d < 7; d++) {
-      out += '<span class="day">' + days[d] + "</span>";
-      for (var h = 0; h < 24; h++) {
-        var weekday = d < 5;
-        var cls = "hr";
-        if (weekday && h >= 10 && h <= 15) cls += " open";
-        else if (weekday && h === 9) cls += " edge";
-        out += '<span class="' + cls + '"></span>';
-      }
-    }
-    out += '<span class="day"></span>';
-    for (var t = 0; t < 24; t++) {
-      out += '<span class="ax">' + (t % 6 === 0 ? t : "") + "</span>";
-    }
-    document.getElementById("weekgrid").innerHTML = out;
-  })();
-
-  // Live gap monitor. Closes come from the committed data file (Yahoo blocks browser
-  // origins, so CI fetches them); prices come straight from Jupiter, which allows
-  // cross-origin reads. Static hosting only - nothing here signs or holds anything.
-  (function () {
-    var JUPITER = "https://lite-api.jup.ag/price/v3";
-    var statusEl = document.getElementById("monStatus");
-    var bodyEl = document.getElementById("monBody");
-    var metaEl = document.getElementById("monMeta");
-
-    function setStatus(text, cls) {
-      statusEl.className = "mon-status lbl" + (cls ? " " + cls : "");
-      statusEl.lastChild.textContent = text;
-    }
-
-    function message(text) {
-      bodyEl.replaceChildren();
-      var tr = document.createElement("tr");
-      var td = document.createElement("td");
-      td.className = "wait";
-      td.colSpan = 4;
-      td.textContent = text;
-      tr.appendChild(td);
-      bodyEl.appendChild(tr);
-    }
-
-    function etNow(d) {
-      var parts = {};
-      new Intl.DateTimeFormat("en-CA", {
-        timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
-        hour: "2-digit", minute: "2-digit", hour12: false
-      }).formatToParts(d).forEach(function (p) { parts[p.type] = p.value; });
-      return {
-        date: parts.year + "-" + parts.month + "-" + parts.day,
-        mins: parseInt(parts.hour, 10) * 60 + parseInt(parts.minute, 10)
-      };
-    }
-
-    // NYSE shuts at 13:00 ET on July 3, the day after Thanksgiving and Christmas Eve.
-    // Only consulted for dates already known to be trading days.
-    function closeMins(date) {
-      var md = date.slice(5);
-      var dayAfterThanksgiving = md >= "11-23" && md <= "11-29" &&
-        new Date(date + "T12:00:00Z").getUTCDay() === 5;
-      return md === "07-03" || md === "12-24" || dayAfterThanksgiving ? 780 : 960;
-    }
-
-    // The closes refresh every trading day, so the longest normal wait is a holiday
-    // weekend. Older than this and a "gap" would really be days of ordinary trading.
-    var MAX_CLOSE_AGE_MS = 5 * 86400000;
-
-    function cell(row, text, cls) {
-      var td = document.createElement("td");
-      td.textContent = text;
-      if (cls) td.className = cls;
-      row.appendChild(td);
-    }
-
-    fetch("data/closes.json", { cache: "no-cache" })
-      .then(function (r) {
-        if (!r.ok) throw new Error("closes " + r.status);
-        return r.json();
-      })
-      .then(function (data) {
-        var age = Date.now() - Date.parse(data.generatedAt);
-        if (!(age <= MAX_CLOSE_AGE_MS)) {
-          setStatus("Closing prices are out of date", "");
-          message("Gaps are hidden until the daily closing prices update, because they would be wrong.");
-          metaEl.textContent = "Closing prices last updated " + String(data.generatedAt).slice(0, 10) + ".";
-          return null;
-        }
-        var mints = data.tickers.map(function (t) { return t.mint; });
-        return fetch(JUPITER + "?ids=" + encodeURIComponent(mints.join(",")))
-          .then(function (r) {
-            if (!r.ok) throw new Error("Jupiter " + r.status);
-            return r.json();
-          })
-          .then(function (prices) { return { data: data, prices: prices }; });
-      })
-      .then(function (res) {
-        if (!res) return;
-        var data = res.data;
-        var prices = res.prices;
-
-        var now = etNow(new Date());
-        var isTradingDay = (data.tradingDays || []).indexOf(now.date) !== -1;
-        var inSession = now.mins >= 570 && now.mins < closeMins(now.date); // from 09:30 ET
-        var open = isTradingDay && inSession;
-        setStatus(
-          open ? "NYSE open — positions are tradeable" : "NYSE closed — this is your frozen exposure",
-          open ? "is-open" : "is-shut"
-        );
-
-        var rows = [];
-        data.tickers.forEach(function (t) {
-          var p = prices[t.mint];
-          if (!p || !isFinite(p.usdPrice) || p.usdPrice <= 0) return;
-          rows.push({
-            sym: t.underlying,
-            close: t.close,
-            live: p.usdPrice,
-            gap: ((p.usdPrice - t.close) / t.close) * 100,
-            closeDate: t.closeDate
-          });
-        });
-
-        if (!rows.length) { message("Jupiter returned no prices for these tokens just now."); return; }
-        rows.sort(function (a, b) { return Math.abs(b.gap) - Math.abs(a.gap); });
-
-        bodyEl.replaceChildren();
-        rows.forEach(function (r) {
-          var tr = document.createElement("tr");
-          cell(tr, r.sym);
-          cell(tr, r.close.toFixed(2));
-          cell(tr, r.live.toFixed(2));
-          cell(tr, (r.gap >= 0 ? "+" : "") + r.gap.toFixed(2) + "%", r.gap >= 0 ? "pos" : "neg");
-          bodyEl.appendChild(tr);
-        });
-
-        metaEl.textContent =
-          "Closes settled " + rows[0].closeDate +
-          ", refreshed daily in CI. Prices live from Jupiter. Largest moves first. " +
-          rows.length + " of " + data.tickers.length + " tickers priced.";
-      })
-      .catch(function (err) {
-        setStatus("Live data unavailable here", "");
-        message(
-          "The price feed can't be reached right now. Reload the page to try again. (" + (err && err.message ? err.message : err) + ")"
-        );
-        metaEl.textContent = "";
-      });
-  })();
-</script>
 </body>
 </html>
