@@ -104,6 +104,8 @@ function render() {
   renderPermission(s);
   renderAccounts(s);
   renderTrades();
+  // Last, because an open question or hedge changes how wide it is.
+  drawChart(total);
 
   if ($("tickerList").options.length !== s.supportedTickers.length) {
     $("tickerList").innerHTML = s.supportedTickers.map((t) => `<option>${esc(t)}</option>`).join("");
@@ -137,7 +139,6 @@ function renderCore(s, stocks, total) {
   const proposals = s.proposals ?? [];
   $("ask").hidden = proposals.length === 0;
   put($("ask"), proposals.map((p) => askCard(p, s)).join(""));
-  drawChart(total);
 }
 
 /** What a hedge is worth if the stock keeps falling or bounces, before fees. */
@@ -428,7 +429,7 @@ function drawChart(total) {
   box.hidden = !show;
   if (!show) return;
 
-  const width = (box.clientWidth || 644), height = width < 520 ? 190 : 210;
+  const width = box.clientWidth - parseFloat(getComputedStyle(box).paddingRight) || 600, height = width < 520 ? 190 : 210;
   const left = 1, right = width - 1, top = 12, bottom = height - 30;
   const points = session.points.length ? [...session.points, { ts: session.now, changeUsd: total }] : [];
   const x = (ts) => left + ((ts - session.closeTs) / (session.openTs - session.closeTs)) * (right - left);
